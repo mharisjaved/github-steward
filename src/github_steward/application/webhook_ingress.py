@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import cast
 from uuid import UUID, uuid4
 
 from github_steward.domain.canonical import CanonicalEnvelope
 from github_steward.domain.processing import require_utc_datetime
+from github_steward.domain.runtime import RefreshTarget, RefreshTargetKind
 from github_steward.domain.webhook import (
     GITHUB_WEBHOOK_PROVIDER,
     WEBHOOK_AUDIT_SCHEMA_ID,
@@ -26,7 +27,6 @@ from github_steward.domain.webhook import (
     WebhookRouteDecision,
     WebhookSubject,
     WebhookWorkType,
-    WebhookWorkV1,
     audit_payload,
     authorize_route,
     delivery_id,
@@ -35,7 +35,6 @@ from github_steward.domain.webhook import (
     route_event,
     security_event_metadata,
     webhook_delivery_projection,
-    work_record_id,
 )
 from github_steward.ports.clock import Clock
 from github_steward.ports.persistence import AuditEventId, AuditEventRecord
@@ -216,16 +215,46 @@ class GitHubWebhookIngressService:
         if decision.disposition is RoutingDisposition.SCHEDULE:
             work_type = cast(WebhookWorkType, decision.work_type)
             work_subject = cast(WebhookSubject, decision.work_subject)
-            durable_work_id = work_record_id(delivery_identifier, work_type)
-            unit_of_work.webhook_deliveries.append_work(
-                WebhookWorkV1(
-                    work_record_id=durable_work_id,
-                    delivery_id=delivery_identifier,
-                    work_type=work_type,
-                    subject=work_subject,
-                    available_at=checked_time,
-                )
+            target_kind = {
+                WebhookWorkType.REFRESH_GITHUB_PULL_REQUEST: (
+                    RefreshTargetKind.PULL_REQUEST
+                ),
+                WebhookWorkType.REFRESH_GITHUB_REPOSITORY: (
+                    RefreshTargetKind.REPOSITORY
+                ),
+                WebhookWorkType.REFRESH_GITHUB_AUTHORIZATION: (
+                    RefreshTargetKind.AUTHORIZATION
+                ),
+            }[work_type]
+            target = RefreshTarget(
+                target_kind,
+                repository_id=(
+                    work_subject.repository_id
+                    if target_kind
+                    in {
+                        RefreshTargetKind.PULL_REQUEST,
+                        RefreshTargetKind.REPOSITORY,
+                    }
+                    else None
+                ),
+                pull_number=(
+                    work_subject.pull_number
+                    if target_kind is RefreshTargetKind.PULL_REQUEST
+                    else None
+                ),
+                installation_id=(
+                    work_subject.installation_id
+                    if target_kind is RefreshTargetKind.AUTHORIZATION
+                    else None
+                ),
             )
+            interval = 900 if target_kind is RefreshTargetKind.AUTHORIZATION else 300
+            requested = unit_of_work.refresh_scheduler.request_refresh(
+                target,
+                now=checked_time,
+                next_due_at=checked_time + timedelta(seconds=interval),
+            )
+            durable_work_id = requested.work_record_id
 
         if decision.security_kind is not None:
             reason = cast(SecurityEventReason, decision.security_reason)

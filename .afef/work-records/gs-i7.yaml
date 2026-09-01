@@ -1,0 +1,133 @@
+# AFEF v0.2.0 High Assurance GS-I7 implementation-candidate record.
+schema_version: "0.2.0"
+work_id: "GS-I7"
+related_specifications:
+  - "SPEC-0001"
+  - "SPEC-0002"
+  - "SPEC-0003"
+  - "SPEC-0004"
+  - "SPEC-0005"
+  - "SPEC-0006"
+  - "SPEC-0007"
+  - "SPEC-0008"
+risk_profile: high_assurance
+scope:
+  in_scope:
+    - "Implement the convergent PostgreSQL target/generation scheduler, read-worker, network-free reconciler, typed work identity, work-origin migration, broker authorization split, bounded repository enumeration, rate handling, health/metrics abstractions, and deterministic offline proofs from exact baseline 14f95d6e378836c81309fb99d8feae32916057c2."
+    - "Resolve GS-I6-LIM-001 while retaining every delivery provenance row, using one repository target and at most one dirty follow-up generation for the mandatory 100-before/50-during proof."
+    - "Create one local candidate commit and a non-overwriting secret-safe implementation evidence package for independent Implementation Supervisor review."
+  out_of_scope:
+    - "Live GitHub, connectors, real App credentials, GitHub writes, permission expansion, external schedulers/queues, OAuth/UI, deployment, production, GS-I8, push, merge, tag, remote branch, or pull request."
+    - "Reconstructing a GS-I5 specification, rewriting GS-D2 or migrations 0001-0005, provenance repair beyond carrying AFEF-PROV-001/002, or changing historical delivery rows."
+authorization_envelope:
+  operations:
+    - operation_id: "OP-GS-I7-LOCAL-READS"
+      effect_class: local-read
+      decision: permitted
+      authorization_requirement: bounded_work_envelope
+      description: "Read the exact repository, frozen offline environment, private local PostgreSQL configuration without disclosure, and secret-redacted evidence."
+    - operation_id: "OP-GS-I7-IMPLEMENTATION-WRITES"
+      effect_class: local-reversible-write
+      decision: permitted
+      authorization_requirement: separate_reference
+      description: "Modify no more than 60 authorized paths, create one local candidate commit, and create the non-overwriting GS-I7 evidence package."
+    - operation_id: "OP-GS-I7-DISPOSABLE-DATABASES"
+      effect_class: local-destructive
+      decision: permitted
+      authorization_requirement: separate_reference
+      description: "Create, migrate, downgrade, re-upgrade, and remove only harness-designated disposable local PostgreSQL 16 databases without changing grants."
+    - operation_id: "OP-GS-I7-LIVE-GITHUB"
+      effect_class: external-read
+      decision: prohibited
+      authorization_requirement: not_applicable
+      description: "Live GitHub API, connector, webhook, App key, installation token, and remote Git access are prohibited in this pass."
+    - operation_id: "OP-GS-I7-GITHUB-WRITES"
+      effect_class: external-write
+      decision: prohibited
+      authorization_requirement: not_applicable
+      description: "Product and repository GitHub mutations, push, PR, merge, tag, release, and publication are prohibited."
+    - operation_id: "OP-GS-I7-PRODUCTION-OR-GS-I8"
+      effect_class: publication-release
+      decision: prohibited
+      authorization_requirement: not_applicable
+      description: "Production, deployment, and GS-I8 remain unauthorized."
+  authorization_references:
+    - authorization_id: "AUTH-GS-I7-PRODUCT-OWNER-KICKOFF"
+      reference: "The externally supplied GS-I7 IDE Agent Authorized Implementation Pass explicitly authorizes this one bounded local implementation candidate and evidence package from baseline 14f95d6e378836c81309fb99d8feae32916057c2; no second implementation authorization is required."
+      operation_ids:
+        - "OP-GS-I7-IMPLEMENTATION-WRITES"
+        - "OP-GS-I7-DISPOSABLE-DATABASES"
+  affected_paths:
+    - ".afef/specifications/gs-i7-read-worker-runtime-and-reconciliation.md"
+    - ".afef/work-records/gs-i7.yaml"
+    - "migrations/versions/0006_gs_i7_runtime_reconciliation.py"
+    - "src/github_steward/domain/runtime.py"
+    - "src/github_steward/application/runtime.py"
+    - "src/github_steward/application/refresh_execution.py"
+    - "src/github_steward/application/authorization_refresh.py"
+    - "src/github_steward/application/webhook_ingress.py"
+    - "src/github_steward/application/preparedness.py"
+    - "src/github_steward/ports/runtime.py"
+    - "src/github_steward/ports/github.py"
+    - "src/github_steward/ports/github_authorization.py"
+    - "src/github_steward/adapters/postgres/runtime.py"
+    - "src/github_steward/adapters/postgres/metadata.py"
+    - "src/github_steward/adapters/postgres/unit_of_work.py"
+    - "src/github_steward/adapters/postgres/github_authorization.py"
+    - "src/github_steward/adapters/github/authenticated_rest.py"
+    - "src/github_steward/infrastructure/broker/credential_broker.py"
+    - "src/github_steward/infrastructure/broker/unix_socket.py"
+    - "src/github_steward/runtime/__init__.py"
+    - "src/github_steward/runtime/roles.py"
+    - "tests/integration/postgres/test_runtime_scheduler.py"
+    - "tests/integration/runtime/test_gs_i7_convergence.py"
+    - "tests/integration/github/test_repository_refresh.py"
+    - "tests/unit/application/test_runtime_shutdown.py"
+    - "tests/unit/application/test_refresh_execution.py"
+    - "tests/architecture/test_gs_i7_runtime_boundaries.py"
+  constraints:
+    - "Create branch gs-i7-read-worker-runtime-reconciliation and exactly one direct-child commit with subject feat: add read worker runtime and reconciliation; do not amend, rebase, squash, or add a correction commit."
+    - "Preserve settled <= materialized <= requested, exact semantic-target uniqueness, database-enforced exclusive origins, committed lease ownership before I/O, guarded completion, and all-or-nothing repository fan-out."
+    - "Caller-controlled broker scope, App JWT/private-key egress, fake delivery rows, partial coherent evidence, partial repository fan-out, process-memory-only coalescing, and GitHub write methods are forbidden."
+    - "Add no direct dependency; preserve uv.lock and accepted migrations 0001-0005; remain within 60 changed paths."
+  stop_conditions:
+    - "Stop for exact-baseline, provenance, environment, PostgreSQL, dependency, security, architecture, migration-history, path-ceiling, live-GitHub, permission, external-scheduler, GS-I8, or unresolved validation blocker."
+deliverables:
+  - "SPEC-0008, GS-I7 migration/runtime/application/broker implementation, deterministic offline tests, one local candidate commit, candidate bundle, evidence archive, traceability, validation summary, and checksums."
+implementation_state: implemented
+implementer:
+  actor_id: "local-ide-agent-gs-i7"
+  role: ide_agent
+repository_evidence:
+  working_tree: "The exact implementation tree is recorded by the single authorized candidate commit and external candidate/evidence manifests."
+validation_summaries:
+  - check: "Combined preimplementation gate"
+    result: passed
+    summary: "GS-I7_PREIMPLEMENTATION_GREEN: exact commit/tree and clean state, CPython 3.12, offline uv, PostgreSQL 16, gs_i6_0005 head, byte-identical 0001-0005, non-colliding evidence destination, zero dependency delta, seam review, and <=60-path feasibility passed."
+  - check: "Candidate validation"
+    result: passed
+    summary: "Ruff, strict mypy, five Import Linter contracts, PostgreSQL 16 migration/runtime tests, deterministic concurrency/rate/fake-GitHub/architecture proofs, 1,370-test full regression, 95.251938 percent branch coverage, 97.192340 percent combined coverage, AFEF, integrity, and secret-safety gates pass; the external package records bundle/archive verification."
+reviews:
+  - review_id: "GS-I7-IMPLEMENTATION-SUPERVISOR"
+    status: pending
+    reviewer:
+      actor_id: "github-steward-implementation-supervisor"
+      role: implementation_supervisor
+    evidence_reference: "GS-I7 implementation evidence package"
+independent_review:
+  status: pending
+final_gate:
+  status: not_issued
+  owner:
+    actor_id: "github-steward-product-owner"
+    role: product_owner
+human_checkpoint:
+  status: awaiting
+  owner:
+    actor_id: "github-steward-implementation-supervisor"
+    role: implementation_supervisor
+  next_required_action: "Independently review the exact GS-I7 candidate and implementation evidence; do not integrate, deploy, or begin GS-I8 from this record."
+known_limitations:
+  - "AFEF-PROV-001 and AFEF-PROV-002 remain non-blocking DOCUMENTATION_PROVENANCE_DEBT; no additional provenance repair is authorized."
+  - "Process supervision, production HTTP health/metrics export, deployment, and all GitHub writes remain deferred."
+next_action: "Return the exact local GS-I7 candidate and secret-safe evidence to the GS-I7 Implementation Supervisor for independent review."

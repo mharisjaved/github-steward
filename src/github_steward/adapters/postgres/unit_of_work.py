@@ -21,6 +21,9 @@ from github_steward.adapters.postgres.repositories import (
     PostgresPreparednessProfileRepository,
     PostgresWorkRepository,
 )
+from github_steward.adapters.postgres.runtime import (
+    PostgresRefreshSchedulerRepository,
+)
 from github_steward.adapters.postgres.webhook import (
     PostgresSecurityEventRepository,
     PostgresWebhookDeliveryRepository,
@@ -42,6 +45,7 @@ class PostgresUnitOfWork:
     webhook_deliveries: PostgresWebhookDeliveryRepository
     security_events: PostgresSecurityEventRepository
     webhook_audits: PostgresAuditEventRepository
+    refresh_scheduler: PostgresRefreshSchedulerRepository
 
     def __init__(
         self,
@@ -79,6 +83,7 @@ class PostgresUnitOfWork:
         self.webhook_deliveries = PostgresWebhookDeliveryRepository(connection)
         self.security_events = PostgresSecurityEventRepository(connection)
         self.webhook_audits = self.audits
+        self.refresh_scheduler = PostgresRefreshSchedulerRepository(connection)
         return self
 
     def __exit__(

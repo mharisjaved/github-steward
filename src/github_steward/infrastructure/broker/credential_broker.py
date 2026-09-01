@@ -4,33 +4,41 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import NoReturn
+from typing import NoReturn, cast
 
-from github_steward.domain.acquisition import (
-    GITHUB_PROVIDER,
-    GITHUB_REFRESH_WORK_TYPE,
-)
+from github_steward.domain.acquisition import GITHUB_PROVIDER
 from github_steward.domain.github_authorization import (
     AuthorizationCapability,
     GitHubPermissionLevel,
+    InstallationAccount,
+    InstallationAccountType,
     InstallationObservationV1,
     RepositoryAuthorizationV1,
+    RepositoryPermissions,
     RepositorySelection,
 )
 from github_steward.domain.processing import require_utc_datetime
+from github_steward.domain.runtime import (
+    GitHubWorkType,
+    VerifiedAuthorizationRefresh,
+    VerifiedInstallationFacts,
+    VerifiedRepositoryRelationship,
+)
 from github_steward.ports.clock import Clock
 from github_steward.ports.github_app import (
     READ_PERMISSIONS,
     GitHubAppControlPlanePort,
+    GitHubControlPlaneResponse,
     InstallationTokenRequest,
     InstallationTokenResponse,
 )
 from github_steward.ports.github_authorization import (
     BrokerWorkIdentity,
     GitHubAuthorizationUnitOfWorkFactory,
+    MintReadTokenGrant,
 )
 from github_steward.ports.secrets import OpaqueBearerToken
 
@@ -60,14 +68,7 @@ class CredentialBrokerError(RuntimeError):
         super().__init__(message)
 
 
-@dataclass(frozen=True, slots=True)
-class MintReadTokenResult:
-    """One opaque token bound to an exact repository authorization epoch."""
-
-    token: OpaqueBearerToken
-    repository_id: int
-    authorization_version: int
-    expires_at: datetime
+MintReadTokenResult = MintReadTokenGrant
 
 
 _PERMISSIONS_DIGEST = hashlib.sha256(
@@ -91,11 +92,19 @@ class GitHubReadCredentialBroker:
         control_plane: GitHubAppControlPlanePort,
         clock: Clock,
         cache: ReadTokenCache | None = None,
+        expected_app_id: int | None = None,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._control_plane = control_plane
         self._clock = clock
         self._cache = ReadTokenCache() if cache is None else cache
+        if expected_app_id is not None and (
+            isinstance(expected_app_id, bool)
+            or not isinstance(expected_app_id, int)
+            or expected_app_id < 1
+        ):
+            raise ValueError("expected_app_id must be a positive integer")
+        self._expected_app_id = expected_app_id
 
     def MintReadToken(self, work_record_id: str) -> MintReadTokenResult:
         """Mint or safely reuse a read token from only a trusted work identity."""
@@ -118,13 +127,19 @@ class GitHubReadCredentialBroker:
                 "trusted work record was not found",
             )
         self._require_eligible_work(work)
-        authorization = self._load_authorization(work.repository_id)
+        repository_id = work.repository_id
+        if repository_id is None:
+            raise CredentialBrokerError(
+                BrokerFailureCode.WORK_NOT_AUTHORIZED,
+                "work did not identify a repository",
+            )
+        authorization = self._load_authorization(repository_id)
         if authorization is None:
             raise CredentialBrokerError(
                 BrokerFailureCode.AUTHORIZATION_NOT_FOUND,
                 "repository authorization was not found",
             )
-        self._require_authorized(authorization, work.repository_id)
+        self._require_authorized(authorization, repository_id)
         observation = self._load_observation(authorization.installation_observation_id)
         if observation is None:
             raise CredentialBrokerError(
@@ -181,6 +196,100 @@ class GitHubReadCredentialBroker:
             expires_at,
         )
 
+    def ObserveAuthorization(self, work_record_id: str) -> VerifiedAuthorizationRefresh:
+        """Observe only broker-derived installation and known-repository facts."""
+
+        if not isinstance(work_record_id, str) or work_record_id == "":
+            raise CredentialBrokerError(
+                BrokerFailureCode.INVALID_WORK_ID,
+                "work_record_id must be a non-empty string",
+            )
+        expected_app_id = self._expected_app_id
+        if expected_app_id is None:
+            raise CredentialBrokerError(
+                BrokerFailureCode.WORK_NOT_AUTHORIZED,
+                "authorization observation authority was not configured",
+            )
+        try:
+            work = self._load_work(work_record_id)
+        except (TypeError, ValueError) as exc:
+            raise CredentialBrokerError(
+                BrokerFailureCode.INVALID_WORK_ID,
+                "work_record_id was not a canonical trusted identity",
+            ) from exc
+        if (
+            work is None
+            or work.provider != GITHUB_PROVIDER
+            or work.work_type is not GitHubWorkType.REFRESH_GITHUB_AUTHORIZATION
+            or work.installation_id is None
+        ):
+            raise CredentialBrokerError(
+                BrokerFailureCode.WORK_NOT_AUTHORIZED,
+                "work was not eligible for authorization observation",
+            )
+        installation_id = work.installation_id
+        known = self._load_installation_authorizations(installation_id)
+        try:
+            installation_response = self._control_plane.get_installation(
+                installation_id
+            )
+            observed_at = require_utc_datetime(
+                self._clock.now(), "authorization_observed_at"
+            )
+            installation = _verified_installation(
+                installation_response,
+                observed_at=observed_at,
+                expected_installation_id=installation_id,
+                expected_app_id=expected_app_id,
+            )
+            relationships: list[VerifiedRepositoryRelationship] = []
+            for authorization in known:
+                response = self._control_plane.get_repository_installation(
+                    owner=authorization.route.owner,
+                    repository=authorization.route.repository,
+                )
+                relationships.append(
+                    _verified_relationship(
+                        response,
+                        authorization=authorization,
+                        installation=installation,
+                        expected_app_id=expected_app_id,
+                        observed_at=observed_at,
+                    )
+                )
+        except CredentialBrokerError:
+            raise
+        except Exception as exc:
+            raise CredentialBrokerError(
+                BrokerFailureCode.UPSTREAM_FAILURE,
+                "authorization observation failed",
+            ) from exc
+        return VerifiedAuthorizationRefresh(installation, tuple(relationships))
+
+    def InvalidateReadToken(self, work_record_id: str) -> None:
+        """Invalidate only the repository derived from one trusted eligible work."""
+
+        try:
+            work = self._load_work(work_record_id)
+        except (TypeError, ValueError) as exc:
+            raise CredentialBrokerError(
+                BrokerFailureCode.INVALID_WORK_ID,
+                "work_record_id was not a canonical trusted identity",
+            ) from exc
+        if work is None:
+            raise CredentialBrokerError(
+                BrokerFailureCode.WORK_NOT_FOUND,
+                "trusted work record was not found",
+            )
+        self._require_eligible_work(work)
+        repository_id = work.repository_id
+        if repository_id is None:
+            raise CredentialBrokerError(
+                BrokerFailureCode.WORK_NOT_AUTHORIZED,
+                "work did not identify a repository",
+            )
+        self._cache.invalidate_repository(repository_id)
+
     def _load_work(self, work_record_id: str) -> BrokerWorkIdentity | None:
         with self._unit_of_work_factory() as unit_of_work:
             return unit_of_work.github_authorization.get_work_identity(work_record_id)
@@ -203,11 +312,24 @@ class GitHubReadCredentialBroker:
                 observation_id
             )
 
+    def _load_installation_authorizations(
+        self, installation_id: int
+    ) -> tuple[RepositoryAuthorizationV1, ...]:
+        with self._unit_of_work_factory() as unit_of_work:
+            return unit_of_work.github_authorization.list_repository_authorizations(
+                installation_id
+            )
+
     @staticmethod
     def _require_eligible_work(work: BrokerWorkIdentity) -> None:
         if (
             work.provider != GITHUB_PROVIDER
-            or work.work_type != GITHUB_REFRESH_WORK_TYPE
+            or work.work_type
+            not in {
+                GitHubWorkType.REFRESH_GITHUB_PULL_REQUEST,
+                GitHubWorkType.REFRESH_GITHUB_REPOSITORY,
+            }
+            or work.repository_id is None
             or work.repository_id < 1
         ):
             raise CredentialBrokerError(
@@ -321,3 +443,156 @@ def _reject_token() -> NoReturn:
         BrokerFailureCode.TOKEN_RESPONSE_REJECTED,
         "installation token response failed validation",
     )
+
+
+def _verified_installation(
+    response: GitHubControlPlaneResponse,
+    *,
+    observed_at: datetime,
+    expected_installation_id: int,
+    expected_app_id: int,
+) -> VerifiedInstallationFacts:
+    value = _control_mapping(response, accepted=(200,))
+    installation_id = _positive_fact(value.get("id"), "installation id")
+    app_id = _positive_fact(value.get("app_id"), "application id")
+    if installation_id != expected_installation_id or app_id != expected_app_id:
+        raise CredentialBrokerError(
+            BrokerFailureCode.INSTALLATION_MISMATCH,
+            "installation facts did not match broker authority",
+        )
+    account_value = value.get("account")
+    if not isinstance(account_value, Mapping):
+        _reject_observation("installation account was malformed")
+    account_id = _positive_fact(account_value.get("id"), "account id")
+    account_type_value = account_value.get("type")
+    selection_value = value.get("repository_selection")
+    if not isinstance(account_type_value, str) or not isinstance(selection_value, str):
+        _reject_observation("installation authority vocabulary was invalid")
+    try:
+        account_type = InstallationAccountType(account_type_value)
+        selection = RepositorySelection(selection_value)
+    except (TypeError, ValueError) as exc:
+        raise CredentialBrokerError(
+            BrokerFailureCode.INSTALLATION_MISMATCH,
+            "installation authority vocabulary was invalid",
+        ) from exc
+    suspended_at = _optional_github_time(value.get("suspended_at"))
+    permissions = _fact_permissions(value.get("permissions"))
+    return VerifiedInstallationFacts(
+        installation_id=installation_id,
+        app_id=app_id,
+        account=InstallationAccount(account_id, account_type),
+        permissions=permissions,
+        repository_selection=selection,
+        suspended_at=suspended_at,
+        observed_at=observed_at,
+        response_digest=response.raw_sha256,
+    )
+
+
+def _verified_relationship(
+    response: GitHubControlPlaneResponse,
+    *,
+    authorization: RepositoryAuthorizationV1,
+    installation: VerifiedInstallationFacts,
+    expected_app_id: int,
+    observed_at: datetime,
+) -> VerifiedRepositoryRelationship:
+    if response.status_code == 404:
+        _control_mapping(response, accepted=(404,))
+        return VerifiedRepositoryRelationship(
+            repository_id=authorization.repository_id,
+            route=authorization.route,
+            expected_authorization_version=authorization.authorization_version,
+            selected=False,
+            installation_id=installation.installation_id,
+            installation_account_id=installation.account.account_id,
+            permissions=installation.permissions,
+            response_digest=response.raw_sha256,
+        )
+    facts = _verified_installation(
+        response,
+        observed_at=observed_at,
+        expected_installation_id=installation.installation_id,
+        expected_app_id=expected_app_id,
+    )
+    return VerifiedRepositoryRelationship(
+        repository_id=authorization.repository_id,
+        route=authorization.route,
+        expected_authorization_version=authorization.authorization_version,
+        selected=True,
+        installation_id=facts.installation_id,
+        installation_account_id=facts.account.account_id,
+        permissions=facts.permissions,
+        response_digest=response.raw_sha256,
+    )
+
+
+def _control_mapping(
+    response: GitHubControlPlaneResponse, *, accepted: tuple[int, ...]
+) -> Mapping[str, object]:
+    if (
+        not isinstance(response, GitHubControlPlaneResponse)
+        or response.status_code not in accepted
+        or not isinstance(response.value, Mapping)
+        or not isinstance(response.raw_sha256, str)
+        or len(response.raw_sha256) != 64
+        or any(c not in "0123456789abcdef" for c in response.raw_sha256)
+    ):
+        _reject_observation("control-plane response was malformed")
+    return cast(Mapping[str, object], response.value)
+
+
+def _positive_fact(value: object, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        _reject_observation(f"{label} was malformed")
+    return value
+
+
+def _fact_permissions(value: object) -> RepositoryPermissions:
+    if not isinstance(value, Mapping) or set(value) != {
+        "metadata",
+        "pull_requests",
+        "checks",
+        "statuses",
+    }:
+        _reject_observation("installation permissions were malformed")
+    converted: dict[str, GitHubPermissionLevel] = {}
+    for name, level in value.items():
+        if not isinstance(name, str):
+            _reject_observation("installation permission name was malformed")
+        try:
+            converted[name] = GitHubPermissionLevel(level)
+        except (TypeError, ValueError) as exc:
+            raise CredentialBrokerError(
+                BrokerFailureCode.INSTALLATION_MISMATCH,
+                "installation permission exceeded the read ceiling",
+            ) from exc
+    return RepositoryPermissions(
+        metadata=converted["metadata"],
+        pull_requests=converted["pull_requests"],
+        checks=converted["checks"],
+        statuses=converted["statuses"],
+    )
+
+
+def _optional_github_time(value: object) -> datetime | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        _reject_observation("suspended_at was malformed")
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError as exc:
+        raise CredentialBrokerError(
+            BrokerFailureCode.INSTALLATION_MISMATCH,
+            "suspended_at was malformed",
+        ) from exc
+    if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(parsed):
+        _reject_observation("suspended_at was not UTC")
+    return parsed.astimezone(UTC)
+
+
+def _reject_observation(message: str) -> NoReturn:
+    raise CredentialBrokerError(BrokerFailureCode.INSTALLATION_MISMATCH, message)

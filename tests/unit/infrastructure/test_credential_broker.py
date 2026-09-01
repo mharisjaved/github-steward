@@ -316,10 +316,6 @@ def test_authorization_change_during_mint_fails_closed() -> None:
             BrokerFailureCode.WORK_NOT_AUTHORIZED,
         ),
         (
-            _work(work_type="REFRESH_GITHUB_REPOSITORY"),
-            BrokerFailureCode.WORK_NOT_AUTHORIZED,
-        ),
-        (
             _work(work_type="REFRESH_GITHUB_AUTHORIZATION"),
             BrokerFailureCode.WORK_NOT_AUTHORIZED,
         ),

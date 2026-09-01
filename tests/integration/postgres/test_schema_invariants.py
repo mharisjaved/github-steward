@@ -227,6 +227,11 @@ def test_direct_catalog_table_column_constraint_index_and_fk_inventory(
         )
         assert foreign_edges == {
             ("work_record", "delivery_inbox", "fk_work_record_delivery"),
+            (
+                "work_record",
+                "scheduled_refresh",
+                "fk_work_record_scheduled_refresh",
+            ),
             ("work_attempt", "work_record", "fk_work_attempt_work_record"),
             (
                 "current_observation_pointer",
@@ -325,6 +330,15 @@ def test_direct_catalog_table_column_constraint_index_and_fk_inventory(
         "ck_work_record_work_type_inventory",
         "ck_work_record_state_inventory",
         "ck_work_record_state_lease_consistency",
+        "ck_work_record_origin_exactly_one",
+    }
+    assert {
+        constraint["name"]
+        for constraint in inspector.get_check_constraints("scheduled_refresh")
+    } >= {
+        "ck_scheduled_refresh_provider",
+        "ck_scheduled_refresh_target_shape",
+        "ck_scheduled_refresh_generation_order",
     }
     assert {
         constraint["name"]

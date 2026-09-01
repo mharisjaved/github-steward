@@ -13,6 +13,19 @@ from typing import cast
 
 import pytest
 
+from github_steward.domain.github_authorization import (
+    GitHubPermissionLevel,
+    InstallationAccount,
+    InstallationAccountType,
+    RepositoryPermissions,
+    RepositoryRoute,
+    RepositorySelection,
+)
+from github_steward.domain.runtime import (
+    VerifiedAuthorizationRefresh,
+    VerifiedInstallationFacts,
+    VerifiedRepositoryRelationship,
+)
 from github_steward.infrastructure.broker import unix_socket
 from github_steward.infrastructure.broker.credential_broker import (
     BrokerFailureCode,
@@ -34,6 +47,7 @@ class FakeBroker:
     def __init__(self, token: str = "opaque") -> None:
         self.token = token
         self.calls: list[str] = []
+        self.authorization_calls: list[str] = []
         self.failure: CredentialBrokerError | None = None
 
     def MintReadToken(self, work_record_id: str) -> MintReadTokenResult:
@@ -45,6 +59,34 @@ class FakeBroker:
             123456,
             7,
             datetime(2026, 8, 18, 13, 0, tzinfo=UTC),
+        )
+
+    def ObserveAuthorization(self, work_record_id: str) -> VerifiedAuthorizationRefresh:
+        self.authorization_calls.append(work_record_id)
+        permissions = RepositoryPermissions(*([GitHubPermissionLevel.READ] * 4))
+        return VerifiedAuthorizationRefresh(
+            VerifiedInstallationFacts(
+                10,
+                99,
+                InstallationAccount(44, InstallationAccountType.ORGANIZATION),
+                permissions,
+                RepositorySelection.SELECTED,
+                None,
+                datetime(2026, 8, 18, 13, 0, tzinfo=UTC),
+                "a" * 64,
+            ),
+            (
+                VerifiedRepositoryRelationship(
+                    123456,
+                    RepositoryRoute("owner", "repository"),
+                    7,
+                    True,
+                    10,
+                    44,
+                    permissions,
+                    "b" * 64,
+                ),
+            ),
         )
 
 
@@ -109,6 +151,22 @@ def test_authorized_peer_mints_opaque_token_over_one_bounded_frame(
     assert result.authorization_version == 7
     assert result.expires_at == datetime(2026, 8, 18, 13, 0, tzinfo=UTC)
     assert broker.calls == ["work-1"]
+    _finish(thread, errors, path)
+
+
+def test_authorized_peer_observes_only_secret_free_validated_facts(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "broker.sock"
+    broker = FakeBroker("must-not-appear")
+    thread, errors = _start(path, broker)
+
+    result = UnixBrokerClient(socket_path=path).ObserveAuthorization("auth-work")
+
+    assert result.installation.installation_id == 10
+    assert result.repositories[0].repository_id == 123456
+    assert broker.authorization_calls == ["auth-work"]
+    assert "must-not-appear" not in repr(result)
     _finish(thread, errors, path)
 
 

@@ -156,6 +156,11 @@ class GitHubAuthorizationObservationService:
                 "repository relationship response was not classifiable"
             )
 
+        repository_id = work.repository_id
+        if repository_id is None:
+            raise AuthorizationObservationError(
+                "trusted work lost its repository identity"
+            )
         observation = InstallationObservationV1(
             observation_id=str(self._observation_id_factory()),
             installation_id=installation.installation_id,
@@ -172,7 +177,7 @@ class GitHubAuthorizationObservationService:
             ),
         )
         authorization = RepositoryAuthorizationV1.derive(
-            repository_id=work.repository_id,
+            repository_id=repository_id,
             authorization_version=expected_authorization_version + 1,
             installation=observation,
             installation_id=relationship_installation_id,
@@ -205,7 +210,9 @@ def _eligible(work: BrokerWorkIdentity) -> bool:
     return (
         work.provider == GITHUB_PROVIDER
         and work.work_type == GITHUB_REFRESH_WORK_TYPE
+        and work.repository_id is not None
         and work.repository_id > 0
+        and work.pull_number is not None
         and work.pull_number > 0
     )
 

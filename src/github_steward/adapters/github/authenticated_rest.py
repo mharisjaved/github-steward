@@ -27,10 +27,13 @@ from github_steward.domain.acquisition import (
     AcquisitionOutcome,
     RepositoryTarget,
 )
+from github_steward.domain.runtime import RateLimitHeaders
 from github_steward.ports.github import (
     EvidenceFacet,
     RecordedFacet,
     RecordedGitHubResponse,
+    RepositoryScanLimits,
+    RepositoryScanResult,
 )
 from github_steward.ports.secrets import OpaqueBearerToken
 
@@ -48,6 +51,8 @@ _APPROVED_HEADERS: Final = {
 
 
 class _EndpointKind(StrEnum):
+    REPOSITORY = "repository"
+    REPOSITORY_PULLS = "repository_pulls"
     PULL_REQUEST = "pull_request"
     PULL_FILES = "pull_files"
     PULL_COMMITS = "pull_commits"
@@ -98,6 +103,7 @@ class _RequestBinding:
 class _Page:
     recorded: RecordedGitHubResponse
     next_endpoint: _Endpoint | None
+    rate_limits: RateLimitHeaders
 
 
 def _reject(message: str) -> NoReturn:
@@ -291,12 +297,29 @@ def _nonnegative(value: object, label: str) -> int:
     return value
 
 
+def _rate_limit_headers(response: httpx.Response) -> RateLimitHeaders:
+    def integer(name: str) -> int | None:
+        value = response.headers.get(name)
+        if value is None or re.fullmatch(r"[0-9]+", value) is None:
+            return None
+        return int(value)
+
+    return RateLimitHeaders(
+        limit=integer("x-ratelimit-limit"),
+        remaining=integer("x-ratelimit-remaining"),
+        reset_epoch=integer("x-ratelimit-reset"),
+        resource=response.headers.get("x-ratelimit-resource"),
+        retry_after_seconds=integer("retry-after"),
+    )
+
+
 class AuthenticatedGitHubEvidenceAdapter:
     """Supply all GS-I4 evidence facets using one repository-bound bearer."""
 
     __slots__ = (
         "_authorization",
         "_client",
+        "_last_rate_limits",
         "_maximum_attempts",
         "_maximum_response_bytes",
         "_owner",
@@ -357,6 +380,11 @@ class AuthenticatedGitHubEvidenceAdapter:
         self._repository = repository
         self._maximum_attempts = maximum_attempts
         self._maximum_response_bytes = maximum_response_bytes
+        self._last_rate_limits: RateLimitHeaders | None = None
+
+    @property
+    def last_rate_limits(self) -> RateLimitHeaders | None:
+        return self._last_rate_limits
 
     def __repr__(self) -> str:
         return (
@@ -384,6 +412,89 @@ class AuthenticatedGitHubEvidenceAdapter:
         page = self._request(endpoint)
         self._validate_anchor(page.recorded.value, target)
         return page.recorded
+
+    def read_repository_open_pulls(
+        self, *, limits: RepositoryScanLimits
+    ) -> RepositoryScanResult:
+        """Read one exact repository and its complete bounded open-PR set."""
+
+        if not isinstance(limits, RepositoryScanLimits):
+            raise TypeError("limits must be RepositoryScanLimits")
+        if limits.maximum_pages > MAX_PAGES:
+            raise ValueError("maximum_pages exceeds the transport ceiling")
+        repository_endpoint = _Endpoint(
+            _EndpointKind.REPOSITORY,
+            self._owner,
+            self._repository,
+            f"/repos/{self._owner}/{self._repository}",
+            (),
+            False,
+        )
+        repository_page = self._request(repository_endpoint)
+        repository_body = _mapping(
+            repository_page.recorded.value, "repository response"
+        )
+        observed_id = _positive(repository_body.get("id"), "repository id")
+        observed_route = repository_body.get("full_name")
+        if observed_id != self._repository_id or (
+            not isinstance(observed_route, str)
+            or observed_route.casefold()
+            != f"{self._owner}/{self._repository}".casefold()
+        ):
+            _reject("repository response did not match authorization")
+
+        endpoint: _Endpoint | None = _Endpoint(
+            _EndpointKind.REPOSITORY_PULLS,
+            self._owner,
+            self._repository,
+            f"/repos/{self._owner}/{self._repository}/pulls",
+            (("state", "open"), ("per_page", "100")),
+            True,
+        )
+        numbers: set[int] = set()
+        digests = [repository_page.recorded.raw_sha256]
+        rate_limits = [repository_page.rate_limits]
+        pages = 0
+        while endpoint is not None:
+            pages += 1
+            if pages > limits.maximum_pages:
+                raise AcquisitionError(
+                    AcquisitionOutcome.UNSUPPORTED_UPSTREAM_LIMIT,
+                    "repository pull listing exceeded its page ceiling",
+                )
+            page = self._request(endpoint)
+            values = _list(page.recorded.value, "open pull listing")
+            for raw in values:
+                item = _mapping(raw, "open pull")
+                number = _positive(item.get("number"), "open pull number")
+                base = _mapping(item.get("base"), "open pull base")
+                repository = _mapping(base.get("repo"), "open pull repository")
+                route = repository.get("full_name")
+                if _positive(repository.get("id"), "open pull repository id") != (
+                    self._repository_id
+                ) or (
+                    not isinstance(route, str)
+                    or route.casefold()
+                    != f"{self._owner}/{self._repository}".casefold()
+                ):
+                    _reject("open pull listing changed repository identity")
+                if number in numbers:
+                    _reject("open pull listing duplicated a pull request")
+                numbers.add(number)
+                if len(numbers) > limits.maximum_open_prs:
+                    raise AcquisitionError(
+                        AcquisitionOutcome.UNSUPPORTED_UPSTREAM_LIMIT,
+                        "repository open-PR set exceeded its ceiling",
+                    )
+            digests.append(page.recorded.raw_sha256)
+            rate_limits.append(page.rate_limits)
+            endpoint = page.next_endpoint
+        return RepositoryScanResult(
+            observed_id,
+            tuple(sorted(numbers)),
+            tuple(digests),
+            tuple(rate_limits),
+        )
 
     def read_facet(
         self,
@@ -601,6 +712,7 @@ class AuthenticatedGitHubEvidenceAdapter:
                 )
                 try:
                     raw = self._bounded_body(response.iter_bytes())
+                    self._last_rate_limits = _rate_limit_headers(response)
                     outcome = self._classification(response)
                     if (
                         response.status_code >= 500
@@ -623,6 +735,7 @@ class AuthenticatedGitHubEvidenceAdapter:
                             len(raw),
                         ),
                         next_endpoint,
+                        _rate_limit_headers(response),
                     )
                 finally:
                     response.close()

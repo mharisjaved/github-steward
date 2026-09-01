@@ -1,4 +1,4 @@
-"""Bounded version-1 AF_UNIX interface for MintReadToken."""
+"""Bounded AF_UNIX interface for broker-owned GitHub read operations."""
 
 from __future__ import annotations
 
@@ -11,8 +11,22 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Final, Protocol, cast
 
+from github_steward.domain.errors import DomainValidationError
+from github_steward.domain.github_authorization import (
+    GitHubPermissionLevel,
+    InstallationAccount,
+    InstallationAccountType,
+    RepositoryPermissions,
+    RepositoryRoute,
+    RepositorySelection,
+)
+from github_steward.domain.runtime import (
+    VerifiedAuthorizationRefresh,
+    VerifiedInstallationFacts,
+    VerifiedRepositoryRelationship,
+)
 from github_steward.ports.secrets import OpaqueBearerToken
 
 from .credential_broker import CredentialBrokerError, MintReadTokenResult
@@ -24,6 +38,12 @@ _HEADER_BYTES: Final = 4
 
 class ReadTokenBroker(Protocol):
     def MintReadToken(self, work_record_id: str) -> MintReadTokenResult: ...
+
+
+class AuthorizationBroker(Protocol):
+    def ObserveAuthorization(
+        self, work_record_id: str
+    ) -> VerifiedAuthorizationRefresh: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,15 +130,24 @@ class UnixBrokerServer:
                         connection,
                         maximum_frame_bytes=self._maximum_frame_bytes,
                     )
-                    work_record_id = _request_work_record_id(request)
-                    result = self._broker.MintReadToken(work_record_id)
-                    response: dict[str, object] = {
-                        "version": PROTOCOL_VERSION,
-                        "token": result.token._authorized_broker_wire_value(),
-                        "repository_id": result.repository_id,
-                        "authorization_version": result.authorization_version,
-                        "expires_at": _format_utc_expiry(result.expires_at),
-                    }
+                    operation, work_record_id = _request(request)
+                    if operation == "MINT_READ_TOKEN":
+                        result = self._broker.MintReadToken(work_record_id)
+                        response: dict[str, object] = {
+                            "version": PROTOCOL_VERSION,
+                            "token": result.token._authorized_broker_wire_value(),
+                            "repository_id": result.repository_id,
+                            "authorization_version": result.authorization_version,
+                            "expires_at": _format_utc_expiry(result.expires_at),
+                        }
+                    else:
+                        observation = cast(
+                            AuthorizationBroker, self._broker
+                        ).ObserveAuthorization(work_record_id)
+                        response = {
+                            "version": PROTOCOL_VERSION,
+                            "authorization": _authorization_mapping(observation),
+                        }
                 except CredentialBrokerError as exc:
                     response = {
                         "version": PROTOCOL_VERSION,
@@ -176,27 +205,8 @@ class UnixBrokerClient:
         return socket.AF_UNIX
 
     def MintReadToken(self, work_record_id: str) -> UnixMintReadTokenResult:
-        request = {"version": PROTOCOL_VERSION, "work_record_id": work_record_id}
-        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            connection.connect(str(self._path))
-            _send_mapping(
-                connection,
-                request,
-                maximum_frame_bytes=self._maximum_frame_bytes,
-            )
-            response = _receive_mapping(
-                connection,
-                maximum_frame_bytes=self._maximum_frame_bytes,
-            )
-        finally:
-            connection.close()
-        if set(response) == {"version", "error"}:
-            if response.get("version") != PROTOCOL_VERSION or not isinstance(
-                response.get("error"), str
-            ):
-                raise UnixBrokerProtocolError("MALFORMED_RESPONSE")
-            raise UnixBrokerProtocolError(str(response["error"]))
+        response = self._exchange("MINT_READ_TOKEN", work_record_id)
+        _raise_error_response(response)
         if set(response) != {
             "version",
             "token",
@@ -229,6 +239,182 @@ class UnixBrokerClient:
             authorization_version,
             expires_at,
         )
+
+    def ObserveAuthorization(self, work_record_id: str) -> VerifiedAuthorizationRefresh:
+        """Return only strictly validated secret-free authorization facts."""
+
+        response = self._exchange("OBSERVE_AUTHORIZATION", work_record_id)
+        _raise_error_response(response)
+        if set(response) != {"version", "authorization"} or (
+            response["version"] != PROTOCOL_VERSION
+            or isinstance(response["version"], bool)
+        ):
+            raise UnixBrokerProtocolError("MALFORMED_RESPONSE")
+        return _parse_authorization(response["authorization"])
+
+    def _exchange(self, operation: str, work_record_id: str) -> dict[str, object]:
+        request = {
+            "version": PROTOCOL_VERSION,
+            "operation": operation,
+            "work_record_id": work_record_id,
+        }
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            connection.connect(str(self._path))
+            _send_mapping(
+                connection,
+                request,
+                maximum_frame_bytes=self._maximum_frame_bytes,
+            )
+            response = _receive_mapping(
+                connection,
+                maximum_frame_bytes=self._maximum_frame_bytes,
+            )
+        finally:
+            connection.close()
+        return response
+
+
+def _raise_error_response(response: dict[str, object]) -> None:
+    if set(response) != {"version", "error"}:
+        return
+    if response.get("version") != PROTOCOL_VERSION or not isinstance(
+        response.get("error"), str
+    ):
+        raise UnixBrokerProtocolError("MALFORMED_RESPONSE")
+    raise UnixBrokerProtocolError(str(response["error"]))
+
+
+def _parse_authorization(value: object) -> VerifiedAuthorizationRefresh:
+    authorization = _strict_mapping(value, frozenset({"installation", "repositories"}))
+    installation = _strict_mapping(
+        authorization["installation"],
+        frozenset(
+            {
+                "installation_id",
+                "app_id",
+                "account_id",
+                "account_type",
+                "permissions",
+                "repository_selection",
+                "suspended_at",
+                "observed_at",
+                "response_digest",
+            }
+        ),
+    )
+    repositories = authorization["repositories"]
+    if not isinstance(repositories, list):
+        raise UnixBrokerProtocolError("MALFORMED_RESPONSE")
+    try:
+        installation_facts = VerifiedInstallationFacts(
+            installation_id=_positive_wire_integer(installation["installation_id"]),
+            app_id=_positive_wire_integer(installation["app_id"]),
+            account=InstallationAccount(
+                _positive_wire_integer(installation["account_id"]),
+                InstallationAccountType(_wire_string(installation["account_type"])),
+            ),
+            permissions=_parse_permissions(installation["permissions"]),
+            repository_selection=RepositorySelection(
+                _wire_string(installation["repository_selection"])
+            ),
+            suspended_at=(
+                None
+                if installation["suspended_at"] is None
+                else _parse_utc_expiry(installation["suspended_at"])
+            ),
+            observed_at=_parse_utc_expiry(installation["observed_at"]),
+            response_digest=_wire_digest(installation["response_digest"]),
+        )
+        relationships = tuple(
+            _parse_repository_relationship(item) for item in repositories
+        )
+        return VerifiedAuthorizationRefresh(installation_facts, relationships)
+    except (DomainValidationError, ValueError) as exc:
+        raise UnixBrokerProtocolError("MALFORMED_RESPONSE") from exc
+
+
+def _parse_repository_relationship(value: object) -> VerifiedRepositoryRelationship:
+    item = _strict_mapping(
+        value,
+        frozenset(
+            {
+                "repository_id",
+                "route_owner",
+                "route_repository",
+                "expected_authorization_version",
+                "selected",
+                "installation_id",
+                "installation_account_id",
+                "permissions",
+                "response_digest",
+            }
+        ),
+    )
+    selected = item["selected"]
+    if not isinstance(selected, bool):
+        raise UnixBrokerProtocolError("MALFORMED_RESPONSE")
+    return VerifiedRepositoryRelationship(
+        repository_id=_positive_wire_integer(item["repository_id"]),
+        route=RepositoryRoute(
+            _wire_string(item["route_owner"]),
+            _wire_string(item["route_repository"]),
+        ),
+        expected_authorization_version=_nonnegative_wire_integer(
+            item["expected_authorization_version"]
+        ),
+        selected=selected,
+        installation_id=_positive_wire_integer(item["installation_id"]),
+        installation_account_id=_positive_wire_integer(item["installation_account_id"]),
+        permissions=_parse_permissions(item["permissions"]),
+        response_digest=_wire_digest(item["response_digest"]),
+    )
+
+
+def _parse_permissions(value: object) -> RepositoryPermissions:
+    item = _strict_mapping(
+        value, frozenset({"metadata", "pull_requests", "checks", "statuses"})
+    )
+    return RepositoryPermissions(
+        GitHubPermissionLevel(_wire_string(item["metadata"])),
+        GitHubPermissionLevel(_wire_string(item["pull_requests"])),
+        GitHubPermissionLevel(_wire_string(item["checks"])),
+        GitHubPermissionLevel(_wire_string(item["statuses"])),
+    )
+
+
+def _strict_mapping(value: object, keys: frozenset[str]) -> dict[str, object]:
+    if not isinstance(value, dict) or set(value) != keys:
+        raise UnixBrokerProtocolError("MALFORMED_RESPONSE")
+    return cast(dict[str, object], value)
+
+
+def _wire_string(value: object) -> str:
+    if not isinstance(value, str) or value == "" or value != value.strip():
+        raise UnixBrokerProtocolError("MALFORMED_RESPONSE")
+    return value
+
+
+def _wire_digest(value: object) -> str:
+    result = _wire_string(value)
+    if len(result) != 64 or any(
+        character not in "0123456789abcdef" for character in result
+    ):
+        raise UnixBrokerProtocolError("MALFORMED_RESPONSE")
+    return result
+
+
+def _nonnegative_wire_integer(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise UnixBrokerProtocolError("MALFORMED_RESPONSE")
+    return value
+
+
+def _positive_wire_integer(value: object) -> int:
+    result = _nonnegative_wire_integer(value)
+    if result == 0:
+        raise UnixBrokerProtocolError("MALFORMED_RESPONSE")
+    return result
 
 
 def _peer_identity(connection: socket.socket) -> UnixPeerIdentity:
@@ -273,13 +459,19 @@ def _parse_utc_expiry(value: object) -> datetime:
     return parsed.astimezone(UTC)
 
 
-def _request_work_record_id(value: dict[str, object]) -> str:
-    if set(value) != {"version", "work_record_id"}:
+def _request(value: dict[str, object]) -> tuple[str, str]:
+    if set(value) == {"version", "work_record_id"}:
+        operation: object = "MINT_READ_TOKEN"
+    elif set(value) == {"version", "operation", "work_record_id"}:
+        operation = value["operation"]
+    else:
         raise UnixBrokerProtocolError("UNKNOWN_OR_MISSING_FIELD")
     version = value["version"]
     work_record_id = value["work_record_id"]
     if isinstance(version, bool) or version != PROTOCOL_VERSION:
         raise UnixBrokerProtocolError("UNSUPPORTED_VERSION")
+    if operation not in {"MINT_READ_TOKEN", "OBSERVE_AUTHORIZATION"}:
+        raise UnixBrokerProtocolError("UNSUPPORTED_OPERATION")
     if (
         not isinstance(work_record_id, str)
         or work_record_id == ""
@@ -287,7 +479,57 @@ def _request_work_record_id(value: dict[str, object]) -> str:
         or "\x00" in work_record_id
     ):
         raise UnixBrokerProtocolError("INVALID_WORK_RECORD_ID")
-    return work_record_id
+    return str(operation), work_record_id
+
+
+def _request_work_record_id(value: dict[str, object]) -> str:
+    """Compatibility parser retained for version-1 protocol tests."""
+
+    return _request(value)[1]
+
+
+def _authorization_mapping(value: VerifiedAuthorizationRefresh) -> dict[str, object]:
+    installation = value.installation
+    return {
+        "installation": {
+            "installation_id": installation.installation_id,
+            "app_id": installation.app_id,
+            "account_id": installation.account.account_id,
+            "account_type": installation.account.account_type.value,
+            "permissions": _permissions_mapping(installation.permissions),
+            "repository_selection": installation.repository_selection.value,
+            "suspended_at": (
+                None
+                if installation.suspended_at is None
+                else _format_utc_expiry(installation.suspended_at)
+            ),
+            "observed_at": _format_utc_expiry(installation.observed_at),
+            "response_digest": installation.response_digest,
+        },
+        "repositories": [
+            {
+                "repository_id": item.repository_id,
+                "route_owner": item.route.owner,
+                "route_repository": item.route.repository,
+                "expected_authorization_version": (item.expected_authorization_version),
+                "selected": item.selected,
+                "installation_id": item.installation_id,
+                "installation_account_id": item.installation_account_id,
+                "permissions": _permissions_mapping(item.permissions),
+                "response_digest": item.response_digest,
+            }
+            for item in value.repositories
+        ],
+    }
+
+
+def _permissions_mapping(value: RepositoryPermissions) -> dict[str, object]:
+    return {
+        "metadata": value.metadata.value,
+        "pull_requests": value.pull_requests.value,
+        "checks": value.checks.value,
+        "statuses": value.statuses.value,
+    }
 
 
 def _receive_mapping(

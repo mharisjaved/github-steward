@@ -15,9 +15,9 @@ from github_steward.adapters.postgres.metadata import (
     delivery_inbox,
     installation_observation,
     repository_authorization,
+    scheduled_refresh,
     work_record,
 )
-from github_steward.domain.acquisition import GITHUB_REFRESH_WORK_TYPE
 from github_steward.domain.github_authorization import (
     AuthorizationCapability,
     GitHubPermissionLevel,
@@ -29,10 +29,15 @@ from github_steward.domain.github_authorization import (
     RepositoryRoute,
     RepositorySelection,
 )
+from github_steward.domain.runtime import GitHubWorkType, WorkOrigin
 from github_steward.ports.github_authorization import BrokerWorkIdentity
 
 _MAX_BIGINT = (1 << 63) - 1
-_GITHUB_PULL_REQUEST_ENTITY_KIND = "github_pull_request"
+_DELIVERY_ENTITY_KINDS = {
+    GitHubWorkType.REFRESH_GITHUB_PULL_REQUEST: "github_pull_request",
+    GitHubWorkType.REFRESH_GITHUB_REPOSITORY: "github_repository",
+    GitHubWorkType.REFRESH_GITHUB_AUTHORIZATION: "github_authorization",
+}
 
 
 class PostgresGitHubAuthorizationRepository:
@@ -50,12 +55,23 @@ class PostgresGitHubAuthorizationRepository:
                 sa.select(
                     work_record.c.work_record_id,
                     work_record.c.work_type,
+                    work_record.c.delivery_id,
+                    work_record.c.refresh_generation,
                     delivery_inbox.c.provider,
                     delivery_inbox.c.canonical_payload,
+                    scheduled_refresh.c.provider.label("scheduler_provider"),
+                    scheduled_refresh.c.repository_id,
+                    scheduled_refresh.c.pull_number,
+                    scheduled_refresh.c.installation_id,
                 )
-                .join(
+                .outerjoin(
                     delivery_inbox,
                     delivery_inbox.c.delivery_id == work_record.c.delivery_id,
+                )
+                .outerjoin(
+                    scheduled_refresh,
+                    scheduled_refresh.c.scheduled_refresh_id
+                    == work_record.c.scheduled_refresh_id,
                 )
                 .where(work_record.c.work_record_id == work_uuid)
             )
@@ -64,22 +80,39 @@ class PostgresGitHubAuthorizationRepository:
         )
         if row is None:
             return None
-        work_type = str(row["work_type"])
-        if work_type != GITHUB_REFRESH_WORK_TYPE:
-            return BrokerWorkIdentity(
-                work_record_id=str(row["work_record_id"]),
-                provider=str(row["provider"]),
-                work_type=work_type,
-                repository_id=0,
-                pull_number=0,
+        try:
+            work_type = GitHubWorkType(str(row["work_type"]))
+        except ValueError:
+            return None
+        if row["delivery_id"] is not None:
+            repository_id, pull_number, installation_id = _delivery_work_subject(
+                row["canonical_payload"], work_type
             )
-        repository_id, pull_number = _work_subject(row["canonical_payload"])
+            provider = str(row["provider"])
+            origin = WorkOrigin.DELIVERY
+            generation = None
+        else:
+            repository_id = (
+                None if row["repository_id"] is None else int(row["repository_id"])
+            )
+            pull_number = (
+                None if row["pull_number"] is None else int(row["pull_number"])
+            )
+            installation_id = (
+                None if row["installation_id"] is None else int(row["installation_id"])
+            )
+            provider = str(row["scheduler_provider"])
+            origin = WorkOrigin.SCHEDULED_REFRESH
+            generation = int(row["refresh_generation"])
         return BrokerWorkIdentity(
             work_record_id=str(row["work_record_id"]),
-            provider=str(row["provider"]),
+            provider=provider,
             work_type=work_type,
             repository_id=repository_id,
             pull_number=pull_number,
+            installation_id=installation_id,
+            origin=origin,
+            refresh_generation=generation,
         )
 
     def get_repository_authorization(
@@ -142,6 +175,24 @@ class PostgresGitHubAuthorizationRepository:
         if _database_bool(row["write_enabled"], "write_enabled"):
             raise RuntimeError("persisted repository authorization enabled writes")
         return record
+
+    def list_repository_authorizations(
+        self, installation_id: int
+    ) -> tuple[RepositoryAuthorizationV1, ...]:
+        checked = _positive_bigint(installation_id, "installation_id")
+        identifiers = self._connection.scalars(
+            sa.select(repository_authorization.c.repository_id)
+            .where(repository_authorization.c.installation_id == checked)
+            .order_by(repository_authorization.c.repository_id)
+            .limit(10_000)
+        )
+        records: list[RepositoryAuthorizationV1] = []
+        for identifier in identifiers:
+            record = self.get_repository_authorization(int(identifier))
+            if record is None:
+                raise RuntimeError("known authorization disappeared during read")
+            records.append(record)
+        return tuple(records)
 
     def get_installation_observation(
         self,
@@ -299,27 +350,51 @@ def _authorization_values(
     }
 
 
-def _work_subject(value: object) -> tuple[int, int]:
+def _delivery_work_subject(
+    value: object, work_type: GitHubWorkType
+) -> tuple[int | None, int | None, int | None]:
     if not isinstance(value, Mapping):
         raise ValueError("stored GitHub work payload must be a mapping")
-    if value.get("entity_kind") != _GITHUB_PULL_REQUEST_ENTITY_KIND:
+    if value.get("entity_kind") != _DELIVERY_ENTITY_KINDS[work_type]:
         raise ValueError("stored GitHub work entity kind is invalid")
     subject = value.get("entity_id")
-    if not isinstance(subject, str) or subject.count(":") != 1:
+    if not isinstance(subject, str):
         raise ValueError("stored GitHub work subject is invalid")
-    repository_text, pull_text = subject.split(":")
-    if (
-        not repository_text.isascii()
-        or not pull_text.isascii()
-        or not repository_text.isdecimal()
-        or not pull_text.isdecimal()
-        or repository_text.startswith("0")
-        or pull_text.startswith("0")
-    ):
-        raise ValueError("stored GitHub work subject is invalid")
-    repository_id = _positive_bigint(int(repository_text), "repository_id")
-    pull_number = _positive_bigint(int(pull_text), "pull_number")
+    if work_type is GitHubWorkType.REFRESH_GITHUB_PULL_REQUEST:
+        if subject.count(":") != 1:
+            raise ValueError("stored GitHub pull-request subject is invalid")
+        repository_text, pull_text = subject.split(":")
+        return (
+            _decimal_identity(repository_text, "repository_id"),
+            _decimal_identity(pull_text, "pull_number"),
+            None,
+        )
+    identity = _decimal_identity(
+        subject,
+        "repository_id"
+        if work_type is GitHubWorkType.REFRESH_GITHUB_REPOSITORY
+        else "installation_id",
+    )
+    if work_type is GitHubWorkType.REFRESH_GITHUB_REPOSITORY:
+        return identity, None, None
+    return None, None, identity
+
+
+def _work_subject(value: object) -> tuple[int, int]:
+    """GS-I5 compatibility parser for historical pull-request work tests."""
+
+    repository_id, pull_number, installation_id = _delivery_work_subject(
+        value, GitHubWorkType.REFRESH_GITHUB_PULL_REQUEST
+    )
+    if repository_id is None or pull_number is None or installation_id is not None:
+        raise ValueError("stored GitHub pull-request subject is invalid")
     return repository_id, pull_number
+
+
+def _decimal_identity(value: str, field: str) -> int:
+    if not value.isascii() or not value.isdecimal() or value.startswith("0"):
+        raise ValueError(f"stored work subject {field} was invalid")
+    return _positive_bigint(int(value), field)
 
 
 def _canonical_uuid(value: object, field: str) -> UUID:

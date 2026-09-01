@@ -27,6 +27,11 @@ from github_steward.domain.github_authorization import (
     RepositoryRoute,
     RepositorySelection,
 )
+from github_steward.domain.runtime import (
+    MaterializationDisposition,
+    RefreshTarget,
+    scheduled_work_record_id,
+)
 from github_steward.domain.webhook import (
     DeliveryClassification,
     SecurityEventKind,
@@ -41,6 +46,7 @@ from github_steward.domain.webhook import (
 from github_steward.ports.clock import Clock
 from github_steward.ports.github_authorization import GitHubAuthorizationRepository
 from github_steward.ports.persistence import AuditEventRecord
+from github_steward.ports.runtime import RefreshRequestResult
 from github_steward.ports.webhook import (
     SecurityEventRepository,
     WebhookAuditRepository,
@@ -129,6 +135,31 @@ class _AuthorizationRepository:
         return self.authorization
 
 
+class _Scheduler:
+    def __init__(self, *, fail: bool = False) -> None:
+        self.fail = fail
+        self.requests: list[RefreshTarget] = []
+
+    def request_refresh(
+        self,
+        target: RefreshTarget,
+        *,
+        now: datetime,
+        next_due_at: datetime,
+    ) -> RefreshRequestResult:
+        del now, next_due_at
+        if self.fail:
+            raise RuntimeError("scheduler insert failed")
+        self.requests.append(target)
+        work_id = scheduled_work_record_id(target.scheduled_refresh_id, 1)
+        return RefreshRequestResult(
+            target.scheduled_refresh_id,
+            1,
+            MaterializationDisposition.MATERIALIZED,
+            work_id,
+        )
+
+
 class _UnitOfWork:
     def __init__(
         self,
@@ -144,6 +175,7 @@ class _UnitOfWork:
             GitHubAuthorizationRepository,
             authorization,
         )
+        self.refresh_scheduler = _Scheduler(fail=deliveries.fail_work)
         self.fail_commit = fail_commit
         self.commits = 0
         self.rollbacks = 0
@@ -262,9 +294,9 @@ def test_authorized_pr_delivery_commits_exactly_one_work() -> None:
     assert result.work_record_id is not None
     assert unit.commits == 1
     assert authorization.requested == [REPOSITORY_ID]
-    assert len(deliveries.works) == 1
-    assert deliveries.works[0].work_type is (
-        WebhookWorkType.REFRESH_GITHUB_PULL_REQUEST
+    assert len(unit.refresh_scheduler.requests) == 1
+    assert unit.refresh_scheduler.requests[0].work_type.value == (
+        WebhookWorkType.REFRESH_GITHUB_PULL_REQUEST.value
     )
     persisted = deliveries.deliveries[0]
     assert persisted.classification is (
@@ -318,10 +350,10 @@ def test_installation_mismatch_substitutes_only_trusted_authorization_refresh() 
     )
 
     assert result.work_record_id is not None
-    assert deliveries.works[0].work_type is (
-        WebhookWorkType.REFRESH_GITHUB_AUTHORIZATION
+    assert unit.refresh_scheduler.requests[0].work_type.value == (
+        WebhookWorkType.REFRESH_GITHUB_AUTHORIZATION.value
     )
-    assert deliveries.works[0].subject.installation_id == trusted_installation
+    assert unit.refresh_scheduler.requests[0].installation_id == trusted_installation
     persisted = deliveries.deliveries[0]
     assert persisted.classification is (
         DeliveryClassification.AUTHORIZATION_CONTEXT_MISMATCH
@@ -475,7 +507,7 @@ def test_commit_then_lost_ack_redelivery_creates_zero_duplicate_work() -> None:
 
     assert first.outcome is WebhookIngressOutcome.ACCEPTED_NEW
     assert redelivery.outcome is WebhookIngressOutcome.IDEMPOTENT_REPLAY
-    assert len(deliveries.works) == 1
+    assert len(unit.refresh_scheduler.requests) == 1
     assert unit.commits == 2
 
 

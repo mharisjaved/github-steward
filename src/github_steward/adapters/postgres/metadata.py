@@ -71,11 +71,83 @@ delivery_inbox = sa.Table(
     ),
 )
 
+scheduled_refresh = sa.Table(
+    "scheduled_refresh",
+    metadata,
+    sa.Column("scheduled_refresh_id", _UUID, nullable=False),
+    sa.Column("provider", sa.Text(), nullable=False),
+    sa.Column("target_kind", sa.Text(), nullable=False),
+    sa.Column("repository_id", sa.BigInteger(), nullable=True),
+    sa.Column("pull_number", sa.BigInteger(), nullable=True),
+    sa.Column("installation_id", sa.BigInteger(), nullable=True),
+    sa.Column("requested_generation", sa.BigInteger(), nullable=False),
+    sa.Column("materialized_generation", sa.BigInteger(), nullable=False),
+    sa.Column("settled_generation", sa.BigInteger(), nullable=False),
+    sa.Column("next_due_at", _TIMESTAMP, nullable=False),
+    sa.Column("not_before_at", _TIMESTAMP, nullable=False),
+    sa.Column("version", sa.BigInteger(), nullable=False, server_default=sa.text("0")),
+    sa.Column("last_success_at", _TIMESTAMP, nullable=True),
+    sa.Column("created_at", _TIMESTAMP, nullable=False, server_default=_NOW),
+    sa.Column("updated_at", _TIMESTAMP, nullable=False, server_default=_NOW),
+    sa.PrimaryKeyConstraint("scheduled_refresh_id", name="pk_scheduled_refresh"),
+    sa.CheckConstraint("provider = 'github'", name="ck_scheduled_refresh_provider"),
+    sa.CheckConstraint(
+        "target_kind IN ('PULL_REQUEST', 'REPOSITORY', 'AUTHORIZATION')",
+        name="ck_scheduled_refresh_target_kind_inventory",
+    ),
+    sa.CheckConstraint(
+        "(target_kind = 'PULL_REQUEST' AND repository_id > 0 "
+        "AND pull_number > 0 AND installation_id IS NULL) OR "
+        "(target_kind = 'REPOSITORY' AND repository_id > 0 "
+        "AND pull_number IS NULL AND installation_id IS NULL) OR "
+        "(target_kind = 'AUTHORIZATION' AND repository_id IS NULL "
+        "AND pull_number IS NULL AND installation_id > 0)",
+        name="ck_scheduled_refresh_target_shape",
+    ),
+    sa.CheckConstraint(
+        "settled_generation >= 0 "
+        "AND settled_generation <= materialized_generation "
+        "AND materialized_generation <= requested_generation",
+        name="ck_scheduled_refresh_generation_order",
+    ),
+    sa.CheckConstraint("version >= 0", name="ck_scheduled_refresh_version"),
+)
+sa.Index(
+    "uq_scheduled_refresh_pull_request_target",
+    scheduled_refresh.c.provider,
+    scheduled_refresh.c.repository_id,
+    scheduled_refresh.c.pull_number,
+    unique=True,
+    postgresql_where=scheduled_refresh.c.target_kind == "PULL_REQUEST",
+)
+sa.Index(
+    "uq_scheduled_refresh_repository_target",
+    scheduled_refresh.c.provider,
+    scheduled_refresh.c.repository_id,
+    unique=True,
+    postgresql_where=scheduled_refresh.c.target_kind == "REPOSITORY",
+)
+sa.Index(
+    "uq_scheduled_refresh_authorization_target",
+    scheduled_refresh.c.provider,
+    scheduled_refresh.c.installation_id,
+    unique=True,
+    postgresql_where=scheduled_refresh.c.target_kind == "AUTHORIZATION",
+)
+sa.Index(
+    "ix_scheduled_refresh_due",
+    scheduled_refresh.c.next_due_at,
+    scheduled_refresh.c.not_before_at,
+    scheduled_refresh.c.settled_generation,
+)
+
 work_record = sa.Table(
     "work_record",
     metadata,
     sa.Column("work_record_id", _UUID, nullable=False),
-    sa.Column("delivery_id", _UUID, nullable=False),
+    sa.Column("delivery_id", _UUID, nullable=True),
+    sa.Column("scheduled_refresh_id", _UUID, nullable=True),
+    sa.Column("refresh_generation", sa.BigInteger(), nullable=True),
     sa.Column("work_type", sa.Text(), nullable=False),
     sa.Column("state", sa.Text(), nullable=False),
     sa.Column("available_at", _TIMESTAMP, nullable=False),
@@ -91,7 +163,17 @@ work_record = sa.Table(
         ["delivery_inbox.delivery_id"],
         name="fk_work_record_delivery",
     ),
+    sa.ForeignKeyConstraint(
+        ["scheduled_refresh_id"],
+        ["scheduled_refresh.scheduled_refresh_id"],
+        name="fk_work_record_scheduled_refresh",
+    ),
     sa.UniqueConstraint("delivery_id", name="uq_work_record_delivery"),
+    sa.UniqueConstraint(
+        "scheduled_refresh_id",
+        "refresh_generation",
+        name="uq_work_record_scheduler_generation",
+    ),
     sa.CheckConstraint(
         "work_type IN ('PROCESS_SYNTHETIC_OBSERVATION', "
         "'REFRESH_GITHUB_PULL_REQUEST', 'REFRESH_GITHUB_REPOSITORY', "
@@ -103,6 +185,13 @@ work_record = sa.Table(
         name="ck_work_record_state_inventory",
     ),
     sa.CheckConstraint("version >= 0", name="ck_work_record_version_nonnegative"),
+    sa.CheckConstraint(
+        "(delivery_id IS NOT NULL AND scheduled_refresh_id IS NULL "
+        "AND refresh_generation IS NULL) OR "
+        "(delivery_id IS NULL AND scheduled_refresh_id IS NOT NULL "
+        "AND refresh_generation IS NOT NULL AND refresh_generation >= 0)",
+        name="ck_work_record_origin_exactly_one",
+    ),
     sa.CheckConstraint(
         "(state = 'PROCESSING' AND lease_owner IS NOT NULL "
         "AND lease_owner <> '' AND lease_token IS NOT NULL "
@@ -836,6 +925,7 @@ sa.Index(
 
 TABLE_NAMES: Final = (
     "delivery_inbox",
+    "scheduled_refresh",
     "work_record",
     "work_attempt",
     "canonical_observation",

@@ -1064,68 +1064,94 @@ class DeterministicPreparednessPipeline:
                 PreparednessReasonCode.EVIDENCE_MALFORMED_RESPONSE,
             )
 
+        with self._unit_of_work_factory() as unit:
+            result = self.persist_acquired(
+                unit=unit,
+                acquired=acquired,
+                expected_identity=expected_identity,
+                profile_reference=profile_reference,
+            )
+            unit.commit()
+        return result
+
+    def acquire_for_completion(
+        self, target: RepositoryTarget
+    ) -> CoherentAcquisitionResult:
+        """Perform only remote coherent acquisition; persist nothing."""
+
+        acquired = self._acquisition.acquire(target)
+        self._verify_acquisition(acquired)
+        return acquired
+
+    def persist_acquired(
+        self,
+        *,
+        unit: ProcessingUnitOfWork,
+        acquired: CoherentAcquisitionResult,
+        expected_identity: PullRequestIdentity,
+        profile_reference: ProfileReference,
+    ) -> PreparednessPipelineResult:
+        """Persist an acquired result inside a caller-owned completion transaction."""
+
+        self._verify_acquisition(acquired)
         observations, view_record, pointer_observation = self._records(acquired)
         entity_id = github_work_subject(
             acquired.view.anchor.repository_id,
             acquired.view.anchor.pull_number,
         )
-        with self._unit_of_work_factory() as unit:
-            profile, successor_effective_from = self._load_profile(
-                unit,
-                profile_reference,
+        profile, successor_effective_from = self._load_profile(
+            unit,
+            profile_reference,
+        )
+        for observation in observations:
+            unit.observations.append(observation)
+        unit.views.insert(view_record)
+        promotion = CurrentPointerPromotionService(
+            pointers=unit.pointers,
+            decode_view=CoherentAnalysisView.from_mapping,
+        ).promote(
+            entity_kind="github_pull_request",
+            entity_id=entity_id,
+            observation_version_id=pointer_observation,
+            candidate=acquired.view,
+            updated_at=acquired.view.evidence_sealed_at,
+        )
+        evidence = _preparedness_evidence(
+            expected_identity=expected_identity,
+            acquired=acquired,
+            uncertainty_reasons=_pointer_uncertainty(promotion.outcome),
+        )
+        evaluated_at = require_utc_datetime(
+            self._evaluation_clock.now(), "evaluated_at"
+        )
+        assessment = assess_preparedness(
+            profile,
+            evidence,
+            evaluated_at,
+            profile_reference=profile_reference,
+            successor_effective_from=successor_effective_from,
+        )
+        assessment_envelope = self._envelope_factory(assessment.as_mapping())
+        assessment_identifier = preparedness_assessment_id(assessment_envelope.digest)
+        unit.assessments.insert(
+            PreparednessAssessmentRecord(
+                assessment_id=PreparednessAssessmentId(assessment_identifier),
+                repository_id=assessment.identity.repository_id,
+                pull_number=assessment.identity.pull_number,
+                head_sha=assessment.identity.head_sha,
+                profile_id=PreparednessProfileId(str(profile.profile_id)),
+                profile_version=profile.version,
+                profile_digest=profile_reference.digest,
+                analysis_view_id=view_record.view_id,
+                analysis_view_digest=view_record.digest,
+                evidence_sealed_at=assessment.evidence_sealed_at,
+                evaluated_at=assessment.evaluated_at,
+                verdict=assessment.verdict.value,
+                payload=assessment_envelope.payload,
+                digest=assessment_envelope.digest,
+                evidence_observations=view_record.observation_versions,
             )
-            for observation in observations:
-                unit.observations.append(observation)
-            unit.views.insert(view_record)
-            promotion = CurrentPointerPromotionService(
-                pointers=unit.pointers,
-                decode_view=CoherentAnalysisView.from_mapping,
-            ).promote(
-                entity_kind="github_pull_request",
-                entity_id=entity_id,
-                observation_version_id=pointer_observation,
-                candidate=acquired.view,
-                updated_at=acquired.view.evidence_sealed_at,
-            )
-            evidence = _preparedness_evidence(
-                expected_identity=expected_identity,
-                acquired=acquired,
-                uncertainty_reasons=_pointer_uncertainty(promotion.outcome),
-            )
-            evaluated_at = require_utc_datetime(
-                self._evaluation_clock.now(), "evaluated_at"
-            )
-            assessment = assess_preparedness(
-                profile,
-                evidence,
-                evaluated_at,
-                profile_reference=profile_reference,
-                successor_effective_from=successor_effective_from,
-            )
-            assessment_envelope = self._envelope_factory(assessment.as_mapping())
-            assessment_identifier = preparedness_assessment_id(
-                assessment_envelope.digest
-            )
-            unit.assessments.insert(
-                PreparednessAssessmentRecord(
-                    assessment_id=PreparednessAssessmentId(assessment_identifier),
-                    repository_id=assessment.identity.repository_id,
-                    pull_number=assessment.identity.pull_number,
-                    head_sha=assessment.identity.head_sha,
-                    profile_id=PreparednessProfileId(str(profile.profile_id)),
-                    profile_version=profile.version,
-                    profile_digest=profile_reference.digest,
-                    analysis_view_id=view_record.view_id,
-                    analysis_view_digest=view_record.digest,
-                    evidence_sealed_at=assessment.evidence_sealed_at,
-                    evaluated_at=assessment.evaluated_at,
-                    verdict=assessment.verdict.value,
-                    payload=assessment_envelope.payload,
-                    digest=assessment_envelope.digest,
-                    evidence_observations=view_record.observation_versions,
-                )
-            )
-            unit.commit()
+        )
         return PreparednessPipelineResult(
             assessment,
             assessment_identifier,

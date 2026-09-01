@@ -31,7 +31,10 @@ GS_I5_TABLES = {
     "repository_authorization",
 }
 GS_I6_TABLES = {"security_event"}
-EXPECTED_TABLES = GS_I2_TABLES | GS_I4_TABLES | GS_I5_TABLES | GS_I6_TABLES
+GS_I7_TABLES = {"scheduled_refresh"}
+EXPECTED_TABLES = (
+    GS_I2_TABLES | GS_I4_TABLES | GS_I5_TABLES | GS_I6_TABLES | GS_I7_TABLES
+)
 GS_I2_APPEND_ONLY_TABLES = {
     "delivery_inbox",
     "canonical_observation",
@@ -88,21 +91,23 @@ def _truncate_application_data(engine: Engine) -> None:
         )
 
 
-def test_exactly_five_linear_revisions_and_one_head() -> None:
+def test_exactly_six_linear_revisions_and_one_head() -> None:
     script = ScriptDirectory.from_config(_config())
     revisions = list(script.walk_revisions())
-    assert len(revisions) == 5
-    assert revisions[0].revision == "gs_i6_0005"
-    assert revisions[0].down_revision == "gs_i5_0004"
-    assert revisions[1].revision == "gs_i5_0004"
-    assert revisions[1].down_revision == "gs_i4_0003"
-    assert revisions[2].revision == "gs_i4_0003"
-    assert revisions[2].down_revision == "gs_i2_0002"
-    assert revisions[3].revision == "gs_i2_0002"
-    assert revisions[3].down_revision == "gs_i1_0001"
-    assert revisions[4].revision == "gs_i1_0001"
-    assert revisions[4].down_revision is None
-    assert script.get_heads() == ["gs_i6_0005"]
+    assert len(revisions) == 6
+    assert revisions[0].revision == "gs_i7_0006"
+    assert revisions[0].down_revision == "gs_i6_0005"
+    assert revisions[1].revision == "gs_i6_0005"
+    assert revisions[1].down_revision == "gs_i5_0004"
+    assert revisions[2].revision == "gs_i5_0004"
+    assert revisions[2].down_revision == "gs_i4_0003"
+    assert revisions[3].revision == "gs_i4_0003"
+    assert revisions[3].down_revision == "gs_i2_0002"
+    assert revisions[4].revision == "gs_i2_0002"
+    assert revisions[4].down_revision == "gs_i1_0001"
+    assert revisions[5].revision == "gs_i1_0001"
+    assert revisions[5].down_revision is None
+    assert script.get_heads() == ["gs_i7_0006"]
 
 
 def test_transactional_downgrade_and_reupgrade(
@@ -165,7 +170,7 @@ def test_nonempty_inbox_migration_fails_closed_and_can_recover(
             revision = connection.scalar(
                 sa.text("SELECT version_num FROM alembic_version")
             )
-        if revision != "gs_i6_0005":
+        if revision != "gs_i7_0006":
             command.upgrade(_config(), "head")
 
 
@@ -181,3 +186,68 @@ def test_offline_sql_generation_contains_all_revisions(
     assert "Running upgrade gs_i2_0002 -> gs_i4_0003" in output
     assert "Running upgrade gs_i4_0003 -> gs_i5_0004" in output
     assert "Running upgrade gs_i5_0004 -> gs_i6_0005" in output
+    assert "Running upgrade gs_i6_0005 -> gs_i7_0006" in output
+
+
+def test_gs_i7_upgrade_downgrade_reupgrade_preserves_historical_delivery_work(
+    postgres_engine: Engine,
+) -> None:
+    _truncate_application_data(postgres_engine)
+    command.downgrade(_config(), "gs_i6_0005")
+    delivery_id = "10000000-0000-4000-8000-000000000001"
+    work_id = "20000000-0000-4000-8000-000000000001"
+    with postgres_engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO delivery_inbox "
+                "(delivery_id, provider, provider_delivery_id, payload_digest, "
+                "raw_payload_digest, received_at, payload_schema_id, "
+                "payload_schema_version, canonical_payload, payload_digest_format) "
+                "VALUES (:delivery_id, 'github', :provider_delivery_id, :digest, "
+                ":raw_digest, CURRENT_TIMESTAMP, "
+                "'github-steward.github-webhook-delivery/v1', 1, "
+                "CAST(:payload AS jsonb), 'jcs-sha256/v1')"
+            ),
+            {
+                "delivery_id": delivery_id,
+                "provider_delivery_id": "30000000-0000-4000-8000-000000000001",
+                "digest": "a" * 64,
+                "raw_digest": "b" * 64,
+                "payload": ('{"entity_kind":"github_repository","entity_id":"770001"}'),
+            },
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO work_record "
+                "(work_record_id, delivery_id, work_type, state, available_at) "
+                "VALUES (:work_id, :delivery_id, 'REFRESH_GITHUB_REPOSITORY', "
+                "'AVAILABLE', CURRENT_TIMESTAMP)"
+            ),
+            {"work_id": work_id, "delivery_id": delivery_id},
+        )
+    command.upgrade(_config(), "head")
+    with postgres_engine.connect() as connection:
+        row = connection.execute(
+            sa.text(
+                "SELECT delivery_id, scheduled_refresh_id, refresh_generation "
+                "FROM work_record WHERE work_record_id = :work_id"
+            ),
+            {"work_id": work_id},
+        ).one()
+    assert str(row.delivery_id) == delivery_id
+    assert row.scheduled_refresh_id is None
+    assert row.refresh_generation is None
+    command.downgrade(_config(), "gs_i6_0005")
+    with postgres_engine.connect() as connection:
+        assert (
+            connection.scalar(
+                sa.text(
+                    "SELECT count(*) FROM work_record WHERE work_record_id = :work_id"
+                ),
+                {"work_id": work_id},
+            )
+            == 1
+        )
+    with postgres_engine.begin() as connection:
+        connection.exec_driver_sql("TRUNCATE delivery_inbox CASCADE")
+    command.upgrade(_config(), "head")

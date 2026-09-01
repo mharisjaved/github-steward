@@ -636,15 +636,25 @@ def test_legacy_synthetic_processor_cannot_claim_webhook_refresh_work(
 
 
 @pytest.mark.parametrize(
-    "new_work_type",
+    ("new_work_type", "expected_shape", "expected_code"),
     [
-        WebhookWorkType.REFRESH_GITHUB_REPOSITORY,
-        WebhookWorkType.REFRESH_GITHUB_AUTHORIZATION,
+        (
+            WebhookWorkType.REFRESH_GITHUB_REPOSITORY,
+            (7101, None, None),
+            BrokerFailureCode.AUTHORIZATION_NOT_FOUND,
+        ),
+        (
+            WebhookWorkType.REFRESH_GITHUB_AUTHORIZATION,
+            (None, None, 8101),
+            BrokerFailureCode.WORK_NOT_AUTHORIZED,
+        ),
     ],
 )
-def test_postgres_backed_gs_i6_work_remains_broker_ineligible(
+def test_historical_gs_i6_work_loads_typed_and_uses_gs_i7_broker_matrix(
     postgres_engine: Engine,
     new_work_type: WebhookWorkType,
+    expected_shape: tuple[int | None, int | None, int | None],
+    expected_code: BrokerFailureCode,
 ) -> None:
     provider_delivery_id = str(uuid4())
     if new_work_type is WebhookWorkType.REFRESH_GITHUB_REPOSITORY:
@@ -667,8 +677,11 @@ def test_postgres_backed_gs_i6_work_remains_broker_ineligible(
         identity = unit.github_authorization.get_work_identity(work.work_record_id)
     assert identity is not None
     assert identity.work_type == new_work_type.value
-    assert identity.repository_id == 0
-    assert identity.pull_number == 0
+    assert (
+        identity.repository_id,
+        identity.pull_number,
+        identity.installation_id,
+    ) == expected_shape
 
     control_plane = _RejectingControlPlane()
     broker = GitHubReadCredentialBroker(
@@ -682,5 +695,5 @@ def test_postgres_backed_gs_i6_work_remains_broker_ineligible(
     with pytest.raises(CredentialBrokerError) as raised:
         broker.MintReadToken(work.work_record_id)
 
-    assert raised.value.code is BrokerFailureCode.WORK_NOT_AUTHORIZED
+    assert raised.value.code is expected_code
     assert control_plane.token_requests == 0

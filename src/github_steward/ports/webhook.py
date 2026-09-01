@@ -16,6 +16,7 @@ from github_steward.ports.persistence import (
     AuditEventRepository,
     UnitOfWork,
 )
+from github_steward.ports.runtime import RefreshSchedulerRepository
 
 
 class WebhookDeliveryRepository(Protocol):
@@ -63,6 +64,10 @@ class WebhookIngressUnitOfWork(UnitOfWork, Protocol):
     @property
     def github_authorization(self) -> GitHubAuthorizationRepository:
         """Return the trusted GS-I5 repository-authorization context."""
+
+    @property
+    def refresh_scheduler(self) -> RefreshSchedulerRepository:
+        """Return the shared durable target/generation scheduler."""
 
 
 class WebhookIngressUnitOfWorkFactory(Protocol):
