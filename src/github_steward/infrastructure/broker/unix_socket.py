@@ -27,6 +27,10 @@ from github_steward.domain.runtime import (
     VerifiedInstallationFacts,
     VerifiedRepositoryRelationship,
 )
+from github_steward.ports.github_authorization import (
+    RuntimeBrokerError,
+    RuntimeBrokerFailureKind,
+)
 from github_steward.ports.secrets import OpaqueBearerToken
 
 from .credential_broker import CredentialBrokerError, MintReadTokenResult
@@ -61,12 +65,27 @@ class UnixPeerIdentity:
     gid: int
 
 
-class UnixBrokerProtocolError(RuntimeError):
+class UnixBrokerProtocolError(RuntimeBrokerError):
     """A safe local-protocol error that never incorporates request secrets."""
 
     def __init__(self, code: str) -> None:
         self.code = code
-        super().__init__(code)
+        super().__init__(_protocol_failure_kind(code), code)
+
+
+def _protocol_failure_kind(code: str) -> RuntimeBrokerFailureKind:
+    if code in {"BROKER_UNAVAILABLE", "INTERNAL_ERROR", "UPSTREAM_FAILURE"}:
+        return RuntimeBrokerFailureKind.TRANSIENT
+    if code in {
+        "AUTHORIZATION_NOT_FOUND",
+        "AUTHORIZATION_DENIED",
+        "INSTALLATION_NOT_FOUND",
+        "INSTALLATION_MISMATCH",
+        "TOKEN_RESPONSE_REJECTED",
+        "AUTHORIZATION_CHANGED",
+    }:
+        return RuntimeBrokerFailureKind.AUTHORIZATION
+    return RuntimeBrokerFailureKind.TERMINAL
 
 
 class UnixBrokerServer:
@@ -258,8 +277,9 @@ class UnixBrokerClient:
             "operation": operation,
             "work_record_id": work_record_id,
         }
-        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection: socket.socket | None = None
         try:
+            connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             connection.connect(str(self._path))
             _send_mapping(
                 connection,
@@ -270,8 +290,11 @@ class UnixBrokerClient:
                 connection,
                 maximum_frame_bytes=self._maximum_frame_bytes,
             )
+        except OSError as exc:
+            raise UnixBrokerProtocolError("BROKER_UNAVAILABLE") from exc
         finally:
-            connection.close()
+            if connection is not None:
+                connection.close()
         return response
 
 

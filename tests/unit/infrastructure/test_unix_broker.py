@@ -38,6 +38,7 @@ from github_steward.infrastructure.broker.unix_socket import (
     UnixBrokerProtocolError,
     UnixBrokerServer,
 )
+from github_steward.ports.github_authorization import RuntimeBrokerFailureKind
 from github_steward.ports.secrets import OpaqueBearerToken
 
 _MISSING = object()
@@ -305,6 +306,13 @@ def test_broker_failures_return_only_safe_code(tmp_path: Path) -> None:
     assert raised.value.code == BrokerFailureCode.AUTHORIZATION_DENIED.value
     assert "unsafe diagnostic detail" not in str(raised.value)
     _finish(thread, errors, path)
+
+
+def test_missing_local_broker_is_a_typed_retryable_failure(tmp_path: Path) -> None:
+    with pytest.raises(UnixBrokerProtocolError) as raised:
+        UnixBrokerClient(socket_path=tmp_path / "absent.sock").MintReadToken("work-1")
+    assert raised.value.code == "BROKER_UNAVAILABLE"
+    assert raised.value.kind is RuntimeBrokerFailureKind.TRANSIENT
 
 
 def test_existing_path_and_invalid_configuration_are_not_overwritten(

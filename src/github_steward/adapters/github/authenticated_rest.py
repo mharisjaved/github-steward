@@ -723,6 +723,7 @@ class AuthenticatedGitHubEvidenceAdapter:
                         raise AcquisitionError(
                             outcome,
                             f"GitHub returned HTTP {response.status_code}",
+                            rate_limits=self._last_rate_limits,
                         )
                     value = parse_strict_json(raw)
                     next_endpoint = _next_endpoint(

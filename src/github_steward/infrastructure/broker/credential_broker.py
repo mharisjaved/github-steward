@@ -39,6 +39,8 @@ from github_steward.ports.github_authorization import (
     BrokerWorkIdentity,
     GitHubAuthorizationUnitOfWorkFactory,
     MintReadTokenGrant,
+    RuntimeBrokerError,
+    RuntimeBrokerFailureKind,
 )
 from github_steward.ports.secrets import OpaqueBearerToken
 
@@ -60,12 +62,27 @@ class BrokerFailureCode(StrEnum):
     UPSTREAM_FAILURE = "UPSTREAM_FAILURE"
 
 
-class CredentialBrokerError(RuntimeError):
+class CredentialBrokerError(RuntimeBrokerError):
     """A credential-free failure safe for a bounded local response."""
 
     def __init__(self, code: BrokerFailureCode, message: str) -> None:
         self.code = code
-        super().__init__(message)
+        super().__init__(_failure_kind(code), message)
+
+
+def _failure_kind(code: BrokerFailureCode) -> RuntimeBrokerFailureKind:
+    if code is BrokerFailureCode.UPSTREAM_FAILURE:
+        return RuntimeBrokerFailureKind.TRANSIENT
+    if code in {
+        BrokerFailureCode.AUTHORIZATION_NOT_FOUND,
+        BrokerFailureCode.AUTHORIZATION_DENIED,
+        BrokerFailureCode.INSTALLATION_NOT_FOUND,
+        BrokerFailureCode.INSTALLATION_MISMATCH,
+        BrokerFailureCode.TOKEN_RESPONSE_REJECTED,
+        BrokerFailureCode.AUTHORIZATION_CHANGED,
+    }:
+        return RuntimeBrokerFailureKind.AUTHORIZATION
+    return RuntimeBrokerFailureKind.TERMINAL
 
 
 MintReadTokenResult = MintReadTokenGrant

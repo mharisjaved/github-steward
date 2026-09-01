@@ -157,7 +157,10 @@ class CoherentRecordedAcquisitionService:
                 attempted = self._attempt(target, attempt_number)
             except AcquisitionError as exc:
                 raise CoherentAcquisitionFailure(
-                    _reason_for_acquisition(exc.outcome), str(exc)
+                    _reason_for_acquisition(exc.outcome),
+                    str(exc),
+                    outcome=exc.outcome,
+                    rate_limits=exc.rate_limits,
                 ) from exc
             except RequestedReviewerAmbiguityError as exc:
                 raise CoherentAcquisitionFailure(

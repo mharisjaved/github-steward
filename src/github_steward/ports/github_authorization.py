@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Protocol
 
 from github_steward.domain.github_authorization import (
@@ -60,6 +61,22 @@ class MintReadTokenGrant:
     repository_id: int
     authorization_version: int
     expires_at: datetime
+
+
+class RuntimeBrokerFailureKind(StrEnum):
+    """Bounded application-facing broker failure policy."""
+
+    TRANSIENT = "TRANSIENT"
+    AUTHORIZATION = "AUTHORIZATION"
+    TERMINAL = "TERMINAL"
+
+
+class RuntimeBrokerError(RuntimeError):
+    """Secret-free expected broker failure exposed through the runtime port."""
+
+    def __init__(self, kind: RuntimeBrokerFailureKind, message: str) -> None:
+        self.kind = kind
+        super().__init__(message)
 
 
 class RuntimeCredentialBroker(Protocol):

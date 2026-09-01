@@ -7,7 +7,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
-from github_steward.domain.acquisition import CoherentAnalysisView, RepositoryTarget
+from github_steward.domain.acquisition import (
+    AcquisitionOutcome,
+    CoherentAnalysisView,
+    RepositoryTarget,
+)
 from github_steward.domain.canonical import CanonicalEnvelope
 from github_steward.domain.preparedness import PreparednessReasonCode
 from github_steward.domain.runtime import RateLimitHeaders
@@ -152,9 +156,18 @@ RecordedGitHubEvidencePort = GitHubEvidencePort
 class CoherentAcquisitionFailure(RuntimeError):
     """A precise fail-closed acquisition outcome safe for assessment reporting."""
 
-    def __init__(self, reason: PreparednessReasonCode, message: str) -> None:
+    def __init__(
+        self,
+        reason: PreparednessReasonCode,
+        message: str,
+        *,
+        outcome: AcquisitionOutcome | None = None,
+        rate_limits: RateLimitHeaders | None = None,
+    ) -> None:
         super().__init__(message)
         self.reason = reason
+        self.outcome = outcome
+        self.rate_limits = rate_limits
 
 
 @dataclass(frozen=True, slots=True)

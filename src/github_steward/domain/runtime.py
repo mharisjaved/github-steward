@@ -382,6 +382,10 @@ def rate_limit_not_before(
             RuntimeFailureClass.SECONDARY_RATE_LIMIT,
             checked_now + timedelta(seconds=headers.retry_after_seconds),
         )
+    if headers.reset_epoch is not None:
+        reset = datetime.fromtimestamp(headers.reset_epoch, tz=UTC)
+        if reset > checked_now:
+            return RuntimeFailureClass.SECONDARY_RATE_LIMIT, reset
     delay = min(maximum_backoff_seconds, 60 * (2 ** min(retry_number, 4)))
     return RuntimeFailureClass.SECONDARY_RATE_LIMIT, checked_now + timedelta(
         seconds=delay

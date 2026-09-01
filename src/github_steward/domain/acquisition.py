@@ -12,6 +12,7 @@ from uuid import UUID, uuid5
 
 from github_steward.domain.canonical import DIGEST_FORMAT, MAX_SAFE_INTEGER
 from github_steward.domain.errors import DomainValidationError
+from github_steward.domain.runtime import RateLimitHeaders
 
 API_VERSION: Final = "2026-03-10"
 SNAPSHOT_SCHEMA_ID: Final = "github.pull_request_snapshot.v1"
@@ -51,9 +52,16 @@ class AcquisitionOutcome(StrEnum):
 class AcquisitionError(RuntimeError):
     """A classified failure whose message is safe for operator diagnostics."""
 
-    def __init__(self, outcome: AcquisitionOutcome, message: str) -> None:
+    def __init__(
+        self,
+        outcome: AcquisitionOutcome,
+        message: str,
+        *,
+        rate_limits: RateLimitHeaders | None = None,
+    ) -> None:
         super().__init__(message)
         self.outcome = outcome
+        self.rate_limits = rate_limits
 
 
 @dataclass(frozen=True, slots=True)

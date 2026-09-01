@@ -26,7 +26,11 @@ from github_steward.domain.acquisition import (
     RepositoryTarget,
 )
 from github_steward.domain.github_authorization import RepositoryAuthorizationV1
-from github_steward.domain.preparedness import ProfileReference, PullRequestIdentity
+from github_steward.domain.preparedness import (
+    PreparednessReasonCode,
+    ProfileReference,
+    PullRequestIdentity,
+)
 from github_steward.domain.runtime import (
     GitHubWorkType,
     RateLimitHeaders,
@@ -38,6 +42,7 @@ from github_steward.domain.runtime import (
 )
 from github_steward.ports.clock import Clock
 from github_steward.ports.github import (
+    CoherentAcquisitionFailure,
     CoherentAcquisitionResult,
     RepositoryReadPort,
     RepositoryScanLimits,
@@ -45,6 +50,8 @@ from github_steward.ports.github import (
 )
 from github_steward.ports.github_authorization import (
     MintReadTokenGrant,
+    RuntimeBrokerError,
+    RuntimeBrokerFailureKind,
     RuntimeCredentialBroker,
 )
 from github_steward.ports.persistence import ProcessingUnitOfWork
@@ -102,6 +109,10 @@ class ProfileReferenceResolver(Protocol):
     def __call__(self, repository_id: int) -> ProfileReference: ...
 
 
+class _LeaseOwnershipLost(RuntimeError):
+    """Expected bounded loss of the accepted GS-I2 lease."""
+
+
 @dataclass(frozen=True, slots=True)
 class _PreparednessCompletionEffect:
     pipeline: DeterministicPreparednessPipeline
@@ -145,7 +156,7 @@ class PreparednessPullRequestKernel:
         if pull_number is None or repository_id is None:
             raise RuntimeError("pull-request work identity was incomplete")
         if not renewer.renew():
-            raise RuntimeError("lease was lost before coherent acquisition")
+            raise _LeaseOwnershipLost("lease was lost before coherent acquisition")
         pipeline = self._pipeline_factory(grant=grant, authorization=authorization)
         acquired = pipeline.acquire_for_completion(
             RepositoryTarget(
@@ -156,12 +167,13 @@ class PreparednessPullRequestKernel:
         )
         anchor = acquired.view.anchor
         if anchor.repository_id != repository_id or anchor.pull_number != pull_number:
-            raise AcquisitionError(
-                AcquisitionOutcome.MALFORMED_RESPONSE,
+            raise CoherentAcquisitionFailure(
+                PreparednessReasonCode.EVIDENCE_IDENTITY_MISMATCH,
                 "coherent acquisition changed the work identity",
+                outcome=AcquisitionOutcome.MALFORMED_RESPONSE,
             )
         if not renewer.renew():
-            raise RuntimeError("lease was lost after coherent acquisition")
+            raise _LeaseOwnershipLost("lease was lost after coherent acquisition")
         expected = PullRequestIdentity(
             repository_id=anchor.repository_id,
             pull_request_id=anchor.pull_request_id,
@@ -272,7 +284,10 @@ class ConvergentGitHubRefreshHandler:
         if work_type is GitHubWorkType.REFRESH_GITHUB_PULL_REQUEST:
             return self._pull_request(work, renewer=renewer, shutdown=shutdown)
         if work_type is GitHubWorkType.REFRESH_GITHUB_AUTHORIZATION:
-            facts = self._broker.ObserveAuthorization(work.identity.work_record_id)
+            try:
+                facts = self._broker.ObserveAuthorization(work.identity.work_record_id)
+            except RuntimeBrokerError as exc:
+                return self._broker_failure(work, exc)
             self._metrics.increment("authorization_refresh")
             return WorkExecutionResult(
                 WorkExecutionDisposition.SUCCEEDED,
@@ -284,13 +299,22 @@ class ConvergentGitHubRefreshHandler:
 
     def _authorization(
         self, repository_id: int, expected_version: int
-    ) -> RepositoryAuthorizationV1:
+    ) -> RepositoryAuthorizationV1 | WorkExecutionResult:
         with self._factory() as unit_of_work:
             value = unit_of_work.github_authorization.get_repository_authorization(
                 repository_id
             )
-        if value is None or value.authorization_version != expected_version:
-            raise RuntimeError("repository authorization epoch changed")
+        if value is None:
+            self._metrics.increment("authorization_epoch_missing")
+            return WorkExecutionResult(WorkExecutionDisposition.TERMINAL)
+        if value.authorization_version != expected_version:
+            self._metrics.increment("authorization_epoch_changed")
+            return WorkExecutionResult(
+                WorkExecutionDisposition.TERMINAL,
+                completion_effect=_AuthorizationReconciliationEffect(
+                    value.installation_id, self._clock.now()
+                ),
+            )
         return value
 
     def _repository(
@@ -299,8 +323,12 @@ class ConvergentGitHubRefreshHandler:
         repository_id = work.identity.repository_id
         if repository_id is None:
             raise RuntimeError("repository work lost its repository identity")
-        grant = self._broker.MintReadToken(work.identity.work_record_id)
+        grant = self._mint(work)
+        if isinstance(grant, WorkExecutionResult):
+            return grant
         authorization = self._authorization(repository_id, grant.authorization_version)
+        if isinstance(authorization, WorkExecutionResult):
+            return authorization
         if not renewer.renew():
             return WorkExecutionResult(
                 WorkExecutionDisposition.RETRY, self._clock.now()
@@ -349,14 +377,19 @@ class ConvergentGitHubRefreshHandler:
                 return reader.read_repository_open_pulls(limits=self._limits)
             except AcquisitionError as exc:
                 if exc.outcome is AcquisitionOutcome.RATE_LIMITED:
-                    return self._rate_limited(reader.last_rate_limits)
+                    return self._rate_limited(reader.last_rate_limits, work=work)
                 if exc.outcome is AcquisitionOutcome.FORBIDDEN and remint:
-                    self._broker.InvalidateReadToken(work.identity.work_record_id)
-                    fresh = self._broker.MintReadToken(work.identity.work_record_id)
+                    try:
+                        self._broker.InvalidateReadToken(work.identity.work_record_id)
+                        fresh = self._broker.MintReadToken(work.identity.work_record_id)
+                    except RuntimeBrokerError as broker_failure:
+                        return self._broker_failure(work, broker_failure)
                     current = self._authorization(
                         authorization.repository_id,
                         fresh.authorization_version,
                     )
+                    if isinstance(current, WorkExecutionResult):
+                        return current
                     return self._scan_repository(
                         work=work,
                         grant=fresh,
@@ -381,12 +414,18 @@ class ConvergentGitHubRefreshHandler:
                     )
                 return WorkExecutionResult(WorkExecutionDisposition.TERMINAL)
 
-    def _rate_limited(self, headers: RateLimitHeaders | None) -> WorkExecutionResult:
+    def _rate_limited(
+        self,
+        headers: RateLimitHeaders | None,
+        *,
+        work: ClaimedRefreshWork,
+    ) -> WorkExecutionResult:
         parsed = RateLimitHeaders() if headers is None else headers
         decision = rate_limit_not_before(
             status_code=403 if parsed.remaining == 0 else 429,
             headers=parsed,
             now=self._clock.now(),
+            retry_number=max(0, work.attempt_number - 1),
         )
         if decision is None:
             raise RuntimeError("rate-limit classification disappeared")
@@ -409,8 +448,31 @@ class ConvergentGitHubRefreshHandler:
         repository_id = work.identity.repository_id
         if repository_id is None:
             raise RuntimeError("pull-request work lost repository identity")
-        grant = self._broker.MintReadToken(work.identity.work_record_id)
+        grant = self._mint(work)
+        if isinstance(grant, WorkExecutionResult):
+            return grant
         authorization = self._authorization(repository_id, grant.authorization_version)
+        if isinstance(authorization, WorkExecutionResult):
+            return authorization
+        return self._acquire_pull_request(
+            work,
+            grant=grant,
+            authorization=authorization,
+            renewer=renewer,
+            shutdown=shutdown,
+            remint=True,
+        )
+
+    def _acquire_pull_request(
+        self,
+        work: ClaimedRefreshWork,
+        *,
+        grant: MintReadTokenGrant,
+        authorization: RepositoryAuthorizationV1,
+        renewer: LeaseRenewer,
+        shutdown: ShutdownSignal,
+        remint: bool,
+    ) -> WorkExecutionResult:
         try:
             effect = self._pull_request_kernel.acquire(
                 work=work,
@@ -419,19 +481,100 @@ class ConvergentGitHubRefreshHandler:
                 renewer=renewer,
                 shutdown=shutdown,
             )
-        except AcquisitionError as exc:
-            if exc.outcome is AcquisitionOutcome.RATE_LIMITED:
-                return self._rate_limited(None)
-            if exc.outcome in {
-                AcquisitionOutcome.TRANSPORT_ERROR,
-                AcquisitionOutcome.TIMEOUT,
-                AcquisitionOutcome.UPSTREAM_SERVER_ERROR,
-            }:
+        except _LeaseOwnershipLost:
+            return WorkExecutionResult(
+                WorkExecutionDisposition.RETRY,
+                not_before_at=self._clock.now(),
+            )
+        except CoherentAcquisitionFailure as exc:
+            if exc.reason is PreparednessReasonCode.EVIDENCE_PERMISSION_DENIED:
+                if remint:
+                    try:
+                        self._broker.InvalidateReadToken(work.identity.work_record_id)
+                        fresh = self._broker.MintReadToken(work.identity.work_record_id)
+                    except RuntimeBrokerError as broker_failure:
+                        return self._broker_failure(work, broker_failure)
+                    current = self._authorization(
+                        authorization.repository_id,
+                        fresh.authorization_version,
+                    )
+                    if isinstance(current, WorkExecutionResult):
+                        return current
+                    return self._acquire_pull_request(
+                        work,
+                        grant=fresh,
+                        authorization=current,
+                        renewer=renewer,
+                        shutdown=shutdown,
+                        remint=False,
+                    )
+                return WorkExecutionResult(
+                    WorkExecutionDisposition.TERMINAL,
+                    completion_effect=_AuthorizationReconciliationEffect(
+                        authorization.installation_id, self._clock.now()
+                    ),
+                )
+            if exc.reason is PreparednessReasonCode.EVIDENCE_RATE_LIMITED:
+                return self._rate_limited(exc.rate_limits, work=work)
+            if (
+                exc.outcome
+                in {
+                    AcquisitionOutcome.TRANSPORT_ERROR,
+                    AcquisitionOutcome.TIMEOUT,
+                    AcquisitionOutcome.UPSTREAM_SERVER_ERROR,
+                }
+                or exc.reason is PreparednessReasonCode.EVIDENCE_TRANSPORT_UNCERTAIN
+            ):
                 return WorkExecutionResult(
                     WorkExecutionDisposition.RETRY,
-                    self._clock.now() + timedelta(seconds=60),
+                    self._clock.now()
+                    + timedelta(seconds=self._bounded_retry_seconds(work)),
                 )
             return WorkExecutionResult(WorkExecutionDisposition.TERMINAL)
         return WorkExecutionResult(
             WorkExecutionDisposition.SUCCEEDED, completion_effect=effect
         )
+
+    def _mint(
+        self, work: ClaimedRefreshWork
+    ) -> MintReadTokenGrant | WorkExecutionResult:
+        try:
+            return self._broker.MintReadToken(work.identity.work_record_id)
+        except RuntimeBrokerError as exc:
+            return self._broker_failure(work, exc)
+
+    def _broker_failure(
+        self, work: ClaimedRefreshWork, failure: RuntimeBrokerError
+    ) -> WorkExecutionResult:
+        if failure.kind is RuntimeBrokerFailureKind.TRANSIENT:
+            self._metrics.increment("broker_transient_failure")
+            return WorkExecutionResult(
+                WorkExecutionDisposition.RETRY,
+                self._clock.now()
+                + timedelta(seconds=self._bounded_retry_seconds(work)),
+            )
+        if failure.kind is RuntimeBrokerFailureKind.AUTHORIZATION:
+            self._metrics.increment("broker_authorization_failure")
+            repository_id = work.identity.repository_id
+            if repository_id is not None:
+                with self._factory() as unit_of_work:
+                    authorization = (
+                        unit_of_work.github_authorization.get_repository_authorization(
+                            repository_id
+                        )
+                    )
+                if authorization is not None:
+                    return WorkExecutionResult(
+                        WorkExecutionDisposition.TERMINAL,
+                        completion_effect=_AuthorizationReconciliationEffect(
+                            authorization.installation_id,
+                            self._clock.now(),
+                        ),
+                    )
+        self._metrics.increment("broker_terminal_failure")
+        return WorkExecutionResult(WorkExecutionDisposition.TERMINAL)
+
+    @staticmethod
+    def _bounded_retry_seconds(work: ClaimedRefreshWork) -> int:
+        exponent = min(max(0, work.attempt_number - 1), 4)
+        return min(900, 60 * (1 << exponent))

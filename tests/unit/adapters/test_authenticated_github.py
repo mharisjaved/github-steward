@@ -25,6 +25,7 @@ from github_steward.domain.acquisition import (
     AcquisitionOutcome,
     RepositoryTarget,
 )
+from github_steward.domain.runtime import RateLimitHeaders
 from github_steward.ports.github import (
     EvidenceFacet,
     GitHubEvidencePort,
@@ -685,6 +686,36 @@ def test_http_failures_are_classified_without_credential_leakage(
     assert raised.value.outcome is outcome
     assert SHORT_SECRET not in str(raised.value)
     assert SHORT_SECRET not in repr(raised.value)
+
+
+def test_rate_limit_failure_carries_only_scheduling_headers() -> None:
+    adapter, _ = _adapter(
+        lambda _: httpx.Response(
+            429,
+            content=b"{}",
+            headers={
+                "X-RateLimit-Limit": "5000",
+                "X-RateLimit-Remaining": "17",
+                "X-RateLimit-Reset": "1788264090",
+                "X-RateLimit-Resource": "core",
+                "Retry-After": "45",
+                "X-Secret-Upstream-Detail": "must-not-propagate",
+            },
+        )
+    )
+    try:
+        with pytest.raises(AcquisitionError) as raised:
+            adapter.read_anchor(TARGET)
+    finally:
+        adapter.close()
+    assert raised.value.rate_limits == RateLimitHeaders(
+        limit=5000,
+        remaining=17,
+        reset_epoch=1788264090,
+        resource="core",
+        retry_after_seconds=45,
+    )
+    assert "must-not-propagate" not in repr(raised.value.rate_limits)
 
 
 def test_server_retry_can_recover_but_transport_and_timeout_are_bounded() -> None:

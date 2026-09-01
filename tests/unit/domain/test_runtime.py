@@ -137,12 +137,24 @@ def test_generation_order_is_binding() -> None:
 def test_primary_secondary_and_fallback_rate_limit_delays() -> None:
     primary = rate_limit_not_before(
         status_code=403,
-        headers=RateLimitHeaders(remaining=0, reset_epoch=int(NOW.timestamp()) + 90),
+        headers=RateLimitHeaders(
+            remaining=0,
+            reset_epoch=int(NOW.timestamp()) + 90,
+            retry_after_seconds=17,
+        ),
         now=NOW,
     )
     secondary = rate_limit_not_before(
         status_code=429,
         headers=RateLimitHeaders(retry_after_seconds=17),
+        now=NOW,
+    )
+    secondary_reset = rate_limit_not_before(
+        status_code=429,
+        headers=RateLimitHeaders(
+            remaining=5,
+            reset_epoch=int(NOW.timestamp()) + 33,
+        ),
         now=NOW,
     )
     fallback = rate_limit_not_before(
@@ -158,6 +170,10 @@ def test_primary_secondary_and_fallback_rate_limit_delays() -> None:
     assert secondary == (
         RuntimeFailureClass.SECONDARY_RATE_LIMIT,
         NOW + timedelta(seconds=17),
+    )
+    assert secondary_reset == (
+        RuntimeFailureClass.SECONDARY_RATE_LIMIT,
+        NOW + timedelta(seconds=33),
     )
     assert fallback == (
         RuntimeFailureClass.SECONDARY_RATE_LIMIT,
