@@ -1,4 +1,8 @@
-# AFEF v0.2.0 High Assurance GS-I7 implementation-candidate record.
+# AFEF v0.2.0 High Assurance GS-I7 lifecycle closeout record.
+# This record preserves the initial candidate, the bounded correction, and the
+# later Product Owner integration and closeout authorizations in chronological
+# order. No earlier review or acceptance event timestamp was supplied; the
+# timestamps below record receipt of completed dispositions.
 schema_version: "0.2.0"
 work_id: "GS-I7"
 related_specifications:
@@ -15,10 +19,10 @@ scope:
   in_scope:
     - "Implement the convergent PostgreSQL target/generation scheduler, read-worker, network-free reconciler, typed work identity, work-origin migration, broker authorization split, bounded repository enumeration, rate handling, health/metrics abstractions, and deterministic offline proofs from exact baseline 14f95d6e378836c81309fb99d8feae32916057c2."
     - "Resolve GS-I6-LIM-001 while retaining every delivery provenance row, using one repository target and at most one dirty follow-up generation for the mandatory 100-before/50-during proof."
-    - "Create one local candidate commit and a non-overwriting secret-safe implementation evidence package for independent Implementation Supervisor review."
+    - "Preserve the initial implementation candidate and its one authorized bounded correction, integrate the exact corrected candidate by direct non-force fast-forward, remotely verify it, and record this documentation-only lifecycle closeout."
   out_of_scope:
-    - "Live GitHub, connectors, real App credentials, GitHub writes, permission expansion, external schedulers/queues, OAuth/UI, deployment, production, GS-I8, push, merge, tag, remote branch, or pull request."
-    - "Reconstructing a GS-I5 specification, rewriting GS-D2 or migrations 0001-0005, provenance repair beyond carrying AFEF-PROV-001/002, or changing historical delivery rows."
+    - "Live GitHub API or connector operation, real App credentials, product GitHub writes, permission expansion, external schedulers or queues, OAuth/UI, deployment, production, release, tag, pull request, merge commit, or GS-I8 implementation."
+    - "Reconstructing a GS-I5 specification, rewriting GS-D2 or migrations 0001 through 0006, provenance repair beyond carrying AFEF-PROV-001 and AFEF-PROV-002, or changing historical delivery rows."
 authorization_envelope:
   operations:
     - operation_id: "OP-GS-I7-LOCAL-READS"
@@ -30,33 +34,54 @@ authorization_envelope:
       effect_class: local-reversible-write
       decision: permitted
       authorization_requirement: separate_reference
-      description: "Modify no more than 60 authorized paths, create one local candidate commit, and create the non-overwriting GS-I7 evidence package."
+      description: "Historically authorized GS-I7 implementation and bounded correction writes, local commits, and non-overwriting implementation evidence packages."
     - operation_id: "OP-GS-I7-DISPOSABLE-DATABASES"
       effect_class: local-destructive
       decision: permitted
       authorization_requirement: separate_reference
       description: "Create, migrate, downgrade, re-upgrade, and remove only harness-designated disposable local PostgreSQL 16 databases without changing grants."
+    - operation_id: "OP-GS-I7-CLOSEOUT-WRITES"
+      effect_class: local-reversible-write
+      decision: permitted
+      authorization_requirement: separate_reference
+      description: "Change only .afef/project-manifest.yaml and .afef/work-records/gs-i7.yaml and create one direct-descendant documentation closeout commit."
+    - operation_id: "OP-GS-I7-INTEGRATION-REMOTE-READS"
+      effect_class: external-read
+      decision: permitted
+      authorization_requirement: separate_reference
+      description: "Fetch origin/main only for exact pre-push and post-push candidate-integration and lifecycle-closeout verification."
+    - operation_id: "OP-GS-I7-INTEGRATION-REMOTE-WRITES"
+      effect_class: external-write
+      decision: permitted
+      authorization_requirement: separate_reference
+      description: "Push only corrected candidate 04c75512ca6a94a816c868c0939bb8a46ffa9260 and its one direct-descendant documentation closeout to main by normal non-force fast-forward."
     - operation_id: "OP-GS-I7-LIVE-GITHUB"
       effect_class: external-read
       decision: prohibited
       authorization_requirement: not_applicable
-      description: "Live GitHub API, connector, webhook, App key, installation token, and remote Git access are prohibited in this pass."
-    - operation_id: "OP-GS-I7-GITHUB-WRITES"
+      description: "Live GitHub API, connector, webhook, App key, installation token, and product runtime access remain prohibited; bounded remote Git verification is authorized only by the integration operations above."
+    - operation_id: "OP-GS-I7-PRODUCT-GITHUB-WRITES"
       effect_class: external-write
       decision: prohibited
       authorization_requirement: not_applicable
-      description: "Product and repository GitHub mutations, push, PR, merge, tag, release, and publication are prohibited."
+      description: "The GS-I7 product boundary may not issue GitHub POST, PATCH, PUT, or DELETE requests or receive expanded repository permissions."
     - operation_id: "OP-GS-I7-PRODUCTION-OR-GS-I8"
       effect_class: publication-release
       decision: prohibited
       authorization_requirement: not_applicable
-      description: "Production, deployment, and GS-I8 remain unauthorized."
+      description: "Production, deployment, publication, release, and GS-I8 implementation remain unauthorized."
   authorization_references:
     - authorization_id: "AUTH-GS-I7-PRODUCT-OWNER-KICKOFF"
-      reference: "The externally supplied GS-I7 IDE Agent Authorized Implementation Pass explicitly authorizes this one bounded local implementation candidate and evidence package from baseline 14f95d6e378836c81309fb99d8feae32916057c2; no second implementation authorization is required."
+      reference: "The externally supplied GS-I7 IDE Agent Authorized Implementation Pass explicitly authorized the bounded local implementation candidate and evidence package from baseline 14f95d6e378836c81309fb99d8feae32916057c2; the later supervisor-directed bounded correction pass authorized exactly one direct-child correction commit."
       operation_ids:
         - "OP-GS-I7-IMPLEMENTATION-WRITES"
         - "OP-GS-I7-DISPOSABLE-DATABASES"
+    - authorization_id: "AUTH-GS-I7-INTEGRATION-AND-CLOSEOUT"
+      reference: "Product Owner exact GS-I7 candidate acceptance and authorization for direct non-force integration, remote verification, and the immediately following one-commit documentation-only lifecycle closeout."
+      operation_ids:
+        - "OP-GS-I7-CLOSEOUT-WRITES"
+        - "OP-GS-I7-INTEGRATION-REMOTE-READS"
+        - "OP-GS-I7-INTEGRATION-REMOTE-WRITES"
   affected_paths:
     - ".afef/specifications/gs-i7-read-worker-runtime-and-reconciliation.md"
     - ".afef/work-records/gs-i7.yaml"
@@ -85,49 +110,105 @@ authorization_envelope:
     - "tests/unit/application/test_runtime_shutdown.py"
     - "tests/unit/application/test_refresh_execution.py"
     - "tests/architecture/test_gs_i7_runtime_boundaries.py"
+    - ".afef/project-manifest.yaml"
   constraints:
-    - "Create branch gs-i7-read-worker-runtime-reconciliation and exactly one direct-child commit with subject feat: add read worker runtime and reconciliation; do not amend, rebase, squash, or add a correction commit."
+    - "Preserve accepted history 14f95d6e378836c81309fb99d8feae32916057c2 -> 59255314d529db1f849463319bfec7fd37951f7f -> 04c75512ca6a94a816c868c0939bb8a46ffa9260; the initial candidate and bounded correction remain separate, with no amend, rebase, squash, replacement, or history rewrite."
     - "Preserve settled <= materialized <= requested, exact semantic-target uniqueness, database-enforced exclusive origins, committed lease ownership before I/O, guarded completion, and all-or-nothing repository fan-out."
-    - "Caller-controlled broker scope, App JWT/private-key egress, fake delivery rows, partial coherent evidence, partial repository fan-out, process-memory-only coalescing, and GitHub write methods are forbidden."
-    - "Add no direct dependency; preserve uv.lock and accepted migrations 0001-0005; remain within 60 changed paths."
+    - "Caller-controlled broker scope, App JWT or private-key egress, fake delivery rows, partial coherent evidence, partial repository fan-out, process-memory-only coalescing, and GitHub write methods are forbidden."
+    - "Add no direct dependency; preserve uv.lock and accepted migrations 0001 through 0006; the accepted candidate remains within the 60-path ceiling."
+    - "Use only direct non-force fast-forwards for corrected-candidate integration and this one documentation closeout commit; force_push=false and history_rewritten=false."
+    - "The lifecycle closeout changes only .afef/project-manifest.yaml and .afef/work-records/gs-i7.yaml, changes no product code, and preserves the historical correction and provenance debts."
   stop_conditions:
-    - "Stop for exact-baseline, provenance, environment, PostgreSQL, dependency, security, architecture, migration-history, path-ceiling, live-GitHub, permission, external-scheduler, GS-I8, or unresolved validation blocker."
+    - "Stop on any candidate, tree, ancestry, clean-state, origin/main, or concurrent-remote mismatch; branch-protection rejection; validation failure; unauthorized closeout path; force-push requirement; history rewrite; product-code change; live-GitHub requirement; dependency change; or GS-I8 expansion."
 deliverables:
-  - "SPEC-0008, GS-I7 migration/runtime/application/broker implementation, deterministic offline tests, one local candidate commit, candidate bundle, evidence archive, traceability, validation summary, and checksums."
-implementation_state: implemented
+  - "SPEC-0008, the bounded GS-I7 implementation and migration, deterministic offline validation, the preserved two-commit accepted candidate and evidence packages, direct non-force integration, remote verification, and repository-owned lifecycle closeout."
+implementation_state: verified
 implementer:
   actor_id: "local-ide-agent-gs-i7"
   role: ide_agent
 repository_evidence:
-  working_tree: "The exact implementation tree is recorded by the single authorized candidate commit and external candidate/evidence manifests."
+  commit: "04c75512ca6a94a816c868c0939bb8a46ffa9260"
+  working_tree: "Exact corrected candidate tree f943b941d2017c14cccd7bce88f13a6d817fcd1b with parent 59255314d529db1f849463319bfec7fd37951f7f; integrated and remotely verified on origin/main by direct non-force fast-forward."
 validation_summaries:
   - check: "Combined preimplementation gate"
     result: passed
-    summary: "GS-I7_PREIMPLEMENTATION_GREEN: exact commit/tree and clean state, CPython 3.12, offline uv, PostgreSQL 16, gs_i6_0005 head, byte-identical 0001-0005, non-colliding evidence destination, zero dependency delta, seam review, and <=60-path feasibility passed."
-  - check: "Candidate validation"
+    summary: "GS-I7_PREIMPLEMENTATION_GREEN: exact commit/tree and clean state, CPython 3.12, offline uv, PostgreSQL 16, gs_i6_0005 head, byte-identical migrations 0001 through 0005, non-colliding evidence destination, zero dependency delta, seam review, and <=60-path feasibility passed."
+  - check: "Initial implementation candidate"
     result: passed
-    summary: "Ruff, strict mypy, five Import Linter contracts, PostgreSQL 16 migration/runtime tests, deterministic concurrency/rate/fake-GitHub/architecture proofs, 1,370-test full regression, 95.251938 percent branch coverage, 97.192340 percent combined coverage, AFEF, integrity, and secret-safety gates pass; the external package records bundle/archive verification."
+    summary: "Initial candidate 59255314d529db1f849463319bfec7fd37951f7f with tree 515d93d9ca7e20724b8396f0c20327f0137d3805 completed the authorized implementation and validation pass; independent supervisor review returned AMBER with four bounded correction findings."
+  - check: "Bounded correction candidate"
+    result: passed
+    summary: "Correction 04c75512ca6a94a816c868c0939bb8a46ffa9260 with tree f943b941d2017c14cccd7bce88f13a6d817fcd1b and parent 59255314d529db1f849463319bfec7fd37951f7f hardened real coherent-acquisition failure mapping, PR credential/rate policy, real convergence evidence, and crash/restart evidence without changing migrations or dependencies."
+  - check: "Implementation Supervisor findings"
+    result: passed
+    summary: "GS-I7-SUP-001=CLOSED; GS-I7-SUP-002=CLOSED; GS-I7-SUP-EVID-001=CLOSED; GS-I7-SUP-EVID-002=CLOSED."
+  - check: "GS-I7 assurance disposition"
+    result: passed
+    summary: "Implementation Supervisor disposition=GREEN and Focused Independent Runtime/Concurrency Review disposition=GREEN for exact corrected candidate 04c75512ca6a94a816c868c0939bb8a46ffa9260 with tree f943b941d2017c14cccd7bce88f13a6d817fcd1b."
+  - check: "GS-I6-LIM-001 closure"
+    result: passed
+    summary: "GS-I6-LIM-001=CLOSED_BY_GS-I7 while preserving its historical meaning as pre-GS-I7 CI delivery amplification; total_durable_deliveries=150, initial_generation=100, follow_up_generation=150, repository_scans=2, maximum_concurrent_scans=1, no_lost_demand=true."
+  - check: "GS-I7 Product Owner acceptance and integration"
+    result: passed
+    summary: "Product Owner exact-candidate acceptance=FORMALLY_ACCEPTED; method=DIRECT_NON_FORCE_FAST_FORWARD; result=INTEGRATED_AND_REMOTELY_VERIFIED; force_push=false; history_rewritten=false."
+  - check: "GS-I7 lifecycle closeout"
+    result: passed
+    summary: "title=Read Worker Runtime and Scheduled Reconciliation; definition=FORMALLY_ACCEPTED; implementation=COMPLETE; final_status=FORMALLY_ACCEPTED_INTEGRATED_AND_CLOSED; next_package=GS-I8 — Operator Identity, Authorization, and Read-Only Surface; gs_i8=NOT_AUTHORIZED; production=NOT_AUTHORIZED."
+  - check: "AFEF-PROV-001"
+    result: passed
+    summary: "classification=DOCUMENTATION_PROVENANCE_DEBT; GS-I5 lacks a contemporaneous repository-owned specification; blocking=false. No retrospective GS-I5 specification is created or backdated."
+  - check: "AFEF-PROV-002"
+    result: passed
+    summary: "classification=DOCUMENTATION_PROVENANCE_DEBT; repository-owned GS-D2 classification=INCOMPLETE_CONDENSATION relative to the formally accepted full GS-D2 architecture package; blocking=false. GS-D2 is not rewritten and recovered architecture is not backdated."
+evidence_references:
+  - "GS-I7 implementation-01 evidence for initial candidate 59255314d529db1f849463319bfec7fd37951f7f."
+  - "GS-I7 implementation-02 correction evidence for exact accepted candidate 04c75512ca6a94a816c868c0939bb8a46ffa9260."
 reviews:
   - review_id: "GS-I7-IMPLEMENTATION-SUPERVISOR"
-    status: pending
+    status: completed
     reviewer:
       actor_id: "github-steward-implementation-supervisor"
       role: implementation_supervisor
-    evidence_reference: "GS-I7 implementation evidence package"
+    recommendation: accept
+    evidence_reference: "Exact corrected candidate 04c75512ca6a94a816c868c0939bb8a46ffa9260 and tree f943b941d2017c14cccd7bce88f13a6d817fcd1b; GREEN; GS-I7-SUP-001, GS-I7-SUP-002, GS-I7-SUP-EVID-001, and GS-I7-SUP-EVID-002 CLOSED."
+  - review_id: "GS-I7-FOCUSED-INDEPENDENT-RUNTIME-CONCURRENCY-REVIEW"
+    status: completed
+    reviewer:
+      actor_id: "github-steward-independent-runtime-concurrency-reviewer"
+      role: independent_reviewer
+    recommendation: accept
+    evidence_reference: "Exact corrected candidate 04c75512ca6a94a816c868c0939bb8a46ffa9260 and tree f943b941d2017c14cccd7bce88f13a6d817fcd1b; Focused Independent Runtime/Concurrency Review GREEN."
+  - review_id: "GS-I7-PRODUCT-OWNER-EXACT-CANDIDATE-ACCEPTANCE"
+    status: completed
+    reviewer:
+      actor_id: "github-steward-product-owner"
+      role: product_owner
+    recommendation: accept
+    evidence_reference: "Exact corrected candidate 04c75512ca6a94a816c868c0939bb8a46ffa9260 and tree f943b941d2017c14cccd7bce88f13a6d817fcd1b; FORMALLY_ACCEPTED."
 independent_review:
-  status: pending
+  status: accepted
+  reviewer:
+    actor_id: "github-steward-independent-runtime-concurrency-reviewer"
+    role: independent_reviewer
+  evidence_reference: ".afef/work-records/gs-i7.yaml"
+  # Closeout receipt/recording time; no earlier review event time is claimed.
+  reviewed_at: "2026-09-02T06:21:40Z"
 final_gate:
-  status: not_issued
+  status: accepted
   owner:
     actor_id: "github-steward-product-owner"
     role: product_owner
+  # Closeout receipt/recording time; no earlier acceptance event time is claimed.
+  recorded_at: "2026-09-02T06:21:40Z"
 human_checkpoint:
-  status: awaiting
+  status: completed
   owner:
-    actor_id: "github-steward-implementation-supervisor"
-    role: implementation_supervisor
-  next_required_action: "Independently review the exact GS-I7 candidate and implementation evidence; do not integrate, deploy, or begin GS-I8 from this record."
+    actor_id: "github-steward-product-owner"
+    role: product_owner
+  next_required_action: "No GS-I7 action remains. GS-I8 — Operator Identity, Authorization, and Read-Only Surface is the next package but is NOT_AUTHORIZED; production is NOT_AUTHORIZED."
 known_limitations:
-  - "AFEF-PROV-001 and AFEF-PROV-002 remain non-blocking DOCUMENTATION_PROVENANCE_DEBT; no additional provenance repair is authorized."
-  - "Process supervision, production HTTP health/metrics export, deployment, and all GitHub writes remain deferred."
-next_action: "Return the exact local GS-I7 candidate and secret-safe evidence to the GS-I7 Implementation Supervisor for independent review."
+  - "AFEF-PROV-001 = DOCUMENTATION_PROVENANCE_DEBT and blocking=false: no contemporaneous repository-owned GS-I5 specification exists; none is reconstructed or backdated by this closeout."
+  - "AFEF-PROV-002 = DOCUMENTATION_PROVENANCE_DEBT and blocking=false: repository-owned GS-D2 remains an INCOMPLETE_CONDENSATION; GS-D2 is not rewritten and recovered architecture is not backdated by this closeout."
+  - "Process supervision, production HTTP health/metrics export, deployment, production enablement, live GitHub operation, and all GitHub writes remain outside GS-I7."
+  - "This closeout creates no GS-I8 implementation or production authority."
+next_action: "GS-I7 is FORMALLY_ACCEPTED_INTEGRATED_AND_CLOSED. GS-I8 — Operator Identity, Authorization, and Read-Only Surface is NOT_AUTHORIZED, and production remains NOT_AUTHORIZED."
