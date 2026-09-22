@@ -1,0 +1,233 @@
+# AFEF v0.2.0 High Assurance GS-I8 implementation-candidate record.
+# Written at Sprint 9 finalization after Sprints 1 through 8 were accepted GREEN
+# by the Implementation Supervisor. It records the accepted baseline, the linear
+# development checkpoints, the Sprint 3 test-credential incident without secret
+# material, the non-blocking test-isolation observation, and the pending review
+# state. The finalization checkpoint and the single-commit candidate identities
+# cannot be embedded in the tree they identify; they are recorded in the external
+# GS-I8 implementation-01 evidence package (completion.yaml and history.txt).
+schema_version: "0.2.0"
+work_id: "GS-I8"
+related_specifications:
+  - "SPEC-0001"
+  - "SPEC-0002"
+  - "SPEC-0003"
+  - "SPEC-0004"
+  - "SPEC-0005"
+  - "SPEC-0006"
+  - "SPEC-0007"
+  - "SPEC-0008"
+  - "SPEC-0009"
+risk_profile: high_assurance
+scope:
+  in_scope:
+    - "Implement GitHub OAuth operator identity with durable server-side login transactions, local operator authorization, digest-only sessions and CSRF, protected browser POST security, an authenticated read-only repository/pull-request/assessment surface reusing GS-I4 freshness, scheduler-only manual refresh, mandatory atomic operator audit, operator CLI administration, and migration gs_i8_0007 from exact accepted baseline d04a2f4b0dddf8b0a017f42be96f16713e9c7724 with tree 6745c33148099d3ab5b40b5efa816077e1583c59."
+    - "Develop as linear local checkpoints on gs-i8-working-sprints, then promote the exact final tree as exactly one candidate commit on gs-i8-operator-identity-read-only-surface whose parent is the accepted baseline, with a secret-safe external evidence package for the focused independent operator-auth security review."
+    - "Remediate the Sprint 3 local test-credential disclosure GS-I8-S3-SEC-001 with a credential-free harness boundary and a synthetic-value regression test."
+  out_of_scope:
+    - "GitHub repository writes, permission expansion, browser JWT, OAuth or session frameworks, Redis or other external stores, SPA or JavaScript applications, inline GitHub acquisition from GET routes or manual refresh, live GitHub access during validation, push, pull request, merge, tag, release, deployment, production, and GS-I9."
+    - "Reconstructing a GS-I5 specification, rewriting GS-D2 or migrations 0001 through 0006, provenance repair beyond carrying AFEF-PROV-001 and AFEF-PROV-002, or changing product code so that GS-I7 runtime tests pass against intentionally shared dirty database state."
+authorization_envelope:
+  operations:
+    - operation_id: "OP-GS-I8-LOCAL-READS"
+      effect_class: local-read
+      decision: permitted
+      authorization_requirement: bounded_work_envelope
+      description: "Read the exact repository, the frozen offline environment, the private local PostgreSQL harness configuration without disclosure, and secret-redacted evidence."
+    - operation_id: "OP-GS-I8-IMPLEMENTATION-WRITES"
+      effect_class: local-reversible-write
+      decision: permitted
+      authorization_requirement: separate_reference
+      description: "Change at most 60 paths from the accepted baseline across Sprints 2 through 9, create linear local checkpoint commits on gs-i8-working-sprints, and create exactly one candidate commit on gs-i8-operator-identity-read-only-surface directly from the accepted baseline."
+    - operation_id: "OP-GS-I8-DISPOSABLE-DATABASES"
+      effect_class: local-destructive
+      decision: permitted
+      authorization_requirement: separate_reference
+      description: "Create, migrate, downgrade, re-upgrade, and remove only harness-designated disposable local PostgreSQL 16 databases without changing grants."
+    - operation_id: "OP-GS-I8-LOCAL-TEST-CREDENTIAL-ROTATION"
+      effect_class: identity-permission-change
+      decision: permitted
+      authorization_requirement: separate_reference
+      description: "Rotate only the local disposable-harness PostgreSQL role credential after GS-I8-S3-SEC-001, invalidate the disclosed value, and update only the private local environment file; no production or remote credential is involved."
+    - operation_id: "OP-GS-I8-EVIDENCE-WRITES"
+      effect_class: local-reversible-write
+      decision: permitted
+      authorization_requirement: separate_reference
+      description: "Create the external, non-overwriting, secret-safe GS-I8 implementation-01 evidence package outside the repository."
+    - operation_id: "OP-GS-I8-LIVE-GITHUB"
+      effect_class: external-read
+      decision: prohibited
+      authorization_requirement: not_applicable
+      description: "Live GitHub OAuth, API, webhook, App key, installation token, and product runtime access are prohibited during GS-I8 implementation and validation; OAuth behaviour is proven with fake transports and synthetic credentials."
+    - operation_id: "OP-GS-I8-GITHUB-WRITES"
+      effect_class: external-write
+      decision: prohibited
+      authorization_requirement: not_applicable
+      description: "The product may not issue GitHub POST, PATCH, PUT, or DELETE requests to repository resources or receive expanded repository permissions; the only POST is the operator OAuth token exchange."
+    - operation_id: "OP-GS-I8-REMOTE-GIT"
+      effect_class: external-write
+      decision: prohibited
+      authorization_requirement: not_applicable
+      description: "Push, remote branch creation, pull request, merge, and tag are prohibited for the working and candidate branches."
+    - operation_id: "OP-GS-I8-PRODUCTION-OR-GS-I9"
+      effect_class: publication-release
+      decision: prohibited
+      authorization_requirement: not_applicable
+      description: "Production, deployment, publication, release, integration into main, and GS-I9 remain unauthorized."
+  authorization_references:
+    - authorization_id: "AUTH-GS-I8-SUPERVISED-SPRINT-PASSES"
+      reference: "The externally supplied GS-I8 IDE Agent sprint instructions, Sprint 1 preflight through Sprint 9 finalization, each accepted GREEN by the Implementation Supervisor, authorized the bounded local implementation, linear checkpoint commits on gs-i8-working-sprints, disposable local PostgreSQL 16 databases, the external evidence package, and one candidate commit from the accepted baseline."
+      operation_ids:
+        - "OP-GS-I8-IMPLEMENTATION-WRITES"
+        - "OP-GS-I8-DISPOSABLE-DATABASES"
+        - "OP-GS-I8-EVIDENCE-WRITES"
+    - authorization_id: "AUTH-GS-I8-S3-SEC-001-REMEDIATION"
+      reference: "The Sprint 3 supervisor-directed remediation of GS-I8-S3-SEC-001 authorized rotating the local disposable-harness PostgreSQL credential and invalidating the disclosed value; the disclosed value is treated as compromised and is never reproduced in the repository or in evidence."
+      operation_ids:
+        - "OP-GS-I8-LOCAL-TEST-CREDENTIAL-ROTATION"
+  affected_paths:
+    - ".afef/specifications/gs-i8-operator-identity-read-only-surface.md"
+    - ".afef/work-records/gs-i8.yaml"
+    - "migrations/versions/0007_gs_i8_operator_identity_surface.py"
+    - "pyproject.toml"
+    - "src/github_steward/adapters/github/oauth.py"
+    - "src/github_steward/adapters/postgres/github_authorization.py"
+    - "src/github_steward/adapters/postgres/metadata.py"
+    - "src/github_steward/adapters/postgres/operator_identity.py"
+    - "src/github_steward/adapters/postgres/operator_surface.py"
+    - "src/github_steward/adapters/postgres/unit_of_work.py"
+    - "src/github_steward/adapters/web/__init__.py"
+    - "src/github_steward/adapters/web/browser_security.py"
+    - "src/github_steward/adapters/web/github_webhook.py"
+    - "src/github_steward/adapters/web/operator_auth.py"
+    - "src/github_steward/adapters/web/operator_surface.py"
+    - "src/github_steward/adapters/web/protected_forms.py"
+    - "src/github_steward/adapters/web/templates/base.html"
+    - "src/github_steward/adapters/web/templates/pull_request.html"
+    - "src/github_steward/adapters/web/templates/repositories.html"
+    - "src/github_steward/adapters/web/templates/repository.html"
+    - "src/github_steward/application/oauth_login.py"
+    - "src/github_steward/application/oauth_security.py"
+    - "src/github_steward/application/operator_admin.py"
+    - "src/github_steward/application/operator_sessions.py"
+    - "src/github_steward/application/operator_surface.py"
+    - "src/github_steward/application/protected_posts.py"
+    - "src/github_steward/application/session_security.py"
+    - "src/github_steward/cli.py"
+    - "src/github_steward/domain/operator_identity.py"
+    - "src/github_steward/ports/github_oauth.py"
+    - "src/github_steward/ports/operator_identity.py"
+    - "tests/__init__.py"
+    - "tests/architecture/test_boundaries.py"
+    - "tests/architecture/test_gs_i5_security_boundaries.py"
+    - "tests/architecture/test_gs_i6_webhook_boundaries.py"
+    - "tests/architecture/test_gs_i8_identity_boundaries.py"
+    - "tests/architecture/test_gs_i8_oauth_boundaries.py"
+    - "tests/architecture/test_gs_i8_session_boundaries.py"
+    - "tests/contract/test_github_oauth.py"
+    - "tests/contract/test_oauth_transport_concurrency.py"
+    - "tests/integration/postgres/conftest.py"
+    - "tests/integration/postgres/test_migrations.py"
+    - "tests/integration/postgres/test_oauth_transactions.py"
+    - "tests/integration/postgres/test_operator_identity.py"
+    - "tests/integration/postgres/test_operator_sessions.py"
+    - "tests/integration/postgres/test_protected_posts.py"
+    - "tests/integration/postgres/test_schema_invariants.py"
+    - "tests/integration/web/test_github_webhook.py"
+    - "tests/integration/web/test_operator_auth.py"
+    - "tests/integration/web/test_protected_posts.py"
+    - "tests/postgres_safety.py"
+    - "tests/unit/application/test_oauth_login.py"
+    - "tests/unit/application/test_operator_admin.py"
+    - "tests/unit/application/test_operator_sessions.py"
+    - "tests/unit/domain/test_operator_identity.py"
+    - "tests/unit/oauth_fakes.py"
+    - "tests/unit/test_cli.py"
+    - "tests/unit/test_postgres_safety.py"
+    - "uv.lock"
+  constraints:
+    - "The numeric GitHub user ID is the only identity authority; PostgreSQL stores only SHA-256 digests of OAuth state, PKCE verifier, session token, and CSRF token; no OAuth code, user token, client secret, or raw browser secret is persisted, logged, or rendered."
+    - "No GET route or manual refresh acquires from GitHub; manual refresh only requests GS-I7 scheduler demand in the same unit of work as its mandatory audit under the lock order OperatorAuthorization, OperatorSession, RepositoryAuthorization, scheduler guard."
+    - "Every protected POST is rejected before any database mutation unless the bounded parser, same-origin, CSRF binding, session, and local authority checks all succeed."
+    - "The webhook invariant bounded raw body, exact-byte HMAC, then parse is preserved without browser-security interception."
+    - "Jinja2>=3.1.6,<4 is the only added direct dependency; migrations 0001 through 0006 remain byte-identical to the accepted baseline; gs_i8_0007 is the sole head; the cumulative changed-path count from the accepted baseline is at most 60 and the two finalization records are the only finalization-added paths."
+    - "Development checkpoints are never amended, rebased, squashed, merged, cherry-picked, or rewritten; the candidate is exactly one commit whose tree equals the final working tree and whose parent is d04a2f4b0dddf8b0a017f42be96f16713e9c7724."
+    - "Evidence stays outside the repository and contains no credential, token, authorization code, raw state, raw verifier, raw session or CSRF value, Authorization header, App JWT, private key, or the Sprint 3 credential-bearing traceback."
+  stop_conditions:
+    - "Stop on baseline, branch, commit, tree, or clean-state mismatch; an unexpectedly pre-existing candidate branch; any third finalization repository path; a path-ceiling breach; any change to migrations 0001 through 0006; a validation failure that requires implementation change; a live GitHub requirement; a dependency change; secret contamination of the repository or evidence; or any push, merge, tag, or deployment requirement."
+deliverables:
+  - "SPEC-0009, migration gs_i8_0007, operator identity domain, ports, application services, PostgreSQL and OAuth adapters, browser security and protected forms, the read-only surface and templates, operator CLI administration, deterministic offline tests, the credential-free harness boundary, the linear development checkpoints, one single-commit candidate, and the external GS-I8 implementation-01 evidence package with implementation report, completion record, validation summary, traceability and route-security matrices, changed paths, history, baseline and candidate bundles, archive, and SHA-256 manifest."
+implementation_state: implemented
+implementer:
+  actor_id: "local-ide-agent-gs-i8"
+  role: ide_agent
+repository_evidence:
+  working_tree: "Status IMPLEMENTATION_COMPLETE_PENDING_INDEPENDENT_SECURITY_REVIEW. Accepted baseline d04a2f4b0dddf8b0a017f42be96f16713e9c7724 with tree 6745c33148099d3ab5b40b5efa816077e1583c59. Linear development checkpoints on gs-i8-working-sprints, each the direct child of the previous: catch-up Sprints 2 through 4 2afb8028d0c1455d9facead3621a0bd41df11b73 with tree 2510fbdd2fc1a5d504acb5038756e191e2a0720a; Sprint 5 1aeb433e751e859f566c3b24e3901f3b71f7f1be with tree 85ec975561f9469ad8ac158b3ffaf02420d0901b; Sprint 6 05ee67eef3bfc1bbb56088126b10e297191dc54c with tree bd63c5bdf5a6d4d877908e8a629fda64d37456de; Sprint 7 e6aff1af96b26e523ddeca41278b8a0fe26fc7c9 with tree 6434b6b7eccd14c864f84aaced71dfb6bd952603; Sprint 8 96649b25e69214b01629cb21b6b31c28dacb5a18 with tree e178a4c00645f7f4428f11fd2680f165b0aeb62d. The Sprint 9 finalization checkpoint, subject docs(gs-i8): finalize implementation records, adds only this record and SPEC-0009, and its tree is promoted byte-for-byte as the single candidate commit, subject feat: add operator identity and read-only surface, on gs-i8-operator-identity-read-only-surface with parent d04a2f4b0dddf8b0a017f42be96f16713e9c7724 and commit count one from the baseline. Those two commit identities and the candidate tree are recorded in the external evidence completion.yaml and history.txt because they cannot be embedded in the tree they identify."
+validation_summaries:
+  - check: "Development checkpoint acceptance"
+    result: passed
+    summary: "Sprint 1 preflight (GS-I8_PREIMPLEMENTATION_GREEN with baseline bundle SHA-256 5dd215b2c460a4c43d922bb65f6af9bfe849c80c4bfb2d069497c3ccd2fc1088) and Sprints 2 through 8 were accepted GREEN by the Implementation Supervisor at checkpoints 2afb8028d0c1455d9facead3621a0bd41df11b73, 1aeb433e751e859f566c3b24e3901f3b71f7f1be, 05ee67eef3bfc1bbb56088126b10e297191dc54c, e6aff1af96b26e523ddeca41278b8a0fe26fc7c9, and 96649b25e69214b01629cb21b6b31c28dacb5a18."
+  - check: "Pre-finalization validation of implementation tree e178a4c00645f7f4428f11fd2680f165b0aeb62d"
+    result: passed
+    summary: "Ruff lint and format (162 files), strict mypy (145 source files), Import Linter (5 contracts kept, 0 broken), offline uv lock check, git diff --check from baseline, single Alembic head gs_i8_0007 revising gs_i7_0006, architecture suite 53 passed, whole-tree offline unit/contract/architecture/web/PostgreSQL 16 suite 2117 passed in pytest importlib import mode with disposable databases (GS-I7 runtime tests excluded from that invocation), GS-I7 runtime suite 9 passed in fresh isolated database state, PostgreSQL 16 integration directory 391 passed, selected deterministic concurrency and race proofs 44 passed. No real GitHub access and no GitHub repository write occurred."
+  - check: "Migration integrity"
+    result: passed
+    summary: "gs_i8_0007 upgrade, downgrade to gs_i7_0006, and re-upgrade proven on PostgreSQL 16 (6 migration tests passed); revision gs_i8_0007 with down_revision gs_i7_0006 is the sole head; migrations 0001 through 0006 are byte-identical to the accepted baseline with ordered aggregate SHA-256 d7adbfb8c7dd26e6998a4475210ff64141edb42b89ce56b12016f67449aa366c."
+  - check: "GS-I8-S3-SEC-001"
+    result: passed
+    summary: "class=TEST_CREDENTIAL_DISCLOSURE; scope=local test PostgreSQL credential rendered by a platform traceback during Sprint 3; credential_rotated=true; old_credential_invalidated=true; production_or_remote_credentials_affected=false; repository_contamination=false; final_evidence_contamination=false; regression_added=true (tests/postgres_safety.py with tests/unit/test_postgres_safety.py using synthetic values only). No secret material is recorded here."
+  - check: "GS-I8-OBS-DB-ISOLATION"
+    result: passed
+    summary: "classification=NONBLOCKING_TEST_ISOLATION_OBSERVATION; gs_i8_regression=false. When the GS-I7 runtime tests reuse a shared session database populated by the rest of the suite, six of the nine fail (one convergence and five recovery cases); the Implementation Supervisor reproduced this on the unchanged Sprint 8 starting checkpoint, and it was reproduced again on tree e178a4c00645f7f4428f11fd2680f165b0aeb62d (whole tree in one invocation: 2120 passed, 6 failed, every failure in tests/integration/runtime). All nine runtime tests pass in fresh isolated database state, which is the authoritative runtime validation; no product code was changed for this observation."
+  - check: "AFEF-PROV-001"
+    result: passed
+    summary: "classification=DOCUMENTATION_PROVENANCE_DEBT; GS-I5 lacks a contemporaneous repository-owned specification; blocking=false; carried forward unchanged, no retrospective GS-I5 specification is created or backdated."
+  - check: "AFEF-PROV-002"
+    result: passed
+    summary: "classification=DOCUMENTATION_PROVENANCE_DEBT; repository-owned GS-D2 classification=INCOMPLETE_CONDENSATION relative to the formally accepted full GS-D2 architecture package; blocking=false; carried forward unchanged, GS-D2 is not rewritten."
+  - check: "AFEF record validation"
+    result: passed
+    summary: "The pinned AFEF v0.2.0 validator in a cleared environment accepts the project manifest, SPEC-0001 through SPEC-0009, and every work record including this one, with exit 0 and no diagnostics."
+  - check: "Authoritative candidate validation"
+    result: not_run
+    summary: "Runs after promotion against gs-i8-operator-identity-read-only-surface, whose tree is identical to the finalization checkpoint tree; its results are recorded in the external GS-I8 implementation-01 evidence (validation-summary.md and completion.yaml), not in this record."
+evidence_references:
+  - "GS-I8 implementation-01 external evidence package for the exact single-commit candidate: implementation-report.md, completion.yaml, validation-summary.md, traceability-matrix.md, route-security-matrix.md, changed-paths.txt, history.txt, archive-inventory.txt, baseline-source.bundle, candidate.bundle, candidate-and-evidence.tar.gz, and SHA256SUMS."
+  - "Baseline source bundle with SHA-256 5dd215b2c460a4c43d922bb65f6af9bfe849c80c4bfb2d069497c3ccd2fc1088 containing accepted baseline d04a2f4b0dddf8b0a017f42be96f16713e9c7724."
+reviews:
+  - review_id: "GS-I8-IMPLEMENTATION-SUPERVISOR-SPRINT-ACCEPTANCE"
+    status: completed
+    reviewer:
+      actor_id: "github-steward-implementation-supervisor"
+      role: implementation_supervisor
+    recommendation: accept
+    evidence_reference: "Sprint 1 through Sprint 8 dispositions GREEN on checkpoints 2afb8028d0c1455d9facead3621a0bd41df11b73, 1aeb433e751e859f566c3b24e3901f3b71f7f1be, 05ee67eef3bfc1bbb56088126b10e297191dc54c, e6aff1af96b26e523ddeca41278b8a0fe26fc7c9, and 96649b25e69214b01629cb21b6b31c28dacb5a18; Sprint 9 finalization authorized."
+  - review_id: "GS-I8-IMPLEMENTATION-SUPERVISOR-CANDIDATE"
+    status: pending
+    reviewer:
+      actor_id: "github-steward-implementation-supervisor"
+      role: implementation_supervisor
+    evidence_reference: "GS-I8 implementation-01 evidence package for the single-commit candidate."
+  - review_id: "GS-I8-FOCUSED-INDEPENDENT-OPERATOR-AUTH-SECURITY-REVIEW"
+    status: pending
+    evidence_reference: "GS-I8 implementation-01 evidence package for the single-commit candidate."
+independent_review:
+  status: pending
+final_gate:
+  status: not_issued
+  owner:
+    actor_id: "github-steward-product-owner"
+    role: product_owner
+human_checkpoint:
+  status: awaiting
+  owner:
+    actor_id: "github-steward-implementation-supervisor"
+    role: implementation_supervisor
+  next_required_action: "Verify the exact single-commit GS-I8 candidate and its external evidence, then route it to the focused independent operator-auth security review; do not integrate, deploy, push, or begin GS-I9 from this record."
+known_limitations:
+  - "AFEF-PROV-001 and AFEF-PROV-002 remain non-blocking DOCUMENTATION_PROVENANCE_DEBT; no additional provenance repair is authorized or performed."
+  - "GS-I8-OBS-DB-ISOLATION: six GS-I7 runtime tests are order-sensitive when they reuse a shared session database; they pass in fresh isolated database state, which is the authoritative runtime validation; this is not a GS-I8 regression and no product code was changed for it."
+  - "Three GS-I8 test modules share basenames with modules in other test directories (test_operator_identity.py, test_operator_sessions.py, test_protected_posts.py), so pytest's default prepend import mode cannot collect the whole tree in one invocation; whole-tree runs use pytest importlib import mode or per-directory invocations. Non-blocking; no product impact."
+  - "The direct preflight helper entry point of tests/integration/postgres/conftest.py needs the repository root on PYTHONPATH since Sprint 3 introduced tests/postgres_safety.py; pytest fixtures are unaffected. Non-blocking."
+  - "Process supervision, production HTTP hosting, real GitHub OAuth operation, deployment, production enablement, and all GitHub repository writes remain outside GS-I8."
+next_action: "Return the exact single-commit GS-I8 candidate on gs-i8-operator-identity-read-only-surface and the external secret-safe implementation-01 evidence package to the Implementation Supervisor for the focused independent operator-auth security review; integration, production, and GS-I9 remain NOT_AUTHORIZED."

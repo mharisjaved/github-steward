@@ -199,29 +199,42 @@ def test_only_clock_infrastructure_reads_wall_clock() -> None:
     assert implicit_readers == {"infrastructure/clock.py"}
 
 
-def test_exactly_fifteen_core_tables_and_no_orm() -> None:
+def test_exactly_nineteen_core_tables_and_no_orm() -> None:
     assert tuple(metadata.tables) == TABLE_NAMES
-    assert len(metadata.tables) == 15
+    assert len(metadata.tables) == 19
     assert set(TABLE_NAMES) == GS_I4_TABLE_NAMES | {
         "installation_observation",
         "repository_authorization",
         "security_event",
         "scheduled_refresh",
+        "oauth_login_transaction",
+        "operator_authorization",
+        "operator_session",
+        "operator_audit_event",
     }
     source_text = "\n".join(path.read_text() for path in SRC.rglob("*.py"))
     for prohibited in (
         "DeclarativeBase",
         "declarative_base",
         "mapped_column",
-        "Session",
         "AsyncEngine",
         "AsyncSession",
     ):
         assert prohibited not in source_text
+    # OperatorSession is a domain value, so check ORM imports precisely.
+    for path in SRC.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom):
+                assert not (node.module or "").startswith("sqlalchemy.orm")
+            elif isinstance(node, ast.Import):
+                assert not any(
+                    alias.name.startswith("sqlalchemy.orm") for alias in node.names
+                )
 
 
-def test_exactly_ten_append_only_targets() -> None:
+def test_exactly_eleven_append_only_targets() -> None:
     assert APPEND_ONLY_TABLE_NAMES == (
+        "operator_audit_event",
         "delivery_inbox",
         "canonical_observation",
         "analysis_view",
@@ -269,7 +282,7 @@ def test_application_imports_only_domain_and_ports_with_no_remote_technology() -
     }
 
 
-def test_exactly_six_linear_alembic_revisions() -> None:
+def test_exactly_seven_linear_alembic_revisions() -> None:
     revision_files = sorted((ROOT / "migrations" / "versions").glob("*.py"))
     assert [path.name for path in revision_files] == [
         "0001_gs_i1_foundation.py",
@@ -278,6 +291,7 @@ def test_exactly_six_linear_alembic_revisions() -> None:
         "0004_gs_i5_github_app_identity.py",
         "0005_gs_i6_webhook_ingress.py",
         "0006_gs_i7_runtime_reconciliation.py",
+        "0007_gs_i8_operator_identity_surface.py",
     ]
     identities = []
     for path in revision_files:
@@ -301,6 +315,7 @@ def test_exactly_six_linear_alembic_revisions() -> None:
         ("gs_i5_0004", '"gs_i4_0003"'),
         ("gs_i6_0005", '"gs_i5_0004"'),
         ("gs_i7_0006", '"gs_i6_0005"'),
+        ("gs_i8_0007", '"gs_i7_0006"'),
     ]
 
 
@@ -330,6 +345,7 @@ def test_dependency_categories_are_bounded() -> None:
         "SQLAlchemy>=2.0,<2.1",
         "alembic>=1.18,<1.19",
         "httpx>=0.28,<0.29",
+        "Jinja2>=3.1.6,<4",
         "psycopg[binary]>=3.3,<3.4",
         "rfc8785>=0.1.4,<0.2",
         "PyJWT[crypto]>=2.13,<3",
@@ -390,22 +406,22 @@ def test_gs_i6_historical_diff_stayed_within_authorized_paths_and_ceiling() -> N
     assert not {path for path in gs_i6_paths if not _is_allowed_gs_i6_path(path)}
 
 
-def test_gs_i7_diff_stays_within_authorized_paths_and_ceiling() -> None:
+def test_gs_i7_historical_diff_stayed_within_authorized_paths_and_ceiling() -> None:
     changed = subprocess.run(
-        ["git", "diff", "--name-only", GS_I7_BASELINE, "--"],
+        [
+            "git",
+            "diff",
+            "--name-only",
+            GS_I7_BASELINE,
+            "04c75512ca6a94a816c868c0939bb8a46ffa9260",
+            "--",
+        ],
         cwd=ROOT,
         check=True,
         capture_output=True,
         text=True,
     ).stdout.splitlines()
-    untracked = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard"],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.splitlines()
-    gs_i7_paths = set(changed) | set(untracked)
+    gs_i7_paths = set(changed)
 
     assert len(gs_i7_paths) <= 60
     assert not {path for path in gs_i7_paths if not _is_allowed_gs_i7_path(path)}

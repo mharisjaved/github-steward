@@ -32,8 +32,19 @@ GS_I5_TABLES = {
 }
 GS_I6_TABLES = {"security_event"}
 GS_I7_TABLES = {"scheduled_refresh"}
+GS_I8_TABLES = {
+    "oauth_login_transaction",
+    "operator_authorization",
+    "operator_session",
+    "operator_audit_event",
+}
 EXPECTED_TABLES = (
-    GS_I2_TABLES | GS_I4_TABLES | GS_I5_TABLES | GS_I6_TABLES | GS_I7_TABLES
+    GS_I2_TABLES
+    | GS_I4_TABLES
+    | GS_I5_TABLES
+    | GS_I6_TABLES
+    | GS_I7_TABLES
+    | GS_I8_TABLES
 )
 GS_I2_APPEND_ONLY_TABLES = {
     "delivery_inbox",
@@ -49,6 +60,7 @@ EXPECTED_APPEND_ONLY_TABLES = (
     | GS_I4_TABLES
     | GS_I5_APPEND_ONLY_TABLES
     | GS_I6_APPEND_ONLY_TABLES
+    | {"operator_audit_event"}
 )
 
 
@@ -91,23 +103,32 @@ def _truncate_application_data(engine: Engine) -> None:
         )
 
 
-def test_exactly_six_linear_revisions_and_one_head() -> None:
+def test_exactly_seven_linear_revisions_and_one_head() -> None:
     script = ScriptDirectory.from_config(_config())
     revisions = list(script.walk_revisions())
-    assert len(revisions) == 6
-    assert revisions[0].revision == "gs_i7_0006"
-    assert revisions[0].down_revision == "gs_i6_0005"
-    assert revisions[1].revision == "gs_i6_0005"
-    assert revisions[1].down_revision == "gs_i5_0004"
-    assert revisions[2].revision == "gs_i5_0004"
-    assert revisions[2].down_revision == "gs_i4_0003"
-    assert revisions[3].revision == "gs_i4_0003"
-    assert revisions[3].down_revision == "gs_i2_0002"
-    assert revisions[4].revision == "gs_i2_0002"
-    assert revisions[4].down_revision == "gs_i1_0001"
-    assert revisions[5].revision == "gs_i1_0001"
-    assert revisions[5].down_revision is None
-    assert script.get_heads() == ["gs_i7_0006"]
+    assert [(item.revision, item.down_revision) for item in revisions] == [
+        ("gs_i8_0007", "gs_i7_0006"),
+        ("gs_i7_0006", "gs_i6_0005"),
+        ("gs_i6_0005", "gs_i5_0004"),
+        ("gs_i5_0004", "gs_i4_0003"),
+        ("gs_i4_0003", "gs_i2_0002"),
+        ("gs_i2_0002", "gs_i1_0001"),
+        ("gs_i1_0001", None),
+    ]
+    assert script.get_heads() == ["gs_i8_0007"]
+
+
+def test_gs_i8_upgrade_downgrade_and_reupgrade(postgres_engine: Engine) -> None:
+    command.downgrade(_config(), "gs_i7_0006")
+    assert _application_tables(postgres_engine) == EXPECTED_TABLES - GS_I8_TABLES
+    command.upgrade(_config(), "gs_i8_0007")
+    assert _application_tables(postgres_engine) == EXPECTED_TABLES
+    assert _append_only_trigger_tables(postgres_engine) == EXPECTED_APPEND_ONLY_TABLES
+    command.downgrade(_config(), "gs_i7_0006")
+    assert _application_tables(postgres_engine) == EXPECTED_TABLES - GS_I8_TABLES
+    command.upgrade(_config(), "head")
+    assert _application_tables(postgres_engine) == EXPECTED_TABLES
+    assert _append_only_trigger_tables(postgres_engine) == EXPECTED_APPEND_ONLY_TABLES
 
 
 def test_transactional_downgrade_and_reupgrade(
@@ -170,7 +191,7 @@ def test_nonempty_inbox_migration_fails_closed_and_can_recover(
             revision = connection.scalar(
                 sa.text("SELECT version_num FROM alembic_version")
             )
-        if revision != "gs_i7_0006":
+        if revision != "gs_i8_0007":
             command.upgrade(_config(), "head")
 
 
@@ -187,6 +208,7 @@ def test_offline_sql_generation_contains_all_revisions(
     assert "Running upgrade gs_i4_0003 -> gs_i5_0004" in output
     assert "Running upgrade gs_i5_0004 -> gs_i6_0005" in output
     assert "Running upgrade gs_i6_0005 -> gs_i7_0006" in output
+    assert "Running upgrade gs_i7_0006 -> gs_i8_0007" in output
 
 
 def test_gs_i7_upgrade_downgrade_reupgrade_preserves_historical_delivery_work(

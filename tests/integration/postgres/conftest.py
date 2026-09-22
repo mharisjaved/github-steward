@@ -15,7 +15,8 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
-from sqlalchemy.engine import URL, Engine, make_url
+from sqlalchemy.engine import URL, Engine
+from tests.postgres_safety import safe_database_connection, safe_database_url
 
 DATABASE_PREFIX = "github_steward_gs_i2_"
 _DATABASE_NAME = re.compile(r"^github_steward_gs_i2_[0-9a-f]{24}$")
@@ -25,7 +26,7 @@ def _admin_url() -> URL:
     raw = os.environ.get("GS_TEST_DATABASE_ADMIN_URL")
     if raw is None:
         raise RuntimeError("GS_TEST_DATABASE_ADMIN_URL is required")
-    url = make_url(raw)
+    url = safe_database_url(raw)
     if url.drivername != "postgresql+psycopg":
         raise RuntimeError("admin URL must use postgresql+psycopg")
     host = url.host or str(url.query.get("host", ""))
@@ -71,7 +72,7 @@ def _create_database() -> tuple[str, str]:
     identifier = _database_identifier(name)
     engine = _admin_engine()
     try:
-        with engine.connect() as connection:
+        with safe_database_connection(engine) as connection:
             exists = connection.scalar(
                 sa.text(
                     "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = :name)"
@@ -92,7 +93,7 @@ def _create_database() -> tuple[str, str]:
 def _matching_database_count() -> int:
     engine = _admin_engine()
     try:
-        with engine.connect() as connection:
+        with safe_database_connection(engine) as connection:
             return int(
                 connection.scalar(
                     sa.text(
@@ -111,7 +112,7 @@ def _drop_database(name: str) -> None:
     identifier = _database_identifier(name)
     engine = _admin_engine()
     try:
-        with engine.connect() as connection:
+        with safe_database_connection(engine) as connection:
             connection.exec_driver_sql(
                 f"ALTER DATABASE {identifier} WITH ALLOW_CONNECTIONS false"
             )
@@ -157,7 +158,7 @@ def _alembic_config() -> Config:
 def _verify_admin() -> dict[str, Any]:
     engine = _admin_engine()
     try:
-        with engine.connect() as connection:
+        with safe_database_connection(engine) as connection:
             row = (
                 connection.execute(
                     sa.text(
@@ -244,7 +245,7 @@ def _run_preflight() -> None:
     try:
         engine = sa.create_engine(runtime_url, poolclass=sa.pool.NullPool)
         try:
-            with engine.connect() as connection:
+            with safe_database_connection(engine) as connection:
                 assert connection.scalar(sa.text("SHOW server_encoding")) == "UTF8"
         finally:
             engine.dispose()

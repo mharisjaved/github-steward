@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ repository.owner }}/{{ repository.name }} · GitHub Steward{% endblock %}
+{% block content %}
+<h1>{{ repository.owner }}/{{ repository.name }}</h1>
+{% if refresh_enabled %}
+<form method="POST" action="/repositories/{{ repository.repository_id }}/refresh">
+  <input type="hidden" name="csrf_token" value="{{ csrf.csrf_value }}">
+  <button type="submit">Refresh repository</button>
+</form>
+{% endif %}
+<dl>
+  <dt>Repository ID</dt><dd>{{ repository.repository_id }}</dd>
+  <dt>Authorization</dt><dd>AUTHORIZED_READ, version {{ repository.authorization_version }}</dd>
+  <dt>Authorization updated</dt><dd>{{ repository.authorization_updated_at.isoformat() }}</dd>
+  <dt>Last repository reconciliation</dt><dd>{% if repository.last_reconciliation_at %}{{ repository.last_reconciliation_at.isoformat() }}{% else %}Not available{% endif %}</dd>
+  <dt>Repository refresh</dt><dd>{{ repository.refresh_state.value }}</dd>
+</dl>
+{% if pull_page is none %}
+<p><a href="/repositories/{{ repository.repository_id }}/pulls">View {{ repository.known_pull_request_count }} known pull request(s)</a></p>
+{% else %}
+<h2>Pull requests</h2>
+{% if pull_page.pull_requests %}
+<ul>
+{% for pull in pull_page.pull_requests %}
+  <li>
+    <a href="/repositories/{{ repository.repository_id }}/pulls/{{ pull.pull_number }}">#{{ pull.pull_number }}</a>
+    <span>{{ pull.state }}</span><span>{{ pull.head_sha }}</span>
+    {% if pull.freshness.value == "NO_ASSESSMENT" %}<span>Not assessed yet</span>
+    {% else %}<span>{{ pull.freshness.value }}</span>{% endif %}
+    <span>{{ pull.refresh_state.value }}</span>
+  </li>
+{% endfor %}
+</ul>
+{% else %}<p>No locally known pull requests.</p>{% endif %}
+<nav>
+{% if pull_page.has_previous %}<a href="?page={{ pull_page.page - 1 }}&amp;page_size={{ pull_page.page_size }}">Previous</a>{% endif %}
+<span>Page {{ pull_page.page }}</span>
+{% if pull_page.has_next %}<a href="?page={{ pull_page.page + 1 }}&amp;page_size={{ pull_page.page_size }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

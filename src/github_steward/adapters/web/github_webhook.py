@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+from asyncio import to_thread
 from collections.abc import Sequence
 from enum import StrEnum
 from typing import Protocol, cast
 
 from starlette.applications import Starlette
-from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.routing import Route
@@ -197,7 +197,7 @@ class GitHubWebhookBoundary:
             return _response(WebhookBoundaryOutcome.AUTHENTICATION_FAILED)
 
         try:
-            await run_in_threadpool(
+            await to_thread(
                 self._ingress.receive,
                 headers=headers,
                 raw_body=raw_body,
@@ -219,18 +219,33 @@ def create_github_webhook_app(
 ) -> Starlette:
     """Compose the sole GS-I6 inbound route without any GitHub client."""
 
+    return Starlette(
+        routes=[
+            github_webhook_route(
+                secret=secret,
+                ingress=ingress,
+                max_body_bytes=max_body_bytes,
+            )
+        ]
+    )
+
+
+def github_webhook_route(
+    *,
+    secret: bytes,
+    ingress: GitHubWebhookIngress,
+    max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
+) -> Route:
+    """Return the isolated webhook route for composition beside browser routes."""
+
     endpoint = GitHubWebhookBoundary(
         secret=secret,
         ingress=ingress,
         max_body_bytes=max_body_bytes,
     )
-    return Starlette(
-        routes=[
-            Route(
-                "/webhooks/github",
-                endpoint=endpoint.__call__,
-                methods=["POST"],
-                name="github-webhook",
-            )
-        ]
+    return Route(
+        "/webhooks/github",
+        endpoint=endpoint.__call__,
+        methods=["POST"],
+        name="github-webhook",
     )

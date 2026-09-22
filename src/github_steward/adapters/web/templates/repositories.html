@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Repositories · GitHub Steward{% endblock %}
+{% block content %}
+<h1>Authorized repositories</h1>
+{% if repositories %}
+<ul>
+{% for repository in repositories %}
+  <li>
+    <a href="/repositories/{{ repository.repository_id }}">{{ repository.owner }}/{{ repository.name }}</a>
+    <span>Repository ID {{ repository.repository_id }}</span>
+    <span>Authorization v{{ repository.authorization_version }}</span>
+    <span>{{ repository.known_pull_request_count }} known pull request(s)</span>
+    <span>{{ repository.refresh_state.value }}</span>
+  </li>
+{% endfor %}
+</ul>
+{% else %}<p>No authorized repositories.</p>{% endif %}
+{% endblock %}

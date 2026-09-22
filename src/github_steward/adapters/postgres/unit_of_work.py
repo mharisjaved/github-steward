@@ -10,6 +10,12 @@ from sqlalchemy.engine.base import RootTransaction
 from github_steward.adapters.postgres.github_authorization import (
     PostgresGitHubAuthorizationRepository,
 )
+from github_steward.adapters.postgres.operator_identity import (
+    PostgresOAuthLoginTransactionRepository,
+    PostgresOperatorAuditRepository,
+    PostgresOperatorAuthorizationRepository,
+    PostgresOperatorSessionRepository,
+)
 from github_steward.adapters.postgres.repositories import (
     FaultInjector,
     PostgresAnalysisViewRepository,
@@ -46,6 +52,10 @@ class PostgresUnitOfWork:
     security_events: PostgresSecurityEventRepository
     webhook_audits: PostgresAuditEventRepository
     refresh_scheduler: PostgresRefreshSchedulerRepository
+    oauth_transactions: PostgresOAuthLoginTransactionRepository
+    operator_authorizations: PostgresOperatorAuthorizationRepository
+    operator_sessions: PostgresOperatorSessionRepository
+    operator_audits: PostgresOperatorAuditRepository
 
     def __init__(
         self,
@@ -84,6 +94,12 @@ class PostgresUnitOfWork:
         self.security_events = PostgresSecurityEventRepository(connection)
         self.webhook_audits = self.audits
         self.refresh_scheduler = PostgresRefreshSchedulerRepository(connection)
+        self.oauth_transactions = PostgresOAuthLoginTransactionRepository(connection)
+        self.operator_authorizations = PostgresOperatorAuthorizationRepository(
+            connection
+        )
+        self.operator_sessions = PostgresOperatorSessionRepository(connection)
+        self.operator_audits = PostgresOperatorAuditRepository(connection)
         return self
 
     def __exit__(

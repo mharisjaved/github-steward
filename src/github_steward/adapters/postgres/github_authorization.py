@@ -176,6 +176,20 @@ class PostgresGitHubAuthorizationRepository:
             raise RuntimeError("persisted repository authorization enabled writes")
         return record
 
+    def lock_repository_authorization(
+        self, repository_id: int
+    ) -> RepositoryAuthorizationV1 | None:
+        """Hold the current authorization row until the caller's root transaction ends."""
+        checked = _positive_bigint(repository_id, "repository_id")
+        row_id = self._connection.scalar(
+            sa.select(repository_authorization.c.repository_id)
+            .where(repository_authorization.c.repository_id == checked)
+            .with_for_update()
+        )
+        if row_id is None:
+            return None
+        return self.get_repository_authorization(checked)
+
     def list_repository_authorizations(
         self, installation_id: int
     ) -> tuple[RepositoryAuthorizationV1, ...]:

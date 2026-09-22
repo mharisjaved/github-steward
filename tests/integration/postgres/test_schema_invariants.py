@@ -21,6 +21,7 @@ from github_steward.adapters.postgres.metadata import (
     current_observation_pointer,
     delivery_inbox,
     installation_observation,
+    operator_audit_event,
     preparedness_assessment,
     preparedness_assessment_evidence,
     preparedness_profile,
@@ -226,6 +227,11 @@ def test_direct_catalog_table_column_constraint_index_and_fk_inventory(
             ).tuples()
         )
         assert foreign_edges == {
+            (
+                "operator_session",
+                "operator_authorization",
+                "fk_operator_session_authorization",
+            ),
             ("work_record", "delivery_inbox", "fk_work_record_delivery"),
             (
                 "work_record",
@@ -456,6 +462,21 @@ def test_append_only_trigger_rejects_update_and_delete(
             predicate = "security_event_id = %s"
             parameters = (identifier,)
             assignment = "digest_value = digest_value"
+        elif table_name == "operator_audit_event":
+            identifier = uuid4()
+            connection.execute(
+                operator_audit_event.insert().values(
+                    audit_event_id=identifier,
+                    event_kind="OPERATOR_GRANTED",
+                    occurred_at=NOW,
+                    result="SUCCEEDED",
+                    github_user_id=42,
+                    authorization_version=1,
+                )
+            )
+            predicate = "audit_event_id = %s"
+            parameters = (identifier,)
+            assignment = "result = result"
         elif table_name == "analysis_view_observation":
             view_id = _insert_analysis_view(connection)
             connection.execute(

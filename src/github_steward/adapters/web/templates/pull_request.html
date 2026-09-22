@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}PR #{{ pull.pull_number }} · {{ repository.owner }}/{{ repository.name }}{% endblock %}
+{% block content %}
+<p><a href="/repositories/{{ repository.repository_id }}/pulls">{{ repository.owner }}/{{ repository.name }} pull requests</a></p>
+<h1>Pull request #{{ pull.pull_number }}</h1>
+{% if refresh_enabled %}
+<form method="POST" action="/repositories/{{ repository.repository_id }}/pulls/{{ pull.pull_number }}/refresh">
+  <input type="hidden" name="csrf_token" value="{{ csrf.csrf_value }}">
+  <button type="submit">Refresh pull request</button>
+</form>
+{% endif %}
+<dl>
+  <dt>Locally known state</dt><dd>{{ pull.state }}</dd>
+  <dt>Current locally tracked head</dt><dd>{{ pull.head_sha }}</dd>
+  <dt>Freshness</dt><dd>{{ pull.freshness.value }}</dd>
+  <dt>Refresh state</dt><dd>{{ pull.refresh_state.value }}</dd>
+</dl>
+{% if pull.assessment_history is none %}
+<p>Not assessed yet</p>
+{% else %}
+<section>
+  <h2>{{ pull.assessment_history.label }}</h2>
+  {% set assessment = pull.assessment_history.assessment %}
+  <p>{{ assessment.verdict_label }}</p>
+  {% if assessment.verdict == "READY_FOR_HUMAN_REVIEW" %}
+  <p>This means the persisted evidence is ready for human review. It does not mean merge ready, approved, correct, secure, or safe to deploy.</p>
+  {% endif %}
+  <dl>
+    <dt>Persisted verdict</dt><dd>{{ assessment.verdict }}</dd>
+    <dt>Assessment identity</dt><dd>{{ assessment.assessment_id }}</dd>
+    <dt>Assessment digest</dt><dd>{{ assessment.assessment_digest }}</dd>
+    <dt>Assessment head</dt><dd>{{ assessment.head_sha }}</dd>
+    <dt>Profile</dt><dd>{{ assessment.profile_id }} v{{ assessment.profile_version }}</dd>
+    <dt>Profile digest</dt><dd>{{ assessment.profile_digest }}</dd>
+    <dt>Analysis view</dt><dd>{{ assessment.analysis_view_id }}</dd>
+    <dt>Analysis view digest</dt><dd>{{ assessment.analysis_view_digest }}</dd>
+    <dt>Evidence sealed</dt><dd>{{ assessment.evidence_sealed_at.isoformat() }}</dd>
+    <dt>Assessed</dt><dd>{{ assessment.evaluated_at.isoformat() }}</dd>
+  </dl>
+  <h3>Reason and blocker codes</h3>
+  {% if assessment.reason_codes %}<ul>{% for reason in assessment.reason_codes %}<li><code>{{ reason }}</code></li>{% endfor %}</ul>{% else %}<p>None</p>{% endif %}
+  <h3>Facet summaries</h3>
+  <dl>{% for name, summary in assessment.facet_summaries %}<dt>{{ name }}</dt><dd>{{ summary }}</dd>{% endfor %}</dl>
+</section>
+{% endif %}
+{% endblock %}

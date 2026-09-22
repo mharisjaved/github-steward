@@ -116,7 +116,13 @@ def _invoke(
         )
         return Invocation(int(start["status"]), response_body, receive_calls)
 
-    return asyncio.run(execute())
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(execute())
+    finally:
+        # The sandbox's asyncio default executor shutdown does not terminate;
+        # close after each completed direct-ASGI request instead of asyncio.run.
+        loop.close()
 
 
 def _app(ingress: RecordingIngress, *, maximum: int = 1024) -> ASGIApp:

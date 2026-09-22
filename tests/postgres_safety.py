@@ -1,0 +1,44 @@
+"""Credential-safe boundaries for the disposable PostgreSQL test harness."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from sqlalchemy.engine import URL, Connection, Engine, make_url
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
+
+
+class LocalTestDatabaseUnavailable(RuntimeError):
+    """Credential-free diagnostic for local test database failures."""
+
+
+def safe_database_url(raw: str) -> URL:
+    failed = False
+    try:
+        value = make_url(raw)
+    except (ArgumentError, ValueError, TypeError):
+        failed = True
+    finally:
+        # Keep a malformed credential-bearing input out of this frame if a
+        # diagnostic tool elects to render project locals.
+        del raw
+    if failed:
+        raise LocalTestDatabaseUnavailable(
+            "local test database configuration is invalid"
+        )
+    return value
+
+
+@contextmanager
+def safe_database_connection(engine: Engine) -> Iterator[Connection]:
+    """Discard driver/SQLAlchemy chains that may contain connection inputs."""
+
+    failed = False
+    try:
+        with engine.connect() as connection:
+            yield connection
+    except SQLAlchemyError:
+        failed = True
+    if failed:
+        # Raise after leaving the handler: no credential-bearing exception is
+        # retained through __context__ or __cause__ for pytest to render.
+        raise LocalTestDatabaseUnavailable("local test database unavailable")

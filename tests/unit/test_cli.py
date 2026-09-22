@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
@@ -14,6 +15,109 @@ from github_steward.domain.acquisition import (
     AcquisitionOutcome,
     RepositoryTarget,
 )
+from github_steward.domain.operator_identity import (
+    OperatorAuthorizationStatus,
+    OperatorAuthorizationV1,
+    OperatorCapability,
+)
+
+
+@pytest.mark.parametrize("action", ["grant", "revoke", "list"])
+def test_operator_cli_uses_local_service_and_disposes_engine_without_transport(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    action: str,
+) -> None:
+    now = datetime(2026, 9, 8, tzinfo=UTC)
+    facts = OperatorAuthorizationV1(
+        42,
+        OperatorCapability.READ_ONLY_OPERATOR,
+        OperatorAuthorizationStatus.ACTIVE,
+        1,
+        now,
+        None,
+        now,
+    )
+    calls: list[str] = []
+
+    class Engine:
+        def dispose(self) -> None:
+            calls.append("dispose")
+
+    class Service:
+        def __init__(self, **kwargs: object) -> None:
+            assert set(kwargs) == {"unit_of_work_factory", "clock"}
+
+        def grant(self, github_user_id: int) -> OperatorAuthorizationV1:
+            assert github_user_id == 42
+            calls.append("grant")
+            return facts
+
+        def revoke(self, github_user_id: int) -> OperatorAuthorizationV1:
+            assert github_user_id == 42
+            calls.append("revoke")
+            return facts
+
+        def list(self) -> tuple[OperatorAuthorizationV1, ...]:
+            calls.append("list")
+            return (facts,)
+
+    monkeypatch.setenv(
+        "GITHUB_STEWARD_DATABASE_URL", "postgresql+psycopg://unused/local"
+    )
+    monkeypatch.setattr(sa, "create_engine", lambda *args, **kwargs: Engine())
+    monkeypatch.setattr(cli, "OperatorAdminService", Service)
+    monkeypatch.setattr(
+        cli, "PublicGitHubRestClient", lambda: pytest.fail("no transport")
+    )
+    args = ["operator", action]
+    if action != "list":
+        args += ["--github-user-id", "42"]
+    assert cli.main(args) == 0
+    assert calls == [action, "dispose"]
+    captured = capsys.readouterr()
+    output = json.loads(captured.out)
+    value = output["operators"][0] if action == "list" else output["operator"]
+    assert value["github_user_id"] == 42
+    assert value["capability"] == "READ_ONLY_OPERATOR"
+    assert captured.err == "" and captured.out.count("\n") == 1
+
+
+@pytest.mark.parametrize("command", ["grant", "revoke"])
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5", str(2**63)])
+def test_operator_rejects_invalid_ids_before_any_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    value: str,
+) -> None:
+    monkeypatch.setattr(cli, "_run_operator", lambda *args: pytest.fail("must not run"))
+    with pytest.raises(SystemExit) as error:
+        cli.main(["operator", command, "--github-user-id", value])
+    assert error.value.code == 2
+
+
+def test_operator_configuration_failure_does_not_expose_exception(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fail(*args: object) -> dict[str, object]:
+        raise sa.exc.OperationalError(
+            "secret-dsn", {"secret": "value"}, Exception("secret")
+        )
+
+    monkeypatch.setattr(cli, "_run_operator", fail)
+    assert cli.main(["operator", "list"]) == 1
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"outcome": "PERSISTENCE_FAILURE"}
+    assert output.err == "operator command failed\n"
+
+
+def test_operator_requires_database_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GITHUB_STEWARD_DATABASE_URL", raising=False)
+    with pytest.raises(RuntimeError, match="not configured"):
+        cli._run_operator("list", None)
 
 
 def _result() -> AcquisitionResult:

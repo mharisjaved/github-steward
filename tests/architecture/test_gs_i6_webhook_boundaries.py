@@ -41,6 +41,7 @@ def test_only_authorized_direct_web_dependency_families_are_present() -> None:
     assert names == {
         "alembic",
         "httpx",
+        "jinja2",
         "psycopg",
         "pyjwt",
         "rfc8785",

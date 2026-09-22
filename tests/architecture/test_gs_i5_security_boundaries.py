@@ -178,7 +178,12 @@ def test_github_mutation_verbs_are_absent_except_control_plane_token_post() -> N
             if verbs:
                 mutation_literals[path.relative_to(SRC).as_posix()] = verbs
 
-    assert mutation_literals == {"infrastructure/broker/app_control_plane.py": {"POST"}}
+    assert mutation_literals == {
+        "infrastructure/broker/app_control_plane.py": {"POST"},
+        # The operator control plane has one exact token POST. Its endpoint
+        # policy and separation from repository acquisition have dedicated tests.
+        "adapters/github/oauth.py": {"POST"},
+    }
 
 
 def test_gs_i5_adds_no_server_or_oauth_runtime_dependency() -> None:
