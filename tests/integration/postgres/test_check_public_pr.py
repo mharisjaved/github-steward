@@ -101,6 +101,18 @@ def test_failed_and_running_checks_are_not_ready(run: Run, github: FakeGitHub) -
     ]
 
 
+@pytest.mark.parametrize("status", ["requested", "waiting", "pending"])
+def test_a_check_that_has_not_started_counts_as_running(
+    run: Run, github: FakeGitHub, status: str
+) -> None:
+    github.set_runs(check_run(1, "deploy", status=status, conclusion=None))
+    _, output, _ = run()
+    assert _codes(output) == ["REQUIRED_CHECK_PENDING"]
+    github.set_runs(check_run(1, "deploy", status="queued", conclusion=None))
+    _, output, _ = run()
+    assert _codes(output) == ["REQUIRED_CHECK_PENDING"]
+
+
 def test_a_check_that_finishes_later_turns_the_answer_to_ready(
     run: Run, github: FakeGitHub
 ) -> None:

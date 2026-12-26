@@ -590,17 +590,22 @@ def _suite_count(recorded: RecordedFacet) -> int:
     return total
 
 
+_NOT_STARTED: Final = frozenset({"requested", "waiting", "pending"})
+
+
 def _check(value: Mapping[str, object], head_sha: str) -> NormalizedCheckRun:
     app = _object(value.get("app"), "check app")
     observed_head = _sha(value.get("head_sha"), "check head_sha")
     if observed_head != head_sha:
         raise EvidenceNormalizationError("check run did not belong to exact head")
+    status = _text(value.get("status"), "check status")
     return NormalizedCheckRun(
         check_run_id=_positive(value.get("id"), "check id"),
         head_sha=observed_head,
         producer_app_id=_positive(app.get("id"), "producer app id"),
         check_name=_text(value.get("name"), "check name"),
-        status=_text(value.get("status"), "check status"),
+        # Work that has not started yet; GitHub gives it several names.
+        status="queued" if status in _NOT_STARTED else status,
         conclusion=_optional_text(value.get("conclusion"), "check conclusion"),
         started_at=_optional_github_timestamp(value.get("started_at"), "started_at"),
         completed_at=_optional_github_timestamp(
