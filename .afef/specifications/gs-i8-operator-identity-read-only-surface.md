@@ -237,7 +237,7 @@ installation tokens and rejected by the repository adapters and broker wire.
 | `GET /repositories/{repository_id}` | protected GET | repository detail and refresh form |
 | `GET /repositories/{repository_id}/pulls` | protected GET | bounded pull-request page (`page` 1..10001, `page_size` 1..100, default 50) |
 | `GET /repositories/{repository_id}/pulls/{pull_number}` | protected GET | pull detail, latest persisted assessment, freshness, refresh form |
-| `POST /logout` | protected POST | revoke presented session plus LOGOUT audit; 204 and cookie clearing |
+| `POST /logout` | protected POST | revoke presented session plus LOGOUT audit; 303 to `/login` and cookie clearing |
 | `POST /repositories/{repository_id}/refresh` | protected POST | scheduler-only repository refresh plus audit; 303 |
 | `POST /repositories/{repository_id}/pulls/{pull_number}/refresh` | protected POST | scheduler-only pull-request refresh plus audit; 303 |
 | `POST /webhooks/github` | webhook ingress | unchanged GS-I6/GS-I7 boundary composed beside browser routes |

@@ -789,7 +789,8 @@ def test_valid_logout_commits_one_revoke_and_bound_audit(
     response = web_client(application(login, authenticator, posts)).post(
         "/logout", content=body, headers=headers
     )
-    assert response.status_code == 204
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
     assert_cleared(cookie_headers(response))
     with postgres_engine.connect() as connection:
         row = connection.execute(sa.select(sessions)).mappings().one()
@@ -964,7 +965,7 @@ def test_concurrent_logout_observes_postgres_blocking_then_revoked_session(
         finally:
             release.set()
         responses = (first.result(timeout=5), second.result(timeout=5))
-    assert [response.status_code for response in responses] == [204, 401]
+    assert [response.status_code for response in responses] == [303, 401]
     for response in responses:
         assert_cleared(cookie_headers(response))
     assert observed_revoked == [False, True]
@@ -1434,7 +1435,8 @@ def test_browser_e2e_login_reads_refresh_logout_and_digest_only_persistence(
             == 1
         )
     response = browser_post(setup, cookies, "/logout")
-    assert response.status_code == 204
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
     assert_cleared(cookie_headers(response))
     with postgres_engine.connect() as connection:
         assert (

@@ -92,7 +92,10 @@ class OperatorBrowserRoutes:
             status = 403 if exc.outcome is ProtectedPostFailure.INVALID_CSRF else 503
             # On audit/storage failure retain both cookies: the revoke rolled back.
             return secure_response(Response(status_code=status))
-        return clear_session_cookies(secure_response(Response(status_code=204)))
+        # A redirect replaces the page; after a 204 the browser keeps showing its data.
+        return clear_session_cookies(
+            secure_response(RedirectResponse("/login", status_code=303))
+        )
 
     async def login(self, request: Request) -> Response:
         del request

@@ -338,7 +338,8 @@ def test_valid_logout_and_cookie_clearing(origin: str) -> None:
     headers["host"] = "attacker.invalid"
     headers["x-forwarded-host"] = "attacker.invalid"
     response = web_client(app).post("/logout", content=body, headers=headers)
-    assert response.status_code == 204
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
     assert unit.sessions[created.session_id].revoked_at is not None
     assert unit.events[-1].event_kind.value == "LOGOUT"
     assert_cleared(cookie_headers(response))
