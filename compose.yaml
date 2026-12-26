@@ -1,0 +1,23 @@
+# A local database for development and tests. It has no password, so it listens on
+# this computer only. It uses the computer's own network because the tests refuse
+# any database whose address is not local.
+services:
+  postgres:
+    image: postgres:16
+    network_mode: host
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
+    environment:
+      PGPORT: "55432"
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - ./ops/local-database.sql:/docker-entrypoint-initdb.d/local-database.sql:ro
+      - steward-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, because the server answers only on its socket while it initializes.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "steward", "-d", "steward"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  steward-data:
