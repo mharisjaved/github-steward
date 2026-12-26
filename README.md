@@ -48,6 +48,7 @@ GitHub starts it when your tests finish, and the answer is on the page of that r
 
 ```yaml
 name: steward
+run-name: steward for ${{ inputs.pull-request || github.event.workflow_run.head_branch }}
 on:
   workflow_run:
     workflows: [checks] # the name of the workflow that runs your tests

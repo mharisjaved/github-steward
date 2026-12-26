@@ -16,7 +16,7 @@ flowchart TD
     rule -->|ready, not ready, cannot tell| dev
 ```
 
-**The same command, started by GitHub.** Written, not yet run there. Everything in the box
+**The same command, started by GitHub.** Tried there in a test repository. Everything in the box
 is thrown away after the run, except the answer.
 
 ```mermaid

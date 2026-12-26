@@ -1,6 +1,6 @@
 # 0003: Run by itself on GitHub
 
-Status: Built, not yet run on GitHub. The owner chose this route on 2026-12-26: free, and
+Status: Built and tried on GitHub, not released. The owner chose this route on 2026-12-26: free, and
 still read-only.
 
 ## Why
@@ -56,13 +56,25 @@ website. The first two need write access and an own decision.
 | 2, 3, 9 | `tests/unit/adapters/test_public_github.py`, `tests/integration/postgres/test_check_public_pr.py` |
 | 6 | `tests/unit/application/test_public_report.py` and the next file |
 | 1, 3 to 5, 7, 8 | `tests/unit/test_action_files.py` runs the script with a made-up GitHub and compares the two files with what they should say |
-| All together | One real pull request in this repository. Results below |
+| All together | Real pull requests in a separate test repository. Results below |
 
 ## Tried for real
 
-Not yet on GitHub: it starts such a run only when the file is on `main`.
+On 2026-12-26 in a separate test repository, with the example from the README pointing at
+`dev`. A run took about 30 to 45 seconds.
 
-On 2026-12-26 the script ran on a developer's computer, without a key, on real pull requests:
+| Situation | Result |
+| --- | --- |
+| Private repository | Refused, run green |
+| A pull request whose test passes, started by GitHub and by hand | `ready` |
+| A failing one, with checks named like a log command, a link and an e-mail address | `not ready`. The names were plain text: no link, no message on the page |
+| A second commit pushed a few seconds after the first | The first was not judged, the second was `ready` |
+| The key of the run | GitHub's log lists read permissions only, and the key is not in the log |
+
+Not tried on GitHub: a pull request from a fork, a commit pushed while Steward is reading,
+and this repository's own workflow file, which starts only from `main`.
+
+Before that, the script ran on a developer's computer, without a key, on real pull requests:
 `encode/httpx` 4000 (from a fork) and `astral-sh/ruff` 32308 were `ready`, and no check that
 GitHub lists for them had failed or was running. For an older commit of the first one it said
 that nothing was judged.
