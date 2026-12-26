@@ -1,4 +1,4 @@
-"""Bounded anonymous GET-only adapter for api.github.com."""
+"""Bounded GET-only adapter for api.github.com, anonymous unless given a token."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from github_steward.domain.acquisition import (
     AcquisitionOutcome,
 )
 from github_steward.domain.canonical import MAX_SAFE_INTEGER, MIN_SAFE_INTEGER
+from github_steward.domain.errors import DomainValidationError
 from github_steward.ports.github import GitHubResponse, RequestAudit
 
 API_ORIGIN = "https://api.github.com"
@@ -41,6 +42,7 @@ _APPROVED_HEADERS = {
     "user-agent": "github-steward",
 }
 _CREDENTIAL_HEADERS = {"authorization", "cookie", "proxy-authorization"}
+_TOKEN = re.compile(r"[\x21-\x7e]{1,4096}\Z")
 _NAME = re.compile(r"[A-Za-z0-9_.-]+\Z")
 _POSITIVE_DECIMAL = re.compile(r"[1-9][0-9]*\Z")
 _RELATION = re.compile(r'rel="([a-z]+(?: [a-z]+)*)"\Z')
@@ -497,7 +499,7 @@ def _next_link(
     return matches[0] if matches else None
 
 
-def _validate_final_request(request: httpx.Request) -> None:
+def _validate_final_request(request: httpx.Request, token: str | None) -> None:
     """Fail closed over the request immediately before transport delegation."""
 
     if request.method != "GET":
@@ -511,9 +513,11 @@ def _validate_final_request(request: httpx.Request) -> None:
     if request.read() != b"":
         _reject_policy("transport policy rejected a request body")
     headers = {name.lower(): value for name, value in request.headers.items()}
-    if any(name in headers for name in _CREDENTIAL_HEADERS):
-        _reject_policy("transport policy rejected credential-bearing headers")
     expected = {"host": "api.github.com", **_APPROVED_HEADERS}
+    if token is not None:
+        expected["authorization"] = f"Bearer {token}"
+    if any(headers.get(name) != expected.get(name) for name in _CREDENTIAL_HEADERS):
+        _reject_policy("transport policy rejected credential-bearing headers")
     if headers != expected:
         _reject_policy("transport policy rejected unexpected request headers")
 
@@ -521,11 +525,14 @@ def _validate_final_request(request: httpx.Request) -> None:
 class PolicyEnforcingTransport(httpx.BaseTransport):
     """Validate the final request before a real or fake transport can receive it."""
 
-    def __init__(self, transport: httpx.BaseTransport) -> None:
+    def __init__(
+        self, transport: httpx.BaseTransport, *, token: str | None = None
+    ) -> None:
         self._transport = transport
+        self._token = token
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        _validate_final_request(request)
+        _validate_final_request(request, self._token)
         return self._transport.handle_request(request)
 
     def close(self) -> None:
@@ -533,17 +540,25 @@ class PolicyEnforcingTransport(httpx.BaseTransport):
 
 
 class PublicGitHubRestClient:
-    """Project-owned synchronous client with a GET-only public surface."""
+    """Project-owned synchronous client with a GET-only public surface.
+
+    A token only raises GitHub's hourly request limit. It is sent to api.github.com
+    and nowhere else, and never appears in the audit or in an error.
+    """
 
     def __init__(
         self,
         *,
+        token: str | None = None,
         transport: httpx.BaseTransport | None = None,
         maximum_attempts: int = 3,
         maximum_response_bytes: int = MAX_RESPONSE_BYTES,
     ) -> None:
         if maximum_attempts < 1 or maximum_response_bytes < 1:
             raise ValueError("adapter bounds must be positive")
+        if token is not None and _TOKEN.fullmatch(token) is None:
+            raise DomainValidationError("the GitHub token has an unexpected shape")
+        self._token = token
         underlying = transport or httpx.HTTPTransport(
             trust_env=False,
             proxy=None,
@@ -551,7 +566,7 @@ class PublicGitHubRestClient:
             retries=0,
         )
         self._client = httpx.Client(
-            transport=PolicyEnforcingTransport(underlying),
+            transport=PolicyEnforcingTransport(underlying, token=token),
             trust_env=False,
             follow_redirects=False,
             auth=None,
@@ -591,6 +606,8 @@ class PublicGitHubRestClient:
         for attempt in range(self._maximum_attempts):  # pragma: no branch
             try:
                 request = self._anonymous_request(endpoint)
+                if self._token is not None:
+                    request.headers["Authorization"] = f"Bearer {self._token}"
                 response = self._client.send(
                     request,
                     stream=True,
@@ -713,8 +730,14 @@ class PublicGitHubRestClient:
                 scheme="https",
                 port_classification="default_https",
                 query=endpoint.query,
-                application_headers=tuple(sorted(_APPROVED_HEADERS)),
-                credentials_absent=True,
+                application_headers=tuple(
+                    sorted(
+                        _APPROVED_HEADERS
+                        if self._token is None
+                        else (*_APPROVED_HEADERS, "authorization")
+                    )
+                ),
+                credentials_absent=self._token is None,
                 raw_response_sha256=(
                     hashlib.sha256(raw_response).hexdigest()
                     if raw_response is not None
@@ -740,6 +763,7 @@ class PublicGitHubRestClient:
             return AcquisitionOutcome.RATE_LIMITED.value
         mapping = {
             301: AcquisitionOutcome.NOT_FOUND,
+            401: AcquisitionOutcome.FORBIDDEN,
             403: AcquisitionOutcome.FORBIDDEN,
             404: AcquisitionOutcome.NOT_FOUND,
             422: AcquisitionOutcome.UNPROCESSABLE,

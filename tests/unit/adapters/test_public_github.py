@@ -12,6 +12,7 @@ import pytest
 
 from github_steward.adapters.github import public_rest
 from github_steward.adapters.github.public_rest import (
+    MAX_RESPONSE_BYTES,
     PolicyEnforcingTransport,
     PublicGitHubRestClient,
 )
@@ -51,11 +52,14 @@ PAGINATED_ENDPOINTS = (
 
 def _client(
     handler: Callable[[httpx.Request], httpx.Response],
-    **bounds: int,
+    *,
+    maximum_attempts: int = 3,
+    maximum_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> PublicGitHubRestClient:
     return PublicGitHubRestClient(
         transport=httpx.MockTransport(handler),
-        **bounds,
+        maximum_attempts=maximum_attempts,
+        maximum_response_bytes=maximum_response_bytes,
     )
 
 
@@ -891,6 +895,7 @@ def test_later_page_cannot_decrease_after_one_valid_continuation(
 @pytest.mark.parametrize(
     ("status", "headers", "outcome"),
     [
+        (401, {}, AcquisitionOutcome.FORBIDDEN),
         (403, {}, AcquisitionOutcome.FORBIDDEN),
         (403, {"X-RateLimit-Remaining": "0"}, AcquisitionOutcome.RATE_LIMITED),
         (403, {"Retry-After": "60"}, AcquisitionOutcome.RATE_LIMITED),
@@ -1077,3 +1082,44 @@ def test_raw_digest_is_over_authoritative_encoding() -> None:
         finally:
             github.close()
     assert digests[0] != digests[1]
+
+
+def test_a_token_is_sent_to_github_and_never_recorded() -> None:
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("Authorization"))
+        return httpx.Response(200, json={})
+
+    with PublicGitHubRestClient(
+        token="made-up-token", transport=httpx.MockTransport(handler)
+    ) as github:
+        github.get(PULL_URL)
+        audit = github.audit[0]
+    assert seen == ["Bearer made-up-token"]
+    assert not audit.credentials_absent
+    assert "authorization" in audit.application_headers
+    assert "made-up-token" not in repr(audit)
+
+
+@pytest.mark.parametrize("sent", [None, "Bearer other", "made-up-token"])
+def test_policy_transport_wants_exactly_the_expected_token(sent: str | None) -> None:
+    transport = PolicyEnforcingTransport(
+        httpx.MockTransport(lambda _: httpx.Response(200, json={})),
+        token="made-up-token",
+    )
+    headers = None if sent is None else {"Authorization": sent}
+    with pytest.raises(AcquisitionError, match="credential") as raised:
+        transport.handle_request(_policy_request(headers=headers))
+    assert "made-up-token" not in str(raised.value)
+    approved = _policy_request(headers={"Authorization": "Bearer made-up-token"})
+    assert transport.handle_request(approved).status_code == 200
+
+
+@pytest.mark.parametrize("token", ["", "two words", "line\nbreak", "\u00e9"])
+def test_a_token_that_cannot_be_a_header_is_refused_without_showing_it(
+    token: str,
+) -> None:
+    with pytest.raises(ValueError, match="unexpected shape") as raised:
+        PublicGitHubRestClient(token=token)
+    assert token == "" or token not in str(raised.value)

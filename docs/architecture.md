@@ -16,6 +16,22 @@ flowchart TD
     rule -->|ready, not ready, cannot tell| dev
 ```
 
+**The same command, started by GitHub.** Written, not yet run there. Everything in the box
+is thrown away after the run, except the answer.
+
+```mermaid
+flowchart TD
+    pr([Pull request]) -->|tests finish| gh[GitHub starts a run]
+    subgraph run [One run on a computer of GitHub]
+        cmd[The same command] -->|saves| db[(Throwaway PostgreSQL)]
+    end
+    gh --> cmd
+    cmd -->|reads twice, with the key of the run| api[(GitHub)]
+    cmd -->|answer and reasons| page([Page of the run])
+```
+
+[Why this way?](decisions/0009-run-on-githubs-computers.md)
+
 **What is written and tested, but not started by anything yet.** GitHub starts a check by
 reporting a change. The reader and the rule are the same ones.
 
@@ -105,6 +121,7 @@ inner layer imports an outer one. [Why?](decisions/0001-one-program-strict-layer
 | "Is this newer?" | `domain/acquisition.py`, function `compare_source_order` |
 | The public reader | `adapters/github/public_evidence.py` and `wire_format.py` |
 | The command's steps | `application/public_assessment.py` |
+| The run on GitHub | `action.yml` and `ops/run-on-github.sh` |
 | The job queue | `adapters/postgres/runtime.py` |
 
 ## 5. The life of a job (full service only)
