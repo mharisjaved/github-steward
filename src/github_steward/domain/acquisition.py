@@ -391,6 +391,8 @@ class NormalizedCheckRun:
             self.started_at is not None
             and self.completed_at is not None
             and self.completed_at < self.started_at
+            # A skipped check never ran, and GitHub may end it before its start.
+            and self.conclusion != "skipped"
         ):
             raise EvidenceNormalizationError(
                 "check completed_at must not precede started_at"

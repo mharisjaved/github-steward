@@ -57,7 +57,7 @@ REASON_MEANINGS: Final[Mapping[PreparednessReasonCode, str]] = {
     _R.EVIDENCE_PERMISSION_DENIED: "GitHub refused access",
     _R.EVIDENCE_RATE_LIMITED: "GitHub's hourly request limit is used up",
     _R.EVIDENCE_CAP_EXCEEDED: "the pull request is larger than the supported size",
-    _R.EVIDENCE_ROUTE_FAILURE: "GitHub found no such public pull request",
+    _R.EVIDENCE_ROUTE_FAILURE: "no public pull request was found under this name",
     _R.EVIDENCE_MALFORMED_RESPONSE: "GitHub's answer had an unexpected shape",
     _R.EVIDENCE_PAGINATION_UNCERTAIN: "not every page of evidence could be confirmed",
     _R.EVIDENCE_TRANSPORT_UNCERTAIN: "the connection to GitHub failed",

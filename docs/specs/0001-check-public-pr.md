@@ -48,15 +48,35 @@ checks a repository requires. GitHub does not show that to anonymous readers.
 | 1, 3 to 10 (7 also in `tests/contract/test_preparedness_properties.py`) | `tests/integration/postgres/test_check_public_pr.py`, `tests/unit/domain/test_preparedness.py` |
 | 2 | `tests/contract/test_preparedness_properties.py`, and "a change during reading" in the first file |
 | Real data shapes | `tests/unit/adapters/test_public_evidence.py` |
-| Real use | Three public pull requests with a known state. Result recorded here before release: not done yet |
+| Real use | Three public pull requests with a known state. Results below |
 
-## Known gap
+## Tried for real
 
-If a new commit arrives during a pass and changes the number of files or commits, the
-second try of rule 2 is skipped and the answer is `cannot tell` at once. Safe, but asked
+On 2026-12-26, compared by hand with what GitHub shows for the same pull requests.
+
+| How | Pull requests | Result |
+| --- | --- | --- |
+| The command as a user runs it | `encode/httpx` 3991 | `ready`, correct |
+| The same | `astral-sh/ruff` 32308, `python/cpython` 156861 | `cannot tell`, wrongly: skipped checks that end one second before they start were refused. Fixed; the command itself then gave `not ready` for `python/cpython`, correct |
+| After the fix, requests sent through a signed-in tool to avoid the hourly limit | the same two | `ready` and `not ready`, correct |
+| The same way | 12 more, each from another project | 5 `ready`, 5 `not ready`, all matching GitHub; 2 `cannot tell` because the repository had been renamed. The message now says so |
+
+## Known gaps
+
+**No checks at all.** If nothing reported, nothing can fail, and the answer can be `ready`
+with an empty list of checks. Seen on `cli/cli` 15453.
+
+**Two checks with one name.** Some projects have several checks with the same name on one
+commit. For one name from one GitHub app, only the check that started last counts, so an earlier failure under that name would
+not be seen. If their results differ and a time is impossible, the answer is `cannot tell`.
+In 22 real pull requests, 5 had shared names and none hid a failure.
+
+**An early stop.** If the number of checks changes while they are read, or a new commit
+arrives during a pass and changes the number of files or commits, the second try of rule 2 is skipped and the answer is `cannot tell` at once. Safe, but asked
 again it would often have worked. The reason shown is also misleading: "GitHub's totals did
 not match its items".
 
 ## Open questions
 
-Fix the gap before the release, or after it?
+1. When no check reported, should the answer stay `ready`, or become `cannot tell`?
+2. Which of the other two gaps are fixed before the release?

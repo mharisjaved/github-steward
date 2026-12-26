@@ -317,6 +317,8 @@ class CheckRunEvidence:
             self.started_at is not None
             and self.completed_at is not None
             and self.completed_at < self.started_at
+            # A skipped check never ran, and GitHub may end it before its start.
+            and self.conclusion != "skipped"
         ):
             raise DomainValidationError(
                 "check completed_at must not precede started_at"
@@ -972,8 +974,17 @@ def _reduce_checks(
             item["outcome"] = PreparednessReasonCode.REQUIRED_CHECK_MISSING.value
             summary.append(item)
             continue
+        # The start time decides which check is newest. When it cannot be trusted
+        # and the results differ, the order matters and stays in doubt.
+        results_differ = len({(g.status, g.conclusion) for g in generations}) > 1
         if len(generations) > 1 and any(
-            generation.started_at is None for generation in generations
+            generation.started_at is None
+            or (
+                results_differ
+                and generation.completed_at is not None
+                and generation.completed_at < generation.started_at
+            )
+            for generation in generations
         ):
             ambiguous = True
             item["outcome"] = PreparednessReasonCode.CHECK_AMBIGUITY.value
