@@ -24,7 +24,9 @@ _CSP: Final = (
 _BROWSER_HEADERS: Final = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": _CSP,
-    "Referrer-Policy": "no-referrer",
+    # Not no-referrer: browsers would then post forms with "Origin: null", which
+    # the protected forms refuse. Other sites still receive no referrer.
+    "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Permissions-Policy": (

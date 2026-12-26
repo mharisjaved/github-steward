@@ -314,7 +314,7 @@ Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' da
   script-src 'none'; connect-src 'self'; form-action 'self'; frame-ancestors 'none';
   base-uri 'none';
 Cache-Control: no-store
-Referrer-Policy: no-referrer
+Referrer-Policy: same-origin
 X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
 Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(),

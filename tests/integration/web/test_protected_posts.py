@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from dataclasses import fields
 from typing import cast
 
+import httpx
 import pytest
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Scope
@@ -342,6 +343,46 @@ def test_valid_logout_and_cookie_clearing(origin: str) -> None:
     assert unit.events[-1].event_kind.value == "LOGOUT"
     assert_cleared(cookie_headers(response))
     assert_browser_headers(response)
+
+
+def origin_sent_by_browser(page: httpx.Response) -> str:
+    """The Origin a browser puts on a same-origin form POST from this page.
+
+    Fetch standard, "append a request Origin header": a page whose referrer policy
+    is no-referrer posts the literal origin "null", even to its own site.
+    """
+
+    policy = page.headers["referrer-policy"]
+    return "null" if policy == "no-referrer" else "https://operator.example"
+
+
+def test_forms_are_accepted_with_the_origin_a_browser_derives_from_the_page() -> None:
+    logout_app, created, _ = memory_app()
+    refresh = RecordingManualRefresh()
+    surface, _, _ = surface_app(
+        surface_reader=FakeSurfaceReader(),
+        manual_refresh=cast(ManualRefreshService, refresh),
+    )
+    cookies = f"{SESSION_COOKIE}=valid-session; {CSRF_COOKIE}=valid-csrf"
+    page = web_client(surface).get("/repositories/101", headers={"cookie": cookies})
+    assert page.status_code == 200
+    origin = origin_sent_by_browser(page)
+
+    refreshed = web_client(surface).post(
+        "/repositories/101/refresh",
+        content=b"csrf_token=valid-csrf",
+        headers={
+            "content-type": "application/x-www-form-urlencoded",
+            "cookie": cookies,
+            "origin": origin,
+        },
+    )
+    assert refreshed.status_code == 303 and len(refresh.calls) == 1
+
+    body, headers = request_case("valid", created)
+    headers["origin"] = origin
+    signed_out = web_client(logout_app).post("/logout", content=body, headers=headers)
+    assert signed_out.status_code < 400
 
 
 def request(
