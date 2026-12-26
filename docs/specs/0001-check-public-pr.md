@@ -20,7 +20,8 @@ the commit that was judged, and whether it was saved.
 
 1. The answer is `ready`, `not ready` or `cannot tell`.
 2. All facts are read twice. If the readings differ, everything is read once more from the
-   start. If they still differ, the answer is `cannot tell`. (Known gap below.)
+   start. If they still differ, the answer is `cannot tell`. A pull request with more than
+   3,000 files or 250 commits gets `cannot tell` after one request: GitHub lists no more.
 3. Doubt wins over a blocker: if any fact is doubtful, the answer is `cannot tell`, even
    when a check has failed. So a draft without any checks also gets `cannot tell`.
 4. Blockers are: closed, draft, changes requested on the current commit, or a check or
@@ -28,6 +29,10 @@ the commit that was judged, and whether it was saved.
 5. Without named requirements, everything that reported on the current commit must have
    passed; `neutral` and `skipped` count as passed. With `--require-check` or
    `--require-status`, only the named ones count.
+   If several checks from the same GitHub app share one name, all of them must have
+   passed. If the newest passed and an older one did not, the answer is `cannot tell`:
+   GitHub does not say whether the newer one replaces it. In 70 real pull requests, 18 had
+   shared names and none was in this situation.
    If nothing is named and nothing reported, the answer is `cannot tell`: no failure is
    not the same as a pass.
 6. A dismissed review no longer counts for its reviewer.
@@ -64,23 +69,17 @@ On 2026-12-26, compared by hand with what GitHub shows for the same pull request
 | After the fix, requests sent through a signed-in tool to avoid the hourly limit | the same two | `ready` and `not ready`, correct |
 | The same way | 12 more, each from another project | 5 `ready`, 5 `not ready`, all matching GitHub; 2 `cannot tell` because the repository had been renamed. The message now says so |
 | The same way, after rule 5 was changed | `cli/cli` 15453, where nothing had reported | `cannot tell`; it was `ready` before |
+| The same way, after the last fixes | 19, each from another project, the two renamed ones under their new names | 8 `ready`, 10 `not ready`, 1 `cannot tell` (nothing had reported); all agree with GitHub's own summary |
+| Found on the way | `Kludex/starlette` 3842 | `cannot tell`, wrongly: a passed check ended one second before it started. In about 70 pull requests, 5 had such a check that was not skipped, always by exactly one second. Now accepted up to one second |
 
 ## Known gaps
 
-**Two checks with one name.** Some projects have several checks with the same name on one
-commit. For one name from one GitHub app, only the check that started last counts, so an
-earlier failure under that name would not be seen. If their results differ and a time is
-impossible, the answer is `cannot tell`.
-In 22 real pull requests, 5 had shared names and none hid a failure.
-
-**An early stop.** If the number of checks changes while they are read, or a new commit
-arrives during a pass and changes the number of files or commits, the second try of rule 2
-is skipped and the answer is `cannot tell` at once. Safe, but asked again it would often
-have worked. The reason shown is also misleading: "GitHub's totals did not match its items".
+If one check changes its state while a list of more than 100 checks is being read, so that
+two pages contradict each other, the answer is `cannot tell` at once, without a second try.
 
 Outside this command, for the later full service: rules that name no check at all ignore a
 check that failed. The command avoids this by requiring everything that reported.
 
 ## Open questions
 
-Which of the two gaps are fixed before the release?
+None for this release.

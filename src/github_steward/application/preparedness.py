@@ -133,6 +133,10 @@ class _Pass:
     raw_inventory: Mapping[str, tuple[str, ...]]
 
 
+class _ChangedDuringReading(CoherentAcquisitionFailure):
+    """A list no longer fits the pull request it was read for; read again."""
+
+
 class CoherentRecordedAcquisitionService:
     """Acquire a view while credential handling remains evidence-adapter owned."""
 
@@ -155,7 +159,16 @@ class CoherentRecordedAcquisitionService:
         for attempt_number in range(1, COHERENT_ATTEMPTS + 1):
             try:
                 attempted = self._attempt(target, attempt_number)
+            except _ChangedDuringReading:
+                if attempt_number == COHERENT_ATTEMPTS:
+                    raise
+                continue
             except AcquisitionError as exc:
+                if (
+                    exc.outcome is AcquisitionOutcome.CONCURRENT_CHANGE
+                    and attempt_number < COHERENT_ATTEMPTS
+                ):
+                    continue
                 raise CoherentAcquisitionFailure(
                     _reason_for_acquisition(exc.outcome),
                     str(exc),
@@ -287,6 +300,12 @@ class CoherentRecordedAcquisitionService:
         anchor: PullRequestAnchor,
         pass_role: str,
     ) -> _Pass:
+        # GitHub lists no more than this, so reading or trying again cannot help.
+        if anchor.changed_files > MAX_FILES or anchor.commit_count > MAX_COMMITS:
+            _fail(
+                PreparednessReasonCode.EVIDENCE_CAP_EXCEEDED,
+                "the pull request has more files or commits than GitHub lists",
+            )
         acquired: dict[EvidenceFacet, RecordedFacet] = {}
         raw_inventory: dict[str, tuple[str, ...]] = {}
         for facet in _FACET_ORDER:
@@ -302,12 +321,12 @@ class CoherentRecordedAcquisitionService:
             )
         facets = _normalize_facets(acquired, anchor, target)
         if len(facets.files) != anchor.changed_files:
-            _fail(
+            raise _ChangedDuringReading(
                 PreparednessReasonCode.EVIDENCE_TOTAL_COUNT_INCONSISTENT,
                 "file count did not match anchor metadata",
             )
         if len(facets.commits) != anchor.commit_count:
-            _fail(
+            raise _ChangedDuringReading(
                 PreparednessReasonCode.EVIDENCE_TOTAL_COUNT_INCONSISTENT,
                 "commit count did not match anchor metadata",
             )
@@ -505,7 +524,13 @@ def _enforce_count(
             f"{label} exceeded its completeness ceiling",
         )
     if facet.total_count is not None and facet.total_count != actual:
-        _fail(
+        # Items can move between pages; within one page the numbers must fit.
+        failure = (
+            _ChangedDuringReading
+            if len(facet.raw_responses) > 1
+            else CoherentAcquisitionFailure
+        )
+        raise failure(
             PreparednessReasonCode.EVIDENCE_TOTAL_COUNT_INCONSISTENT,
             f"{label} total_count did not match complete items",
         )

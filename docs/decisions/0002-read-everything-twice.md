@@ -12,8 +12,7 @@ could be joined to a new commit that nobody has tested.
 
 Read the pull request, then all facts, then the pull request, then all facts again, then
 the pull request. Keep the result only if all three looks and both passes match. If not,
-start again once, then answer `cannot tell`. (One case skips the second try today: see the
-known gaps in [spec 0001](../specs/0001-check-public-pr.md).)
+start again once, then answer `cannot tell`.
 
 ## Alternatives
 

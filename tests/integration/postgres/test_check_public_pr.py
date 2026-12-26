@@ -114,17 +114,59 @@ def test_a_check_that_has_not_started_counts_as_running(
 
 
 @pytest.mark.parametrize(
-    ("conclusion", "answer"), [("skipped", "ready"), ("success", "cannot tell")]
+    ("conclusion", "started_at", "answer"),
+    [
+        # A skipped check never ran: up to 18 minutes seen on 2026-12-26.
+        ("skipped", "2026-12-26T10:19:00Z", "ready"),
+        # Some services round the two times differently: one second seen that day.
+        ("success", "2026-12-26T10:01:01Z", "ready"),
+        ("failure", "2026-12-26T10:01:01Z", "not ready"),
+        ("success", "2026-12-26T10:01:02Z", "cannot tell"),
+    ],
 )
-def test_only_a_skipped_check_may_end_before_it_starts(
-    run: Run, github: FakeGitHub, conclusion: str, answer: str
+def test_a_check_that_ends_before_it_starts(
+    run: Run, github: FakeGitHub, conclusion: str, started_at: str, answer: str
 ) -> None:
-    # Seen on python/cpython and astral-sh/ruff on 2026-12-26, one second apart.
-    skipped = check_run(2, "report", conclusion=conclusion)
-    skipped["started_at"] = "2026-12-26T10:01:01Z"
-    github.set_runs(check_run(1, "lint"), skipped)
+    odd = check_run(2, "report", conclusion=conclusion)
+    odd["started_at"] = started_at
+    github.set_runs(check_run(1, "lint"), odd)
     _, output, _ = run()
     assert output["answer"] == answer
+
+
+@pytest.mark.parametrize(
+    ("older", "newer", "answer", "codes"),
+    [
+        # Two workflows may use one name, and GitHub does not say which is which.
+        ("failure", "success", "cannot tell", ["CHECK_AMBIGUITY"]),
+        (None, "success", "cannot tell", ["CHECK_AMBIGUITY"]),
+        # Either way at least one of them did not pass.
+        ("success", "failure", "not ready", ["REQUIRED_CHECK_UNSUCCESSFUL"]),
+        ("success", None, "not ready", ["REQUIRED_CHECK_PENDING"]),
+        ("success", "success", "ready", []),
+    ],
+)
+def test_checks_that_share_a_name_cannot_hide_each_other(
+    run: Run,
+    github: FakeGitHub,
+    older: str | None,
+    newer: str | None,
+    answer: str,
+    codes: list[str],
+) -> None:
+    runs = [
+        check_run(
+            number,
+            "build",
+            status="completed" if conclusion else "in_progress",
+            conclusion=conclusion,
+        )
+        for number, conclusion in ((1, older), (2, newer))
+    ]
+    runs[1]["started_at"] = "2026-12-26T10:00:30Z"
+    github.set_runs(*runs)
+    _, output, _ = run()
+    assert (output["answer"], _codes(output)) == (answer, codes)
 
 
 @pytest.mark.parametrize(
@@ -237,6 +279,80 @@ def test_a_change_during_reading_cannot_be_told(run: Run, github: FakeGitHub) ->
     code, output, _ = run()
     assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
     assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+
+
+@pytest.mark.parametrize("path", ["/files", "/commits"])
+def test_a_commit_that_arrives_during_reading_gets_a_second_try(
+    run: Run, github: FakeGitHub, path: str
+) -> None:
+    answer = github._answer
+    items = github.files if path == "/files" else github.commits
+
+    def arriving(request: httpx.Request) -> httpx.Response:
+        # The first look still counts one item, the first list already holds two.
+        if len(github.requests) <= 7 and request.url.path.endswith(f"/7{path}"):
+            items.append(items[0])
+            response = answer(request)
+            items.pop()
+            return response
+        return answer(request)
+
+    github._answer = arriving  # type: ignore[method-assign]
+    code, output, _ = run()
+    assert (code, output["answer"]) == (0, "ready")
+    assert len(github.requests) > 17
+
+
+def test_a_check_that_moves_to_the_next_page_gets_a_second_try(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.set_runs(*(check_run(number, f"job {number}") for number in range(1, 102)))
+    answer = github._answer
+    moved = False
+
+    def moving(request: httpx.Request) -> httpx.Response:
+        nonlocal moved
+        response = answer(request)
+        second_page = "check-runs" in str(request.url) and "page=2" in str(request.url)
+        if second_page and not moved:
+            moved = True
+            body = response.json()
+            body["check_runs"] = [check_run(1, "job 1")]
+            return httpx.Response(200, json=body, headers=response.headers)
+        return response
+
+    github._answer = moving  # type: ignore[method-assign]
+    code, output, _ = run()
+    assert moved
+    assert (code, output["answer"]) == (0, "ready")
+
+
+@pytest.mark.parametrize("tries", [1, 2])
+def test_checks_that_change_between_pages_get_a_second_try(
+    run: Run, github: FakeGitHub, tries: int
+) -> None:
+    github.set_runs(*(check_run(number, f"job {number}") for number in range(1, 102)))
+    answer = github._answer
+    changed = 0
+
+    def changing(request: httpx.Request) -> httpx.Response:
+        nonlocal changed
+        response = answer(request)
+        second_page = "check-runs" in str(request.url) and "page=2" in str(request.url)
+        if second_page and changed < tries:
+            changed += 1
+            body = response.json()
+            body["total_count"] = 102
+            return httpx.Response(200, json=body, headers=response.headers)
+        return response
+
+    github._answer = changing  # type: ignore[method-assign]
+    code, output, _ = run()
+    if tries == 1:
+        assert (code, output["answer"]) == (0, "ready")
+    else:
+        assert (code, output["answer"]) == (1, "cannot tell")
+        assert _codes(output) == ["EVIDENCE_UNSTABLE"]
 
 
 def test_a_renamed_repository_is_named_as_such(run: Run, github: FakeGitHub) -> None:

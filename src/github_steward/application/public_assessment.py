@@ -61,7 +61,10 @@ REASON_MEANINGS: Final[Mapping[PreparednessReasonCode, str]] = {
     _R.EVIDENCE_MALFORMED_RESPONSE: "GitHub's answer had an unexpected shape",
     _R.EVIDENCE_PAGINATION_UNCERTAIN: "not every page of evidence could be confirmed",
     _R.EVIDENCE_TRANSPORT_UNCERTAIN: "the connection to GitHub failed",
-    _R.EVIDENCE_TOTAL_COUNT_INCONSISTENT: "GitHub's totals did not match its items",
+    _R.EVIDENCE_TOTAL_COUNT_INCONSISTENT: (
+        "GitHub's totals did not match its items; the pull request may have changed "
+        "during reading"
+    ),
     _R.EVIDENCE_COHERENCE_UNCERTAIN: "the evidence could not be ordered safely",
     _R.EVIDENCE_IDENTITY_MISMATCH: "the pull request read was not the one expected",
     _R.ACQUISITION_CONFIGURATION_MISMATCH: "the rules expect another way of reading",
