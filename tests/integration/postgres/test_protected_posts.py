@@ -41,6 +41,7 @@ from tests.integration.web.test_protected_posts import (
     assert_cleared,
     request_case,
 )
+from tests.postgres_safety import operator_audit_truncate_allowed
 
 from github_steward.adapters.github.oauth import GitHubOAuthHttpAdapter
 from github_steward.adapters.postgres.github_authorization import (
@@ -674,10 +675,11 @@ def test_manual_refresh_serializes_with_authority_loss_using_postgres_lock_waits
 def fixture_state(postgres_engine: Engine) -> Iterator[None]:
     fixture_id = uuid4()
     with postgres_engine.begin() as connection:
-        connection.exec_driver_sql(
-            "TRUNCATE oauth_login_transaction, operator_session, "
-            "operator_authorization, operator_audit_event"
-        )
+        with operator_audit_truncate_allowed(connection):
+            connection.exec_driver_sql(
+                "TRUNCATE oauth_login_transaction, operator_session, "
+                "operator_authorization, operator_audit_event"
+            )
         connection.execute(
             scheduled_refresh.insert().values(
                 scheduled_refresh_id=fixture_id,

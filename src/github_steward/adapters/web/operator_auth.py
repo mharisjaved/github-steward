@@ -71,12 +71,14 @@ class OperatorBrowserRoutes:
         operator_login: OperatorLoginService,
         authenticator: OperatorSessionAuthenticator,
         protected_posts: ProtectedOperatorPosts | None = None,
+        session_maintenance: OperatorSessionMaintenanceService | None = None,
     ) -> None:
         self._configuration = configuration
         self._oauth_login = oauth_login
         self._operator_login = operator_login
         self._authenticator = authenticator
         self._protected_posts = protected_posts
+        self._session_maintenance = session_maintenance
 
     async def logout(self, request: Request) -> Response:
         try:
@@ -206,7 +208,7 @@ class OperatorBrowserRoutes:
             verifier=OAuthSecret(verifier),
             code=OAuthSecret(code),
         )
-        return self._operator_login.login(
+        created = self._operator_login.login(
             identity,
             presented_session_token=(
                 BrowserSecret(presented_session)
@@ -214,6 +216,11 @@ class OperatorBrowserRoutes:
                 else None
             ),
         )
+        if self._session_maintenance is not None:
+            # Bounded, in its own transaction, and never raises: it cannot undo
+            # the login that has just been committed.
+            self._session_maintenance.cleanup()
+        return created
 
 
 def create_operator_web_app(
@@ -238,6 +245,7 @@ def create_operator_web_app(
         operator_login=operator_login,
         authenticator=authenticator,
         protected_posts=protected_posts,
+        session_maintenance=session_maintenance,
     )
     routes = [
         Route("/", browser.root, methods=["GET"], name="operator-root"),

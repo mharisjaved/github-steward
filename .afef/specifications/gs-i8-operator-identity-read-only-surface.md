@@ -193,6 +193,7 @@ installation tokens and rejected by the repository adapters and broker wire.
 - `OperatorSessionAuthenticator` is read-only. Bounded idle maintenance is a
   separate service that touches a locked row at most every 300 seconds using the
   expected row version, and cleanup deletes only retention-aged invalid rows.
+  Cleanup runs after each successful login, in its own bounded transaction.
 - Reauthentication with a valid presented session revokes that session and
   creates the new one in the same transaction; an unauthorized verified identity
   is audited and denied without touching an existing session.
@@ -302,7 +303,8 @@ version. Mandatory atomic events are `LOGIN_SUCCEEDED`,
 `OPERATOR_REVOKED`. Each is appended in the root transaction of the effect it
 records, and `trg_operator_audit_event_reject_mutation` makes PostgreSQL reject
 every UPDATE or DELETE on `operator_audit_event`, including statements that
-match no row.
+match no row. `gs_r1_0008` adds the same rejection for TRUNCATE. The table owner
+can still disable triggers, so this prevents accidents, not a hostile owner.
 
 ## Web security
 
@@ -346,11 +348,13 @@ default executor, so slow logins cannot hold up webhook deliveries.
 
 ## Persistence and migration
 
-`gs_i8_0007` follows `gs_i7_0006` as the sole head and creates exactly four
+`gs_i8_0007` follows `gs_i7_0006` and creates exactly four
 tables from a frozen migration-local schema: `oauth_login_transaction`,
 `operator_authorization`, `operator_session` (foreign key to the authorization),
 and `operator_audit_event`, with digest, lifetime, status, and expiry-ordering
-check constraints and the append-only trigger. Downgrade drops them. Migrations
+check constraints and the append-only trigger. Downgrade drops them, including
+every audit row, so export `operator_audit_event` first if the history matters.
+`gs_r1_0008` follows it and adds only the TRUNCATE guard. Migrations
 0001 through 0006 are byte-identical to the accepted baseline. `PostgresUnitOfWork`
 exposes the four operator repositories on the same connection and root
 transaction as the scheduler and repository-authorization repositories, which is

@@ -41,6 +41,7 @@ from github_steward.application.operator_sessions import (
     OperatorSessionAuthenticator,
     OperatorSessionError,
     OperatorSessionFailure,
+    OperatorSessionMaintenanceService,
 )
 from github_steward.application.operator_surface import (
     AssessmentFreshness,
@@ -650,6 +651,37 @@ def test_success_sets_fresh_secure_session_and_csrf_and_clears_oauth() -> None:
         assert "domain=" not in lowered
     assert sum("max-age=0" in value.casefold() for value in headers) == 2
     assert_browser_headers(response)
+
+
+@pytest.mark.parametrize("authorized", [True, False])
+def test_only_a_successful_login_cleans_up_old_sessions(authorized: bool) -> None:
+    cleanups: list[int] = []
+
+    class RecordingMaintenance:
+        def cleanup(self) -> int:
+            cleanups.append(len(login.calls))
+            return 0
+
+    login = FakeOperatorLogin()
+    if not authorized:
+        login.failure = OperatorSessionFailure.NOT_AUTHORIZED
+    application = create_operator_web_app(
+        configuration=configuration(),
+        oauth_login=cast(OAuthLoginService, FakeOAuthLogin()),
+        operator_login=cast(OperatorLoginService, login),
+        authenticator=cast(OperatorSessionAuthenticator, FakeAuthenticator()),
+        session_maintenance=cast(
+            OperatorSessionMaintenanceService, RecordingMaintenance()
+        ),
+    )
+    response = web_client(application).get(
+        f"/auth/github/callback?code={CODE}&state={STATE}",
+        headers={
+            "cookie": f"{OAUTH_STATE_COOKIE}={STATE}; {OAUTH_PKCE_COOKIE}={VERIFIER}"
+        },
+    )
+    assert response.status_code == (303 if authorized else 403)
+    assert cleanups == ([1] if authorized else [])
 
 
 def test_duplicate_session_cookie_is_rejected_without_exchange() -> None:
