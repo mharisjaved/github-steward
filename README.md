@@ -92,3 +92,7 @@ are in the [process](docs/process.md).
 
 The `.afef` folder holds the design records of the first eight steps. They are kept as
 history and may describe earlier states.
+
+## Licence
+
+[MIT](LICENSE)
