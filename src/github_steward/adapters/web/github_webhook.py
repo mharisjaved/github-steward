@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
-from asyncio import to_thread
 from collections.abc import Sequence
 from enum import StrEnum
 from typing import Protocol, cast
 
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.routing import Route
@@ -197,7 +197,9 @@ class GitHubWebhookBoundary:
             return _response(WebhookBoundaryOutcome.AUTHENTICATION_FAILED)
 
         try:
-            await to_thread(
+            # Not asyncio.to_thread: the browser routes use that pool, and slow
+            # logins there must not hold up webhook deliveries.
+            await run_in_threadpool(
                 self._ingress.receive,
                 headers=headers,
                 raw_body=raw_body,

@@ -136,9 +136,22 @@ def test_start_order_and_defaults() -> None:
     assert transaction.expires_at == NOW + timedelta(seconds=600)
 
 
+def test_full_capacity_drops_the_oldest_pending_login_and_admits_the_new_one() -> None:
+    service, unit, _ = _setup()
+    unit.oauth_transactions.count_pending.return_value = 1024
+    unit.oauth_transactions.evict_oldest_pending.return_value = 1
+    service.start()
+    unit.oauth_transactions.evict_oldest_pending.assert_called_once_with(
+        now=NOW, limit=1
+    )
+    unit.oauth_transactions.insert.assert_called_once()
+    unit.commit.assert_called_once()
+
+
 def test_capacity_failure_is_typed_and_keeps_cleanup() -> None:
     service, unit, _ = _setup()
     unit.oauth_transactions.count_pending.return_value = 1024
+    unit.oauth_transactions.evict_oldest_pending.return_value = 0
     with pytest.raises(OAuthError) as error:
         service.start()
     assert error.value.outcome is OAuthFailure.CAPACITY_EXHAUSTED

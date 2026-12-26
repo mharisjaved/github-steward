@@ -6,8 +6,10 @@ import asyncio
 import hashlib
 import hmac
 from collections.abc import Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from typing import cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -39,6 +41,7 @@ from github_steward.application.operator_sessions import (
     OperatorSessionAuthenticator,
     OperatorSessionError,
     OperatorSessionFailure,
+    OperatorSessionMaintenanceService,
 )
 from github_steward.application.operator_surface import (
     AssessmentFreshness,
@@ -309,7 +312,7 @@ def assert_browser_headers(response: httpx.Response) -> None:
     assert headers["cache-control"] == "no-store"
     assert "default-src 'none'" in headers["content-security-policy"]
     assert "frame-ancestors 'none'" in headers["content-security-policy"]
-    assert headers["referrer-policy"] == "no-referrer"
+    assert headers["referrer-policy"] == "same-origin"
     assert headers["x-content-type-options"] == "nosniff"
     assert headers["x-frame-options"] == "DENY"
     assert headers["permissions-policy"]
@@ -650,6 +653,37 @@ def test_success_sets_fresh_secure_session_and_csrf_and_clears_oauth() -> None:
     assert_browser_headers(response)
 
 
+@pytest.mark.parametrize("authorized", [True, False])
+def test_only_a_successful_login_cleans_up_old_sessions(authorized: bool) -> None:
+    cleanups: list[int] = []
+
+    class RecordingMaintenance:
+        def cleanup(self) -> int:
+            cleanups.append(len(login.calls))
+            return 0
+
+    login = FakeOperatorLogin()
+    if not authorized:
+        login.failure = OperatorSessionFailure.NOT_AUTHORIZED
+    application = create_operator_web_app(
+        configuration=configuration(),
+        oauth_login=cast(OAuthLoginService, FakeOAuthLogin()),
+        operator_login=cast(OperatorLoginService, login),
+        authenticator=cast(OperatorSessionAuthenticator, FakeAuthenticator()),
+        session_maintenance=cast(
+            OperatorSessionMaintenanceService, RecordingMaintenance()
+        ),
+    )
+    response = web_client(application).get(
+        f"/auth/github/callback?code={CODE}&state={STATE}",
+        headers={
+            "cookie": f"{OAUTH_STATE_COOKIE}={STATE}; {OAUTH_PKCE_COOKIE}={VERIFIER}"
+        },
+    )
+    assert response.status_code == (303 if authorized else 403)
+    assert cleanups == ([1] if authorized else [])
+
+
 def test_duplicate_session_cookie_is_rejected_without_exchange() -> None:
     application, oauth, _ = app()
     cookies = (
@@ -720,6 +754,51 @@ def test_browser_composition_does_not_wrap_or_alter_webhook_ingress(
     assert response.status_code == 202
     assert ingress.calls[0][1] == body
     assert "content-security-policy" not in response.headers
+
+
+def test_webhook_is_accepted_while_logins_occupy_every_login_thread() -> None:
+    entered, release = Event(), Event()
+
+    class SlowOAuthLogin(FakeOAuthLogin):
+        def start(self) -> OAuthStartResult:
+            entered.set()
+            release.wait(timeout=10)
+            return super().start()
+
+    ingress = RecordingIngress([])
+    application, _, _ = app(SlowOAuthLogin(), ingress=ingress)
+    body = b'{"synthetic":true}'
+    signature = hmac.new(b"synthetic-webhook-secret", body, hashlib.sha256).hexdigest()
+
+    async def execute() -> tuple[int, int]:
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(application),
+            base_url="https://operator.example",
+        ) as client:
+            login = asyncio.create_task(client.get("/auth/github/start"))
+            try:
+                while not entered.is_set():
+                    await asyncio.sleep(0.01)
+                delivered = await asyncio.wait_for(
+                    client.post(
+                        "/webhooks/github",
+                        content=body,
+                        headers={
+                            "x-github-delivery": "01234567-89ab-cdef-0123-456789abcdef",
+                            "x-github-event": "ping",
+                            "x-hub-signature-256": f"sha256={signature}",
+                        },
+                    ),
+                    timeout=3,
+                )
+            finally:
+                release.set()
+                started = await login
+            return delivered.status_code, started.status_code
+
+    assert run_asgi(execute()) == (202, 303)
+    assert len(ingress.calls) == 1
 
 
 def test_failure_paths_do_not_log_or_render_credentials(
@@ -814,6 +893,25 @@ def test_operator_surface_idor_targets_share_404(target: str) -> None:
     response = web_client(application).get(target, headers=_operator_cookie())
     assert response.status_code == 404
     assert response.text == "Not found"
+
+
+@pytest.mark.parametrize("digits", [19, 4_300, 4_301, 20_000])
+@pytest.mark.parametrize(
+    "target",
+    ["/repositories/{}", "/repositories/{}/pulls", "/repositories/101/pulls/{}"],
+)
+def test_overlong_path_numbers_are_not_found_without_login(
+    target: str, digits: int
+) -> None:
+    application, _, _ = app(surface_reader=FakeSurfaceReader())
+    response = web_client(application).get(target.format("9" * digits))
+    assert response.status_code == 404
+
+
+def test_longest_accepted_path_number_reaches_the_login_check() -> None:
+    application, _, _ = app(surface_reader=FakeSurfaceReader())
+    response = web_client(application).get(f"/repositories/{'9' * 18}")
+    assert response.status_code == 303 and response.headers["location"] == "/login"
 
 
 def test_repository_authority_is_rechecked_and_csrf_is_required_each_get() -> None:

@@ -71,12 +71,14 @@ class OperatorBrowserRoutes:
         operator_login: OperatorLoginService,
         authenticator: OperatorSessionAuthenticator,
         protected_posts: ProtectedOperatorPosts | None = None,
+        session_maintenance: OperatorSessionMaintenanceService | None = None,
     ) -> None:
         self._configuration = configuration
         self._oauth_login = oauth_login
         self._operator_login = operator_login
         self._authenticator = authenticator
         self._protected_posts = protected_posts
+        self._session_maintenance = session_maintenance
 
     async def logout(self, request: Request) -> Response:
         try:
@@ -92,7 +94,10 @@ class OperatorBrowserRoutes:
             status = 403 if exc.outcome is ProtectedPostFailure.INVALID_CSRF else 503
             # On audit/storage failure retain both cookies: the revoke rolled back.
             return secure_response(Response(status_code=status))
-        return clear_session_cookies(secure_response(Response(status_code=204)))
+        # A redirect replaces the page; after a 204 the browser keeps showing its data.
+        return clear_session_cookies(
+            secure_response(RedirectResponse("/login", status_code=303))
+        )
 
     async def login(self, request: Request) -> Response:
         del request
@@ -203,7 +208,7 @@ class OperatorBrowserRoutes:
             verifier=OAuthSecret(verifier),
             code=OAuthSecret(code),
         )
-        return self._operator_login.login(
+        created = self._operator_login.login(
             identity,
             presented_session_token=(
                 BrowserSecret(presented_session)
@@ -211,6 +216,11 @@ class OperatorBrowserRoutes:
                 else None
             ),
         )
+        if self._session_maintenance is not None:
+            # Bounded, in its own transaction, and never raises: it cannot undo
+            # the login that has just been committed.
+            self._session_maintenance.cleanup()
+        return created
 
 
 def create_operator_web_app(
@@ -227,7 +237,20 @@ def create_operator_web_app(
     webhook_ingress: GitHubWebhookIngress | None = None,
     webhook_max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
 ) -> Starlette:
-    """Compose browser routes and, when supplied, the isolated webhook route."""
+    """Compose browser routes and, when supplied, the isolated webhook route.
+
+    Nothing in this package starts a server yet. Whatever does must:
+
+    - keep query strings out of access logs, in the server and in any proxy.
+      Uvicorn logs them by default, and the query of /auth/github/callback holds
+      the login code and state. Pass ``access_log=False`` or redact that route.
+    - serve ``public_origin`` over HTTPS. The ``__Host-`` cookies require it.
+    - pass ``session_maintenance``. Without it old sessions are never deleted and
+      an active session is not extended.
+    - if reachable from the internet, limit requests per client address to
+      /auth/github/start in the proxy. The application cannot do this itself,
+      because behind a proxy it sees only the proxy's address.
+    """
 
     browser = OperatorBrowserRoutes(
         configuration=configuration,
@@ -235,6 +258,7 @@ def create_operator_web_app(
         operator_login=operator_login,
         authenticator=authenticator,
         protected_posts=protected_posts,
+        session_maintenance=session_maintenance,
     )
     routes = [
         Route("/", browser.root, methods=["GET"], name="operator-root"),

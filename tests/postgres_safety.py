@@ -7,6 +7,19 @@ from sqlalchemy.engine import URL, Connection, Engine, make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 
+@contextmanager
+def operator_audit_truncate_allowed(connection: Connection) -> Iterator[None]:
+    """Lift the audit TRUNCATE guard for harness cleanup in this transaction only."""
+
+    statement = (
+        "ALTER TABLE operator_audit_event {} TRIGGER "
+        "trg_operator_audit_event_reject_truncate"
+    )
+    connection.exec_driver_sql(statement.format("DISABLE"))
+    yield
+    connection.exec_driver_sql(statement.format("ENABLE"))
+
+
 class LocalTestDatabaseUnavailable(RuntimeError):
     """Credential-free diagnostic for local test database failures."""
 

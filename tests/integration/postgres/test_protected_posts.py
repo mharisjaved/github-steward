@@ -41,6 +41,7 @@ from tests.integration.web.test_protected_posts import (
     assert_cleared,
     request_case,
 )
+from tests.postgres_safety import operator_audit_truncate_allowed
 
 from github_steward.adapters.github.oauth import GitHubOAuthHttpAdapter
 from github_steward.adapters.postgres.github_authorization import (
@@ -674,10 +675,11 @@ def test_manual_refresh_serializes_with_authority_loss_using_postgres_lock_waits
 def fixture_state(postgres_engine: Engine) -> Iterator[None]:
     fixture_id = uuid4()
     with postgres_engine.begin() as connection:
-        connection.exec_driver_sql(
-            "TRUNCATE oauth_login_transaction, operator_session, "
-            "operator_authorization, operator_audit_event"
-        )
+        with operator_audit_truncate_allowed(connection):
+            connection.exec_driver_sql(
+                "TRUNCATE oauth_login_transaction, operator_session, "
+                "operator_authorization, operator_audit_event"
+            )
         connection.execute(
             scheduled_refresh.insert().values(
                 scheduled_refresh_id=fixture_id,
@@ -789,7 +791,8 @@ def test_valid_logout_commits_one_revoke_and_bound_audit(
     response = web_client(application(login, authenticator, posts)).post(
         "/logout", content=body, headers=headers
     )
-    assert response.status_code == 204
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
     assert_cleared(cookie_headers(response))
     with postgres_engine.connect() as connection:
         row = connection.execute(sa.select(sessions)).mappings().one()
@@ -964,7 +967,7 @@ def test_concurrent_logout_observes_postgres_blocking_then_revoked_session(
         finally:
             release.set()
         responses = (first.result(timeout=5), second.result(timeout=5))
-    assert [response.status_code for response in responses] == [204, 401]
+    assert [response.status_code for response in responses] == [303, 401]
     for response in responses:
         assert_cleared(cookie_headers(response))
     assert observed_revoked == [False, True]
@@ -1434,7 +1437,8 @@ def test_browser_e2e_login_reads_refresh_logout_and_digest_only_persistence(
             == 1
         )
     response = browser_post(setup, cookies, "/logout")
-    assert response.status_code == 204
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
     assert_cleared(cookie_headers(response))
     with postgres_engine.connect() as connection:
         assert (
