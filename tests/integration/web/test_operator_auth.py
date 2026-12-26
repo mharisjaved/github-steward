@@ -6,8 +6,10 @@ import asyncio
 import hashlib
 import hmac
 from collections.abc import Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from typing import cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -720,6 +722,51 @@ def test_browser_composition_does_not_wrap_or_alter_webhook_ingress(
     assert response.status_code == 202
     assert ingress.calls[0][1] == body
     assert "content-security-policy" not in response.headers
+
+
+def test_webhook_is_accepted_while_logins_occupy_every_login_thread() -> None:
+    entered, release = Event(), Event()
+
+    class SlowOAuthLogin(FakeOAuthLogin):
+        def start(self) -> OAuthStartResult:
+            entered.set()
+            release.wait(timeout=10)
+            return super().start()
+
+    ingress = RecordingIngress([])
+    application, _, _ = app(SlowOAuthLogin(), ingress=ingress)
+    body = b'{"synthetic":true}'
+    signature = hmac.new(b"synthetic-webhook-secret", body, hashlib.sha256).hexdigest()
+
+    async def execute() -> tuple[int, int]:
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(application),
+            base_url="https://operator.example",
+        ) as client:
+            login = asyncio.create_task(client.get("/auth/github/start"))
+            try:
+                while not entered.is_set():
+                    await asyncio.sleep(0.01)
+                delivered = await asyncio.wait_for(
+                    client.post(
+                        "/webhooks/github",
+                        content=body,
+                        headers={
+                            "x-github-delivery": "01234567-89ab-cdef-0123-456789abcdef",
+                            "x-github-event": "ping",
+                            "x-hub-signature-256": f"sha256={signature}",
+                        },
+                    ),
+                    timeout=3,
+                )
+            finally:
+                release.set()
+                started = await login
+            return delivered.status_code, started.status_code
+
+    assert run_asgi(execute()) == (202, 303)
+    assert len(ingress.calls) == 1
 
 
 def test_failure_paths_do_not_log_or_render_credentials(

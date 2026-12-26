@@ -336,8 +336,9 @@ bounded raw body → exact-byte HMAC-SHA256 → parse
 
 Browser cookies, CSRF, same-origin, session, Jinja2, and operator projection
 logic never intercept or wrap the webhook route, and the webhook has no browser
-dependency. The only GS-I8 change to the webhook adapter is the route factory and
-an equivalent thread offload.
+dependency. The only GS-I8 change to the webhook adapter is the route factory.
+Webhook work runs on Starlette's thread pool and browser work on the event loop's
+default executor, so slow logins cannot hold up webhook deliveries.
 
 ## Persistence and migration
 
