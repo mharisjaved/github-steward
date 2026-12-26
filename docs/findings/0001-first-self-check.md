@@ -41,14 +41,21 @@ The same eight open pull requests, judged by the version before and the version 
 | `pandas-dev/pandas` 73244 | `ready` | `ready` | No such workflow |
 
 The first two were plainly wrong before. The next two are a matter of strictness: a person
-may not care about a helper workflow. Naming the checks that matter, with `--require-check`,
-leaves such workflows out.
+may not care about a helper workflow. On the command line, naming the checks that matter with
+`--require-check` leaves such workflows out. The run on GitHub cannot do that yet.
 
 How common it is: of 248 merged pull requests in 24 projects, 14 had such a workflow. This
 counts the pattern only; Steward was not run on them.
 
 One trap on the way: other apps leave empty entries that wait forever. Blocking on those
 would have stopped `ready` in many projects, so only GitHub's own workflows count.
+
+## What the review of the fix found
+
+A fourth agent, which had not written the fix, reviewed it. It found that a pull request
+judged by the old version would have been stuck on `cannot tell` after the update, and that a
+workflow between two of its jobs could still look finished. Both came from saving too little.
+Now the state of every workflow on GitHub is saved, and both have a test.
 
 ## The other four
 
@@ -64,6 +71,9 @@ would have stopped `ready` in many projects, so only GitHub's own workflows coun
 `tests/unit/test_first_self_check.py` goes through the real command, with only the network
 and the database replaced. More tests are in `tests/unit/test_action_files.py` and
 `tests/integration/postgres/test_check_public_pr.py`.
+
+The tables, the 248 pull requests and the token count were written down on the day. Pull
+requests move on, so running it again will give other answers.
 
 ## What this does not show
 

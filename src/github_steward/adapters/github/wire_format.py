@@ -117,11 +117,12 @@ def rate_limit_headers(response: httpx.Response) -> RateLimitHeaders:
     )
 
 
-def silent_workflows(suites: Sequence[object], *, head_sha: str) -> list[object]:
-    """Keep GitHub's own workflow runs that show no check at all.
+def workflow_runs(suites: Sequence[object], *, head_sha: str) -> list[object]:
+    """Keep the suites of GitHub's own app: each one is a run of one workflow.
 
-    A workflow that failed to start or waits for approval appears only here. Other
-    apps are left out: many leave an empty suite waiting forever on every commit.
+    A workflow that failed to start or waits for approval has no check, so only this
+    shows it. Other apps are left out: many leave an empty suite waiting forever on
+    every commit.
     """
 
     kept: list[object] = []
@@ -131,16 +132,13 @@ def silent_workflows(suites: Sequence[object], *, head_sha: str) -> list[object]
         app = suite.get("app")
         if suite.get("head_sha") != head_sha:
             _malformed("check suite belonged to another commit")
-        if (
-            isinstance(app, Mapping)
-            and app.get("id") == GITHUB_ACTIONS_APP_ID
-            and suite.get("latest_check_runs_count") == 0
-        ):
+        if isinstance(app, Mapping) and app.get("id") == GITHUB_ACTIONS_APP_ID:
             kept.append(
                 {
                     "suite_id": suite.get("id"),
                     "status": suite.get("status"),
                     "conclusion": suite.get("conclusion"),
+                    "checks": suite.get("latest_check_runs_count"),
                     "updated_at": suite.get("updated_at"),
                 }
             )

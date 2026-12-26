@@ -1,7 +1,8 @@
 """The bugs that the first self-check found, tried through the real command.
 
 See docs/findings/0001-first-self-check.md. Only the network and the database are
-replaced. Tests with "control" in the name passed before the fixes too.
+replaced. Some cases passed before the fixes too. They are here so that a fix does not
+go too far.
 """
 
 from __future__ import annotations
@@ -94,9 +95,9 @@ def _codes(output: dict[str, object]) -> list[str]:
         ("completed", "startup_failure", "not ready", ["WORKFLOW_FAILED_TO_START"]),
         ("completed", "failure", "not ready", ["WORKFLOW_FAILED_TO_START"]),
         ("completed", "timed_out", "not ready", ["WORKFLOW_FAILED_TO_START"]),
-        ("completed", "action_required", "not ready", ["WORKFLOW_NOT_STARTED"]),
-        ("queued", None, "not ready", ["WORKFLOW_NOT_STARTED"]),
-        ("pending", None, "not ready", ["WORKFLOW_NOT_STARTED"]),
+        ("completed", "action_required", "not ready", ["WORKFLOW_NOT_FINISHED"]),
+        ("queued", None, "not ready", ["WORKFLOW_NOT_FINISHED"]),
+        ("pending", None, "not ready", ["WORKFLOW_NOT_FINISHED"]),
         ("completed", "cancelled", "cannot tell", ["WORKFLOW_AMBIGUITY"]),
         ("completed", "something_new", "cannot tell", ["WORKFLOW_AMBIGUITY"]),
         ("someday", None, "cannot tell", ["WORKFLOW_AMBIGUITY"]),
@@ -115,6 +116,26 @@ def test_1_a_workflow_without_checks_is_never_taken_for_a_pass(
     github.suites.append(check_suite(2, status, conclusion))
     _, output = run()
     assert (output["answer"], _codes(output)) == (answer, codes)
+
+
+def test_1_a_workflow_between_two_jobs_is_not_a_pass(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.suites.append(check_suite(2, "in_progress", runs=1))
+    _, output = run()
+    assert (output["answer"], _codes(output)) == (
+        "not ready",
+        ["WORKFLOW_NOT_FINISHED"],
+    )
+
+
+def test_1_a_finished_workflow_is_judged_by_its_checks(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.suites.append(check_suite(2, "completed", "failure", runs=1))
+    github.set_runs(check_run(1, "lint"), check_run(2, "tests", conclusion="failure"))
+    _, output = run()
+    assert _codes(output) == ["REQUIRED_CHECK_UNSUCCESSFUL"]
 
 
 def test_1_the_empty_suites_of_other_apps_do_not_count(
@@ -136,12 +157,13 @@ def test_1_a_waiting_workflow_is_named_even_when_nothing_else_reported(
     github.statuses = []
     github.suites.append(check_suite(2, "completed", "action_required"))
     _, output = run()
-    assert (output["answer"], _codes(output)) == ("not ready", ["WORKFLOW_NOT_STARTED"])
+    assert (output["answer"], _codes(output)) == (
+        "not ready",
+        ["WORKFLOW_NOT_FINISHED"],
+    )
 
 
-def test_1_a_silent_workflow_on_the_second_page_is_found(
-    run: Run, github: FakeGitHub
-) -> None:
+def test_1_a_workflow_on_the_second_page_is_found(run: Run, github: FakeGitHub) -> None:
     github.suites = [check_suite(500 + index, app_id=254) for index in range(100)]
     github.suites.append(check_suite(2, "completed", "startup_failure"))
     _, output = run()

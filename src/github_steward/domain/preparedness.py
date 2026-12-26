@@ -41,7 +41,7 @@ _KNOWN_UNSUCCESSFUL_CHECK_CONCLUSIONS: Final = frozenset(
         "timed_out",
     }
 )
-_NOT_STARTED_WORKFLOW_STATES: Final = frozenset(
+_UNFINISHED_WORKFLOW_STATES: Final = frozenset(
     {"queued", "in_progress", "requested", "waiting", "pending"}
 )
 _SHA: Final = re.compile(r"^[0-9a-f]{40}$")
@@ -95,7 +95,7 @@ class PreparednessReasonCode(StrEnum):
     REQUIRED_CHECK_MISSING = "REQUIRED_CHECK_MISSING"
     REQUIRED_CHECK_PENDING = "REQUIRED_CHECK_PENDING"
     REQUIRED_CHECK_UNSUCCESSFUL = "REQUIRED_CHECK_UNSUCCESSFUL"
-    WORKFLOW_NOT_STARTED = "WORKFLOW_NOT_STARTED"
+    WORKFLOW_NOT_FINISHED = "WORKFLOW_NOT_FINISHED"
     WORKFLOW_FAILED_TO_START = "WORKFLOW_FAILED_TO_START"
     REQUIRED_STATUS_MISSING = "REQUIRED_STATUS_MISSING"
     REQUIRED_STATUS_PENDING = "REQUIRED_STATUS_PENDING"
@@ -376,11 +376,11 @@ class PreparednessProfile:
     acquisition_configuration: AcquisitionConfigurationIdentity
     effective_from: datetime
     predecessor: ProfileReference | None = None
-    count_silent_workflows: bool = False
+    count_workflows: bool = False
 
     def __post_init__(self) -> None:
-        if not isinstance(self.count_silent_workflows, bool):
-            raise DomainValidationError("count_silent_workflows must be boolean")
+        if not isinstance(self.count_workflows, bool):
+            raise DomainValidationError("count_workflows must be boolean")
         identity = ProfileIdentity(self.profile_id, self.version)
         _positive_integer(self.repository_id, "repository_id")
         if not isinstance(self.block_on_current_head_changes_requested, bool):
@@ -481,7 +481,7 @@ class PreparednessProfile:
     def as_mapping(self) -> dict[str, object]:
         return {
             # Left out when off, so that rules saved earlier keep their identity.
-            **({"count_silent_workflows": True} if self.count_silent_workflows else {}),
+            **({"count_workflows": True} if self.count_workflows else {}),
             "schema": PREPAREDNESS_PROFILE_SCHEMA_ID,
             "digest_algorithm": DIGEST_FORMAT,
             "identity": self.identity.as_mapping(),
@@ -508,11 +508,11 @@ class PreparednessProfile:
     def from_mapping(cls, value: Mapping[str, object]) -> PreparednessProfile:
         """Parse one exact persisted v1 payload without implicit profile lookup."""
 
-        counted = value.get("count_silent_workflows", False)
-        if "count_silent_workflows" in value and counted is not True:
-            raise DomainValidationError("count_silent_workflows may only be true")
+        counted = value.get("count_workflows", False)
+        if "count_workflows" in value and counted is not True:
+            raise DomainValidationError("count_workflows may only be true")
         _exact_keys(
-            {k: v for k, v in value.items() if k != "count_silent_workflows"},
+            {k: v for k, v in value.items() if k != "count_workflows"},
             {
                 "schema",
                 "digest_algorithm",
@@ -642,7 +642,7 @@ class PreparednessProfile:
             block_on_current_head_changes_requested=blocking,
             acquisition_configuration=configuration,
             effective_from=effective_from,
-            count_silent_workflows=counted is True,
+            count_workflows=counted is True,
             predecessor=predecessor,
         )
 
@@ -680,14 +680,17 @@ def preparedness_assessment_id(payload_digest: Digest) -> str:
 
 @dataclass(frozen=True, slots=True)
 class WorkflowEvidence:
-    """A workflow run on the current commit that shows no check."""
+    """How one workflow stands on the current commit."""
 
     suite_id: int
     status: str
     conclusion: str | None
+    checks: int
 
     def __post_init__(self) -> None:
         _positive_integer(self.suite_id, "suite_id")
+        if isinstance(self.checks, bool) or not isinstance(self.checks, int):
+            raise DomainValidationError("workflow checks must be an integer")
         _nonempty_text(self.status, "workflow status")
         if self.conclusion is not None:
             _nonempty_text(self.conclusion, "workflow conclusion")
@@ -710,7 +713,7 @@ class PreparednessEvidence:
     checks: tuple[CheckRunEvidence, ...] = ()
     statuses: tuple[CommitStatusEvidence, ...] = ()
     reviews: tuple[ReviewEvidence, ...] = ()
-    silent_workflows: tuple[WorkflowEvidence, ...] = ()
+    workflows: tuple[WorkflowEvidence, ...] = ()
     uncertainty_reasons: tuple[PreparednessReasonCode, ...] = ()
 
     def __post_init__(self) -> None:
@@ -760,8 +763,8 @@ class PreparednessEvidence:
         object.__setattr__(self, "reviews", reviews)
         object.__setattr__(
             self,
-            "silent_workflows",
-            _typed_tuple(self.silent_workflows, WorkflowEvidence, "silent_workflows"),
+            "workflows",
+            _typed_tuple(self.workflows, WorkflowEvidence, "workflows"),
         )
         object.__setattr__(self, "uncertainty_reasons", _ordered_reasons(reasons))
 
@@ -891,7 +894,7 @@ def assess_preparedness(
     )
 
     workflow_summary, workflow_blockers, workflow_ambiguous = _reduce_workflows(
-        evidence.silent_workflows if profile.count_silent_workflows else (),
+        evidence.workflows if profile.count_workflows else (),
         frozenset(profile.accepted_check_conclusions),
     )
 
@@ -985,8 +988,8 @@ def assess_preparedness(
         "review_blocking_policy": (profile.block_on_current_head_changes_requested),
         "accepted_check_conclusions": list(profile.accepted_check_conclusions),
     }
-    if profile.count_silent_workflows:
-        summary["silent_workflows"] = workflow_summary
+    if profile.count_workflows:
+        summary["workflows"] = workflow_summary
     return PreparednessAssessment(
         identity=evidence.observed_identity,
         profile=profile_reference,
@@ -1005,19 +1008,22 @@ def _reduce_workflows(
     workflows: Sequence[WorkflowEvidence],
     accepted_conclusions: frozenset[str],
 ) -> tuple[list[dict[str, object]], set[PreparednessReasonCode], bool]:
-    """Judge workflows that show no check, so that silence never counts as a pass."""
+    """Judge what the checks alone do not show, so that silence is never a pass."""
 
     summary: list[dict[str, object]] = []
     blockers: set[PreparednessReasonCode] = set()
     ambiguous = False
     for workflow in workflows:
-        if workflow.conclusion in accepted_conclusions:
-            outcome = "SATISFIED"
-        elif workflow.status in _NOT_STARTED_WORKFLOW_STATES or (
+        if workflow.conclusion in accepted_conclusions or (
+            workflow.status == "completed" and workflow.checks > 0
+        ):
+            # Finished, so its checks are all there and are judged themselves.
+            outcome = "JUDGED_BY_CHECKS" if workflow.checks else "SATISFIED"
+        elif workflow.status in _UNFINISHED_WORKFLOW_STATES or (
             workflow.conclusion == "action_required"
         ):
-            blockers.add(PreparednessReasonCode.WORKFLOW_NOT_STARTED)
-            outcome = PreparednessReasonCode.WORKFLOW_NOT_STARTED.value
+            blockers.add(PreparednessReasonCode.WORKFLOW_NOT_FINISHED)
+            outcome = PreparednessReasonCode.WORKFLOW_NOT_FINISHED.value
         elif workflow.conclusion in {"failure", "startup_failure", "timed_out"}:
             blockers.add(PreparednessReasonCode.WORKFLOW_FAILED_TO_START)
             outcome = PreparednessReasonCode.WORKFLOW_FAILED_TO_START.value
@@ -1031,6 +1037,7 @@ def _reduce_workflows(
                 "suite_id": workflow.suite_id,
                 "status": workflow.status,
                 "conclusion": workflow.conclusion,
+                "checks": workflow.checks,
                 "outcome": outcome,
             }
         )

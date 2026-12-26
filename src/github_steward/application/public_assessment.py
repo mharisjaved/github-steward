@@ -85,7 +85,7 @@ REASON_MEANINGS: Final[Mapping[PreparednessReasonCode, str]] = {
     _R.REQUIRED_CHECK_MISSING: "a required check has not reported",
     _R.REQUIRED_CHECK_PENDING: "a required check is still running",
     _R.REQUIRED_CHECK_UNSUCCESSFUL: "a required check did not pass",
-    _R.WORKFLOW_NOT_STARTED: "a workflow has not started or waits for approval",
+    _R.WORKFLOW_NOT_FINISHED: "a workflow has not finished or waits for approval",
     _R.WORKFLOW_FAILED_TO_START: "a workflow failed before any check started",
     _R.REQUIRED_STATUS_MISSING: "a required commit status has not reported",
     _R.REQUIRED_STATUS_PENDING: "a required commit status is pending",
@@ -261,7 +261,7 @@ class PublicPullRequestAssessmentService:
                     1, Digest(value=view.acquisition_configuration_digest)
                 ),
                 effective_from=PROFILE_EFFECTIVE_FROM,
-                count_silent_workflows=not named,
+                count_workflows=not named,
             )
 
         rules = self._envelope_factory(build(PROFILE_NAMESPACE).as_mapping()).digest
@@ -292,7 +292,7 @@ def public_configuration_digest(
 
     return envelope_factory(
         {
-            # v2 also looks for workflows that show no check.
+            # v2 also reads how each workflow stands.
             "schema": "github-steward/public-acquisition-configuration/v2",
             "access": "token" if signed_in else "anonymous",
             "api_version": API_VERSION,

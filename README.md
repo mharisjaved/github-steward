@@ -100,6 +100,9 @@ check (`lint-imports`) stops the inner layers from depending on the outer ones.
 - It cannot know about a required check that never reported, because GitHub does not
   show a repository's required checks to anonymous readers. Name it with
   `--require-check`.
+- A workflow on GitHub that waits for approval or failed to start shows no check, but it
+  counts: the answer is `not ready`. To leave a helper workflow out, name the checks that
+  matter with `--require-check`.
 - It answers `cannot tell` when nothing at all reported on the current commit, so a
   project without any checks never gets `ready`.
 - It answers `cannot tell` when a reviewer's GitHub account was deleted, or when

@@ -7,8 +7,8 @@ from typing import NoReturn, cast
 
 from github_steward.adapters.github.wire_format import (
     file_items,
-    silent_workflows,
     status_items,
+    workflow_runs,
 )
 from github_steward.domain.acquisition import (
     AcquisitionError,
@@ -95,7 +95,7 @@ class PublicGitHubEvidenceAdapter:
             return RecordedFacet(
                 {
                     "total_count": total,
-                    "silent_workflows": silent_workflows(suites, head_sha=head_sha),
+                    "workflows": workflow_runs(suites, head_sha=head_sha),
                 },
                 raw,
                 total,

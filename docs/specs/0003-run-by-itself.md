@@ -89,8 +89,12 @@ that nothing was judged.
 
 - On a pull request *from* the default branch into another one, Steward's own job should be
   attached to the commit it judges. It would then count as still running, so the answer would
-  always be `not ready`. Seen in a test with made-up data, not on GitHub. `dev` into `main` is
+  always be `not ready`. Followed in the code, not tried on GitHub. `dev` into `main` is
   not affected when `main` is the default branch.
+
+- The run on GitHub always uses the rule "everything that reported". In a project where a
+  helper workflow always fails to start, every answer is `not ready`. Only the command can
+  leave it out, by naming the checks that matter.
 
 ## Open questions
 

@@ -36,15 +36,15 @@ from github_steward.domain.acquisition import (
     RequestedReviewers,
     RequestedTeam,
     RequestedUser,
-    SilentWorkflow,
     SourceOrderRelation,
+    WorkflowRun,
     check_suite_facts,
     compare_source_order,
     github_work_subject,
     normalize_check_runs,
     normalize_commit_statuses,
     normalize_reviews,
-    normalize_silent_workflows,
+    normalize_workflows,
 )
 from github_steward.domain.canonical import (
     CanonicalEnvelope,
@@ -109,7 +109,7 @@ class _NormalizedFacets:
     reviews: tuple[NormalizedReview, ...]
     requested_reviewers: RequestedReviewers
     check_suite_count: int
-    silent_workflows: tuple[SilentWorkflow, ...]
+    workflows: tuple[WorkflowRun, ...] | None
     check_runs: tuple[NormalizedCheckRun, ...]
     commit_statuses: tuple[NormalizedCommitStatus, ...]
 
@@ -122,7 +122,7 @@ class _NormalizedFacets:
                 self.requested_reviewers.as_mapping()
             ),
             EvidenceFacet.CHECK_SUITE_COUNT.value: check_suite_facts(
-                self.check_suite_count, self.silent_workflows
+                self.check_suite_count, self.workflows
             ),
             EvidenceFacet.CHECK_RUNS.value: [
                 item.as_mapping() for item in self.check_runs
@@ -275,7 +275,7 @@ class CoherentRecordedAcquisitionService:
             commits_digest=pass_one.envelopes[EvidenceFacet.COMMITS.value].digest.value,
             requested_reviewers=facets.requested_reviewers,
             check_suite_count=facets.check_suite_count,
-            silent_workflows=facets.silent_workflows,
+            workflows=facets.workflows,
             check_runs=facets.check_runs,
             commit_statuses=facets.commit_statuses,
             reviews=facets.reviews,
@@ -469,7 +469,7 @@ def _normalize_facets(
         )
     )
     suite_count = _suite_count(acquired[EvidenceFacet.CHECK_SUITE_COUNT])
-    silent = _silent_workflows(acquired[EvidenceFacet.CHECK_SUITE_COUNT].value)
+    workflows = _workflows(acquired[EvidenceFacet.CHECK_SUITE_COUNT].value)
     checks = normalize_check_runs(
         _check(_object(item, "check run"), anchor.head_sha)
         for item in _array(acquired[EvidenceFacet.CHECK_RUNS].value, "check runs")
@@ -508,7 +508,7 @@ def _normalize_facets(
         reviews,
         requested,
         suite_count,
-        silent,
+        workflows,
         checks,
         statuses,
     )
@@ -625,19 +625,19 @@ def _suite_count(recorded: RecordedFacet) -> int:
     return total
 
 
-def _silent_workflows(value: object) -> tuple[SilentWorkflow, ...]:
-    if not isinstance(value, Mapping) or "silent_workflows" not in value:
-        return ()
-    return normalize_silent_workflows(
-        SilentWorkflow(
+def _workflows(value: object) -> tuple[WorkflowRun, ...] | None:
+    if not isinstance(value, Mapping) or "workflows" not in value:
+        return None
+    return normalize_workflows(
+        WorkflowRun(
             suite_id=_positive(item.get("suite_id"), "suite id"),
             status=_text(item.get("status"), "workflow status"),
             conclusion=_optional_text(item.get("conclusion"), "workflow conclusion"),
+            checks=_nonnegative(item.get("checks"), "workflow checks"),
             updated_at=_github_timestamp(item.get("updated_at"), "workflow updated_at"),
         )
         for item in (
-            _object(raw, "silent workflow")
-            for raw in _array(value["silent_workflows"], "silent workflows")
+            _object(raw, "workflow") for raw in _array(value["workflows"], "workflows")
         )
     )
 
@@ -1416,9 +1416,9 @@ def _preparedness_evidence(
             )
             for item in view.reviews
         ),
-        silent_workflows=tuple(
-            WorkflowEvidence(item.suite_id, item.status, item.conclusion)
-            for item in view.silent_workflows
+        workflows=tuple(
+            WorkflowEvidence(item.suite_id, item.status, item.conclusion, item.checks)
+            for item in view.workflows or ()
         ),
         uncertainty_reasons=uncertainty_reasons,
     )

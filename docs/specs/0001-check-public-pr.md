@@ -33,10 +33,11 @@ the commit that was judged, and whether it was saved.
    passed. If the newest passed and an older one did not, the answer is `cannot tell`:
    GitHub does not say whether the newer one replaces it. In 70 real pull requests, 18 had
    shared names and none was in this situation.
-   A workflow on GitHub that never started a job shows no check. It counts too: waiting
-   for approval or not started, and failed before its first check, are `not ready`;
-   cancelled is `cannot tell`, because GitHub does not say whether another run replaced
-   it. Empty entries of other apps do not count: many stay on every commit forever.
+   A workflow on GitHub that never started a job shows no check, so the state of each
+   workflow counts too. Not finished, waiting for approval, and failed before its first
+   check are `not ready`. Cancelled before its first check is `cannot tell`, because GitHub
+   does not say whether another run replaced it. Empty entries of other apps do not count:
+   many stay on every commit forever.
    If nothing is named and nothing reported, the answer is `cannot tell`: no failure is
    not the same as a pass.
 6. A dismissed review no longer counts for its reviewer.
@@ -81,8 +82,9 @@ On 2026-12-26, compared by hand with what GitHub shows for the same pull request
 
 ## Known gaps
 
-A workflow without checks is not named in the answer, and a cancelled one gives
-`cannot tell` even when a newer run of it passed. Both need one more kind of request.
+A workflow without checks is not named in the answer. If it waits, failed to start or was
+cancelled, it counts even when a newer run of the same workflow passed. Both gaps need one
+more kind of request, because the list that Steward reads does not name the workflow.
 
 If one check changes its state while a list of more than 100 checks is being read, so that
 two pages contradict each other, the answer is `cannot tell` at once, without a second try.
