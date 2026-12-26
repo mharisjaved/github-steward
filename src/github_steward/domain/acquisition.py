@@ -1084,8 +1084,10 @@ def _compare_workflows(
 ) -> _FacetOrder:
     """Order by GitHub's own times. New workflows are ordered by the suite count."""
 
-    if current is None or candidate is None:
-        return _FacetOrder.EQUAL  # One reading did not look, so it cannot disagree.
+    if candidate is None:
+        return _FacetOrder.EQUAL  # It did not look, so it cannot disagree.
+    if current is None:
+        return _FacetOrder.ADVANCE  # Knowing more replaces an older kind of record.
     before = {item.suite_id: item for item in current}
     relations: list[_FacetOrder] = []
     for new in candidate:

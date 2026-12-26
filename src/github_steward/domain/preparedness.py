@@ -896,6 +896,7 @@ def assess_preparedness(
     workflow_summary, workflow_blockers, workflow_ambiguous = _reduce_workflows(
         evidence.workflows if profile.count_workflows else (),
         frozenset(profile.accepted_check_conclusions),
+        shown_by_checks=bool(check_blockers) or check_ambiguous,
     )
 
     identity_matches = evidence.expected_identity == evidence.observed_identity
@@ -1007,6 +1008,8 @@ def assess_preparedness(
 def _reduce_workflows(
     workflows: Sequence[WorkflowEvidence],
     accepted_conclusions: frozenset[str],
+    *,
+    shown_by_checks: bool,
 ) -> tuple[list[dict[str, object]], set[PreparednessReasonCode], bool]:
     """Judge what the checks alone do not show, so that silence is never a pass."""
 
@@ -1014,22 +1017,23 @@ def _reduce_workflows(
     blockers: set[PreparednessReasonCode] = set()
     ambiguous = False
     for workflow in workflows:
-        if workflow.conclusion in accepted_conclusions or (
-            workflow.status == "completed" and workflow.checks > 0
-        ):
-            # Finished, so its checks are all there and are judged themselves.
-            outcome = "JUDGED_BY_CHECKS" if workflow.checks else "SATISFIED"
+        if workflow.conclusion in accepted_conclusions:
+            outcome = "SATISFIED"
         elif workflow.status in _UNFINISHED_WORKFLOW_STATES or (
             workflow.conclusion == "action_required"
         ):
             blockers.add(PreparednessReasonCode.WORKFLOW_NOT_FINISHED)
             outcome = PreparednessReasonCode.WORKFLOW_NOT_FINISHED.value
-        elif workflow.conclusion in {"failure", "startup_failure", "timed_out"}:
+        elif workflow.conclusion == "startup_failure" or (
+            workflow.conclusion in {"failure", "timed_out"} and workflow.checks == 0
+        ):
             blockers.add(PreparednessReasonCode.WORKFLOW_FAILED_TO_START)
             outcome = PreparednessReasonCode.WORKFLOW_FAILED_TO_START.value
+        elif workflow.checks > 0 and shown_by_checks:
+            outcome = "SHOWN_BY_CHECKS"
         else:
-            # A cancelled workflow may have been replaced by a newer run, or not.
-            # GitHub does not say which.
+            # It did not pass, and no check says so. A cancelled one may have been
+            # replaced by a newer run, or not: GitHub does not say which.
             ambiguous = True
             outcome = PreparednessReasonCode.WORKFLOW_AMBIGUITY.value
         summary.append(

@@ -260,6 +260,9 @@ def test_a_record_from_before_workflows_were_read_does_not_block(
         before.setattr(preparedness, "_workflows", lambda _: None)
         assert run()[1]["answer"] == "ready"  # The fault, saved as it was then.
     assert _codes(run()[1]) == ["WORKFLOW_FAILED_TO_START"]
+    # The new record took its place, so an older look is refused again.
+    github.suites[-1] = check_suite(2, "queued", updated_at="2026-12-26T09:58:00Z")
+    assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
 
 
 def test_a_dismissed_objection_no_longer_blocks(run: Run, github: FakeGitHub) -> None:

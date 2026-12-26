@@ -27,7 +27,7 @@ approval, or fails before its first job, shows none. Steward looked at the check
 there, saw that all had passed, and said `ready`. It had even received the missing fact: it
 read the list of workflows only to count them.
 
-The same eight open pull requests, judged by the version before and the version after:
+The same eight open pull requests, judged by the version before and the final version:
 
 | Pull request | Before | After | What GitHub shows |
 | --- | --- | --- | --- |
@@ -53,9 +53,10 @@ would have stopped `ready` in many projects, so only GitHub's own workflows coun
 ## What the review of the fix found
 
 A fourth agent, which had not written the fix, reviewed it. It found that a pull request
-judged by the old version would have been stuck on `cannot tell` after the update, and that a
-workflow between two of its jobs could still look finished. Both came from saving too little.
-Now the state of every workflow on GitHub is saved, and both have a test.
+judged by the old version would have been stuck on `cannot tell` after the update, and that
+two more kinds of workflow could still look fine: one between two of its jobs, and one that
+did not pass while a check shown with it did. Now the state of every workflow on GitHub is
+saved, and all three have a test. Neither kind was seen among 940 real workflows with checks.
 
 ## The other four
 

@@ -129,6 +129,22 @@ def test_1_a_workflow_between_two_jobs_is_not_a_pass(
     )
 
 
+@pytest.mark.parametrize(
+    ("conclusion", "answer"),
+    [
+        ("action_required", "not ready"),
+        ("startup_failure", "not ready"),
+        ("failure", "cannot tell"),
+        ("cancelled", "cannot tell"),
+    ],
+)
+def test_1_one_passed_check_cannot_hide_a_workflow_that_did_not_pass(
+    run: Run, github: FakeGitHub, conclusion: str, answer: str
+) -> None:
+    github.suites.append(check_suite(2, "completed", conclusion, runs=1))
+    assert run()[1]["answer"] == answer
+
+
 def test_1_a_finished_workflow_is_judged_by_its_checks(
     run: Run, github: FakeGitHub
 ) -> None:

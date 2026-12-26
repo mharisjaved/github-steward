@@ -73,8 +73,8 @@ REASON_MEANINGS: Final[Mapping[PreparednessReasonCode, str]] = {
     _R.PROFILE_NOT_APPLICABLE: "the rules were not in force at that time",
     _R.CHECK_AMBIGUITY: "a check's result cannot be read one way only",
     _R.WORKFLOW_AMBIGUITY: (
-        "a workflow was cancelled before any check started, and GitHub does not say "
-        "whether another run replaced it"
+        "a workflow was cancelled or did not pass, but no check shows it, so another "
+        "run may have replaced it"
     ),
     _R.STATUS_AMBIGUITY: "a commit status cannot be read one way only",
     _R.REVIEW_AMBIGUITY: "a review's effect cannot be read one way only",
