@@ -222,7 +222,8 @@ def test_a_workflow_that_gets_its_approval_turns_the_answer_to_ready(
     github.suites[-1] = check_suite(2, "queued", updated_at=later)
     _, output, _ = run()
     assert _codes(output) == ["WORKFLOW_NOT_FINISHED"]
-    github.suites[-1] = check_suite(2, "completed", "success", runs=1)
+    later = "2026-12-26T10:05:00Z"
+    github.suites[-1] = check_suite(2, "completed", "success", runs=1, updated_at=later)
     github.set_runs(check_run(1, "lint"), check_run(2, "tests"))
     _, output, _ = run()
     assert (output["answer"], output["reasons"]) == ("ready", [])
