@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Final, Self, cast
@@ -923,9 +923,10 @@ def reduce_current_head_reviews(
         else:  # NormalizedReview restricts the remaining state to DISMISSED.
             target_id = review.dismisses_review_id
             if target_id is None:
-                raise EvidenceNormalizationError(
-                    "dismissal did not identify its target"
-                )
+                # GitHub rewrites the dismissed review itself, so it withdraws
+                # its own reviewer's opinion.
+                active.pop(review.reviewer_id, None)
+                continue
             target = opinions_by_id.get(target_id)
             if target is None or target.reviewer_id != review.reviewer_id:
                 raise EvidenceNormalizationError("dismissal target was ambiguous")
@@ -1184,16 +1185,17 @@ def _compare_reviews(
     current = {item.review_id: item for item in current_values}
     candidate = {item.review_id: item for item in candidate_values}
     common = set(current) & set(candidate)
-    if any(current[item] != candidate[item] for item in common):
+    changed = [item for item in common if current[item] != candidate[item]]
+    if any(not _became_dismissed(current[item], candidate[item]) for item in changed):
         return _FacetOrder.INCOMPARABLE
     disappeared = set(current) - set(candidate)
     added = set(candidate) - set(current)
-    if disappeared and added:
+    if disappeared and (added or changed):
         return _FacetOrder.INCOMPARABLE
     if disappeared:
         return _FacetOrder.REGRESS
     if not added:
-        return _FacetOrder.EQUAL
+        return _FacetOrder.ADVANCE if changed else _FacetOrder.EQUAL
     additions = [candidate[item] for item in added]
     current_keys = [
         (cast(datetime, item.submitted_at), item.review_id) for item in current.values()
@@ -1203,6 +1205,16 @@ def _compare_reviews(
     ) <= max(current_keys):
         return _FacetOrder.INCOMPARABLE
     return _FacetOrder.ADVANCE
+
+
+def _became_dismissed(before: NormalizedReview, after: NormalizedReview) -> bool:
+    """A review can be dismissed in place, but never restored."""
+
+    return (
+        before.state in {"APPROVED", "CHANGES_REQUESTED"}
+        and before.dismisses_review_id is None
+        and after == replace(before, state="DISMISSED")
+    )
 
 
 def _review_history_is_orderable(values: Sequence[NormalizedReview]) -> bool:

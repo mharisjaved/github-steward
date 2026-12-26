@@ -740,7 +740,18 @@ def test_cr2_foreign_pagination_identity_is_rejected_before_second_request() -> 
     assert delegated == [FILES_URL]
 
 
-@pytest.mark.parametrize("origin", [PULL_URL, SUITES_URL])
+def test_check_suite_count_ignores_further_pages() -> None:
+    link = f'<{SUITES_URL}?page=2>; rel="next"'
+    github = _client(
+        lambda _: httpx.Response(200, json={"total_count": 31}, headers={"Link": link})
+    )
+    try:
+        assert github.get(SUITES_URL).next_url is None
+    finally:
+        github.close()
+
+
+@pytest.mark.parametrize("origin", [PULL_URL, PULL_URL + "/requested_reviewers"])
 def test_nonpaginatable_endpoint_rejects_link_header(origin: str) -> None:
     delegated: list[str] = []
 

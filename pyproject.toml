@@ -1,7 +1,7 @@
 [project]
 name = "github-steward"
 version = "0.1.0"
-description = "Local domain and persistence foundation for GitHub Steward"
+description = "Checks whether a GitHub pull request is ready for human review"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [

@@ -14,6 +14,10 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from github_steward.adapters.github.wire_format import (
+    named_page_target,
+    rate_limit_headers,
+)
 from github_steward.domain.acquisition import (
     API_VERSION,
     MAX_PAGES,
@@ -48,8 +52,10 @@ class _EndpointKind(StrEnum):
     PULL_FILES = "pull_files"
     PULL_COMMITS = "pull_commits"
     PULL_REVIEWS = "pull_reviews"
+    REQUESTED_REVIEWERS = "requested_reviewers"
     CHECK_SUITES = "check_suites"
     CHECK_RUNS = "check_runs"
+    COMMIT_STATUSES = "commit_statuses"
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,6 +285,10 @@ def _parse_raw_endpoint(
             kind = _EndpointKind.PULL_REQUEST
             if pairs:
                 _reject_policy("pull-request endpoint did not allow a query")
+        elif parts[6] == "requested_reviewers":
+            kind = _EndpointKind.REQUESTED_REVIEWERS
+            if pairs:
+                _reject_policy("requested-reviewer endpoint did not allow a query")
         else:
             collection_kinds = {
                 "files": _EndpointKind.PULL_FILES,
@@ -312,6 +322,12 @@ def _parse_raw_endpoint(
             per_page = 100
             invariants = (("filter", "latest"), ("per_page", "100"))
             page, page_explicit, allowed_query_keys = _paged_query(pairs, invariants)
+        elif parts[6] == "statuses":
+            kind = _EndpointKind.COMMIT_STATUSES
+            paginatable = True
+            per_page = 100
+            invariants = (("per_page", "100"),)
+            page, page_explicit, allowed_query_keys = _paged_query(pairs, invariants)
         else:
             _reject_policy("request check endpoint was not enumerated")
     else:
@@ -322,10 +338,12 @@ def _parse_raw_endpoint(
         _EndpointKind.PULL_FILES: "/files",
         _EndpointKind.PULL_COMMITS: "/commits",
         _EndpointKind.PULL_REVIEWS: "/reviews",
+        _EndpointKind.REQUESTED_REVIEWERS: "/requested_reviewers",
     }
     check_suffixes = {
         _EndpointKind.CHECK_SUITES: "/check-suites",
         _EndpointKind.CHECK_RUNS: "/check-runs",
+        _EndpointKind.COMMIT_STATUSES: "/statuses",
     }
     if pull_number is not None:
         canonical_path = (
@@ -424,9 +442,14 @@ def _parse_request_endpoint(request: httpx.Request) -> _CanonicalEndpoint:
 
 
 def _next_link(
-    value: str | None, origin: _CanonicalEndpoint
+    value: str | None,
+    origin: _CanonicalEndpoint,
+    repository_id: int | None = None,
 ) -> _CanonicalEndpoint | None:
     if value is None:
+        return None
+    if origin.kind is _EndpointKind.CHECK_SUITES:
+        # Only total_count is read, so further suite pages are never needed.
         return None
     if not origin.paginatable:
         _reject_policy("non-paginatable endpoint returned a Link header")
@@ -448,7 +471,15 @@ def _next_link(
             _reject_policy("pagination relation was duplicated")
         if target.startswith("/"):
             _reject_policy("pagination link was not an absolute URL")
-        endpoint = _parse_endpoint(target)
+        endpoint = _parse_endpoint(
+            named_page_target(
+                target,
+                origin_path=origin.canonical_path,
+                owner=origin.owner,
+                repository=origin.repository,
+                repository_id=repository_id,
+            )
+        )
         if endpoint.pagination_identity != origin.pagination_identity:
             _reject_policy("pagination link changed immutable endpoint identity")
         if "next" in relations:
@@ -534,6 +565,7 @@ class PublicGitHubRestClient:
         self._maximum_attempts = maximum_attempts
         self._maximum_response_bytes = maximum_response_bytes
         self._audit: list[RequestAudit] = []
+        self._repository_ids: dict[tuple[str, str], int] = {}
 
     def __enter__(self) -> PublicGitHubRestClient:
         return self
@@ -580,11 +612,16 @@ class PublicGitHubRestClient:
                     try:
                         parsed = parse_strict_json(raw)
                         next_endpoint = _next_link(
-                            response.headers.get("Link"), endpoint
+                            response.headers.get("Link"),
+                            endpoint,
+                            self._repository_ids.get(
+                                (endpoint.owner, endpoint.repository)
+                            ),
                         )
                     except AcquisitionError as exc:
                         self._record(endpoint, exc.outcome.value, raw, None)
                         raise
+                    self._remember_repository(endpoint, parsed)
                     self._record(endpoint, classification, raw, next_endpoint)
                     return GitHubResponse(
                         value=parsed,
@@ -595,6 +632,7 @@ class PublicGitHubRestClient:
                             else None
                         ),
                         path=endpoint.raw_target.decode("ascii"),
+                        response_bytes=len(raw),
                     )
                 finally:
                     response.close()
@@ -618,6 +656,16 @@ class PublicGitHubRestClient:
         raise AcquisitionError(
             AcquisitionOutcome.TIMEOUT, "GitHub request timed out"
         ) from last_timeout
+
+    def _remember_repository(self, endpoint: _CanonicalEndpoint, value: object) -> None:
+        """Learn the repository number that later page links must carry."""
+
+        if endpoint.kind is not _EndpointKind.PULL_REQUEST:
+            return
+        for key in ("base", "repo", "id"):
+            value = value.get(key) if isinstance(value, dict) else None
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            self._repository_ids[(endpoint.owner, endpoint.repository)] = value
 
     @staticmethod
     def _anonymous_request(endpoint: _CanonicalEndpoint) -> httpx.Request:
@@ -708,4 +756,8 @@ class PublicGitHubRestClient:
     @staticmethod
     def _raise_status(response: httpx.Response, classification: str) -> None:
         outcome = AcquisitionOutcome(classification)
-        raise AcquisitionError(outcome, f"GitHub returned HTTP {response.status_code}")
+        raise AcquisitionError(
+            outcome,
+            f"GitHub returned HTTP {response.status_code}",
+            rate_limits=rate_limit_headers(response),
+        )

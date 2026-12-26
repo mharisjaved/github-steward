@@ -20,6 +20,12 @@ from github_steward.adapters.github.public_rest import (
     REQUEST_TIMEOUT,
     parse_strict_json,
 )
+from github_steward.adapters.github.wire_format import (
+    file_items,
+    named_page_target,
+    rate_limit_headers,
+    status_items,
+)
 from github_steward.domain.acquisition import (
     API_VERSION,
     MAX_PAGES,
@@ -229,8 +235,13 @@ def _parse_link_target(target: str, origin: _Endpoint) -> _Endpoint:
     return candidate
 
 
-def _next_endpoint(value: str | None, origin: _Endpoint) -> _Endpoint | None:
+def _next_endpoint(
+    value: str | None, origin: _Endpoint, repository_id: int | None = None
+) -> _Endpoint | None:
     if value is None:
+        return None
+    if origin.kind is _EndpointKind.CHECK_SUITE_COUNT:
+        # Only total_count is read, so further suite pages are never needed.
         return None
     if not origin.paginatable:
         _reject("non-paginatable evidence endpoint returned a Link header")
@@ -257,7 +268,16 @@ def _next_endpoint(value: str | None, origin: _Endpoint) -> _Endpoint | None:
         relations = tuple(relation.group(1).split(" "))
         if len(relations) != len(set(relations)):
             _reject("pagination relation was duplicated")
-        endpoint = _parse_link_target(sections[0][1:-1], origin)
+        endpoint = _parse_link_target(
+            named_page_target(
+                sections[0][1:-1],
+                origin_path=origin.path,
+                owner=origin.owner,
+                repository=origin.repository,
+                repository_id=repository_id,
+            ),
+            origin,
+        )
         if endpoint.page > origin.page:
             forward_reference = True
         if "next" in relations:
@@ -295,22 +315,6 @@ def _nonnegative(value: object, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         _reject(f"{label} was not a nonnegative integer")
     return value
-
-
-def _rate_limit_headers(response: httpx.Response) -> RateLimitHeaders:
-    def integer(name: str) -> int | None:
-        value = response.headers.get(name)
-        if value is None or re.fullmatch(r"[0-9]+", value) is None:
-            return None
-        return int(value)
-
-    return RateLimitHeaders(
-        limit=integer("x-ratelimit-limit"),
-        remaining=integer("x-ratelimit-remaining"),
-        reset_epoch=integer("x-ratelimit-reset"),
-        resource=response.headers.get("x-ratelimit-resource"),
-        retry_after_seconds=integer("retry-after"),
-    )
 
 
 class AuthenticatedGitHubEvidenceAdapter:
@@ -521,7 +525,13 @@ class AuthenticatedGitHubEvidenceAdapter:
         if facet is EvidenceFacet.REQUESTED_REVIEWERS:
             return self._read_requested_reviewers(target)
         endpoint = self._list_endpoint(target, head_sha, facet)
-        return self._read_list_facet(endpoint, facet.value)
+        recorded = self._read_list_facet(endpoint, facet.value)
+        values = cast(list[object], recorded.value)
+        if facet is EvidenceFacet.FILES:
+            return replace(recorded, value=file_items(values))
+        if facet is EvidenceFacet.COMMIT_STATUSES:
+            return replace(recorded, value=status_items(values, head_sha=head_sha))
+        return recorded
 
     def _require_target(self, target: RepositoryTarget) -> None:
         if not isinstance(target, RepositoryTarget) or (
@@ -712,7 +722,7 @@ class AuthenticatedGitHubEvidenceAdapter:
                 )
                 try:
                     raw = self._bounded_body(response.iter_bytes())
-                    self._last_rate_limits = _rate_limit_headers(response)
+                    self._last_rate_limits = rate_limit_headers(response)
                     outcome = self._classification(response)
                     if (
                         response.status_code >= 500
@@ -727,7 +737,9 @@ class AuthenticatedGitHubEvidenceAdapter:
                         )
                     value = parse_strict_json(raw)
                     next_endpoint = _next_endpoint(
-                        response.headers.get("Link"), endpoint
+                        response.headers.get("Link"),
+                        endpoint,
+                        self._repository_id,
                     )
                     return _Page(
                         RecordedGitHubResponse(
@@ -736,7 +748,7 @@ class AuthenticatedGitHubEvidenceAdapter:
                             len(raw),
                         ),
                         next_endpoint,
-                        _rate_limit_headers(response),
+                        rate_limit_headers(response),
                     )
                 finally:
                     response.close()
