@@ -1,0 +1,52 @@
+# Product
+
+## Problem
+
+A reviewer opens a pull request, starts reading, and then finds a failing check, a
+running build, or an objection nobody answered. The facts were on GitHub, spread over
+several places, and they can change while someone looks.
+
+## What Steward does
+
+It reads those facts, applies fixed rules, and answers one question: is this pull
+request ready for a person to review? `ready`, `not ready` or `cannot tell`, always with
+the reasons.
+
+`ready` means ready to be looked at. It does not mean correct, safe, or fit to merge.
+
+## What it looks like
+
+A made-up example. On GitHub, spread over several places: the tests failed, the style check
+passed, and one reviewer asked for changes. You run one command and get:
+
+> **not ready**
+> - a required check did not pass
+> - a reviewer asked for changes
+
+The real output is the same content as one line of JSON, with the commit it judged. In
+Release 2, an explanation in plain language is added below it.
+
+## Who it is for
+
+A developer or maintainer who wants to know where a pull request stands before spending
+time on it. This user is an assumption: no one outside the project has used it yet.
+
+## What matters, in order
+
+1. **Never wrong with confidence.** If the facts are doubtful, it says `cannot tell`.
+2. **Explainable.** Every answer lists its reasons and the exact commit it judged.
+3. **Repeatable.** The same facts, rules and evaluation time give the same answer.
+4. **Harmless.** It reads GitHub and never writes to it.
+
+## Releases
+
+| Release | What a user can do | State |
+| --- | --- | --- |
+| 1 | Check a public pull request with one command ([spec](specs/0001-check-public-pr.md)) | On `dev`, not released |
+| 2 | Get the reasons explained in plain language by an LLM ([spec](specs/0002-explain-the-answer.md)) | Draft |
+
+## Not now
+
+Hosting, a GitHub App for real users, private repositories, and any write to GitHub. The
+code for webhooks, background work and sign-in exists and is tested, but it is not part
+of either release.

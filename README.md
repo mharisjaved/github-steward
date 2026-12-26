@@ -5,7 +5,7 @@ person to review? The answer is always one of three:
 
 | Answer | Meaning |
 | --- | --- |
-| `ready` | It is open, not a draft, every check that counts has passed, and nobody is asking for changes. |
+| `ready` | It is open, not a draft, every check that counts has passed, and nobody is asking for changes on the current commit. |
 | `not ready` | Something specific stands in the way. Each reason is listed. |
 | `cannot tell` | The facts could not be read reliably. It never guesses. |
 
@@ -26,9 +26,11 @@ uv run github-steward check-public-pr --owner OWNER --repo REPOSITORY --pull NUM
 
 The answer is one line of JSON with the reasons, the checks that were counted and
 the exact commit that was judged. It is also saved in the database. The command
-exits with 0 when it reached an answer and saved it, and with 1 otherwise.
+exits with 0 when it reached an answer and saved it, with 2 for wrong arguments, and
+with 1 for any other failure.
 
-By default, everything that reported on the current commit must have passed. To
+By default, everything that reported on the current commit must have passed. Neutral and
+skipped checks count as passed. To
 name what counts instead:
 
 ```bash
@@ -38,13 +40,16 @@ uv run github-steward check-public-pr --owner OWNER --repo REPOSITORY --pull NUM
 
 `15368` is the number of the GitHub app that reports the check (GitHub Actions).
 
+More depth: [documentation](docs/README.md), with the
+[architecture](docs/architecture.md) and the [reasons behind it](docs/decisions/README.md).
+
 ## How it works
 
-1. **Read twice.** The pull request, files, commits, reviews, requested reviewers,
-   checks and statuses are read two times. If the two readings differ, it starts
+1. **Read twice.** Files, commits, reviews, requested reviewers, checks and statuses are
+   read two times, with a look at the pull request before, between and after. If the two readings differ, it starts
    again once, then answers `cannot tell`.
-2. **Judge.** Fixed rules turn the facts into an answer. The same facts and rules
-   always give the same answer.
+2. **Judge.** Fixed rules turn the facts into an answer. The same facts, rules and
+   evaluation time always give the same answer.
 3. **Save.** The facts, the rules and the answer are stored in PostgreSQL. Stored
    facts cannot be edited. An older reading cannot replace a newer one.
 
@@ -80,7 +85,8 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lin
 The tests make and drop their own databases. They use made-up data and never contact
 GitHub. The same checks run on GitHub for `main`, `dev` and every pull request.
 
-Work happens on a branch, is merged into `dev`, and reaches `main` as a release.
+Work happens on a branch, is merged into `dev`, and reaches `main` as a release. The steps
+are in the [process](docs/process.md).
 
 The `.afef` folder holds the design records of the first eight steps. They are kept as
 history and may describe earlier states.

@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Steward: one pull request, five parts</title>
+<script>
+(function () {
+  try {
+    var t = localStorage.getItem("se-theme");
+    if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+  } catch (e) {}
+})();
+</script>
+<style>
+:root {
+  --bg: #f7f7f5; --surface: #ffffff; --text: #1c1c1a; --muted: #5f5f5a;
+  --line: #d0d0ca; --control: #85857e; --accent: #185fa5; --accent-bg: #e6f1fb;
+  --on-ink: #ffffff; color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #1b1b1a; --surface: #252524; --text: #ececea; --muted: #a9a9a3;
+    --line: #454541; --control: #85857e; --accent: #85b7eb; --accent-bg: #0c2c4a;
+    --on-ink: #1b1b1a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1b1b1a; --surface: #252524; --text: #ececea; --muted: #a9a9a3;
+  --line: #454541; --control: #85857e; --accent: #85b7eb; --accent-bg: #0c2c4a;
+  --on-ink: #1b1b1a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+button, summary, label { cursor: pointer; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+h1, h2, h3, p { margin: 0; }
+code { font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
+header p { font-weight: 600; }
+.theme { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px;
+  font-size: 14px; background: transparent; border: 1px solid var(--control); border-radius: 8px; }
+.theme:hover { background: var(--accent-bg); }
+.theme:active { border-color: var(--accent); }
+.theme svg { width: 16px; height: 16px; }
+
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 56px; }
+h1 { font-size: clamp(23px, 3.4vw, 32px); line-height: 1.22; max-width: 26ch; letter-spacing: -0.01em; }
+.lead { margin-top: 10px; max-width: 64ch; color: var(--muted); }
+
+/* route switch */
+fieldset { border: 0; padding: 0; margin: 26px 0 0; min-width: 0; }
+legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.routes { display: flex; flex-wrap: wrap; gap: 8px; }
+.routes label { position: relative; display: flex; align-items: center; min-height: 44px; padding: 6px 14px;
+  border: 1px solid var(--control); border-radius: 8px; background: var(--surface); }
+.routes label:hover { background: var(--accent-bg); }
+.routes input { margin: 0 9px 0 0; accent-color: var(--accent); width: 17px; height: 17px; }
+.routes label:has(input:checked) { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); font-weight: 600; }
+.routes label:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px; }
+.routes input:focus-visible { outline: none; }
+.routenote { margin-top: 12px; max-width: 72ch; min-height: 3.1em; }
+
+/* the line with five stops */
+.map { list-style: none; margin: 18px 0 0; padding: 0; position: relative; }
+.stop { position: relative; }
+.stop::before { content: ""; position: absolute; background: var(--text); }
+.end { font-weight: 600; }
+.end small { display: block; font-weight: 400; color: var(--muted); font-size: 14px; }
+.station { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 8px; padding: 8px; }
+.station:hover .name { text-decoration: underline; text-underline-offset: 3px; }
+.station:active { background: var(--accent-bg); }
+.num { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; border-radius: 50%; border: 3px solid var(--text);
+  background: var(--text); color: var(--on-ink); font-weight: 700; font-size: 17px; }
+.name { display: block; font-weight: 650; }
+.does { display: block; font-size: 14px; color: var(--muted); line-height: 1.4; }
+.tag { display: inline-block; font-size: 12.5px; line-height: 1.3; margin-top: 6px; padding-bottom: 2px;
+  border-bottom: 2px solid var(--text); }
+.tag.proposed { border-bottom: 5px double var(--accent); color: var(--accent); }
+.tag.assumed { border-bottom-style: dashed; }
+.tag.unknown { border-bottom-style: dotted; border-bottom-width: 3px; }
+.station[aria-expanded="true"] { background: var(--accent-bg); }
+.off .num { background: var(--bg); color: var(--muted); border: 1px solid var(--control); }
+.off .name { color: var(--muted); font-weight: 500; }
+.off .tag { border-bottom-color: transparent; color: var(--muted); }
+.prop .num { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); }
+
+/* narrow: the line runs down the page */
+.map { display: flex; flex-direction: column; }
+.stop::before { left: 26px; top: 0; bottom: 0; width: 3px; }
+.stop.off::before { width: 1px; left: 27px; background: var(--control); }
+.stop.end { padding: 0 0 12px 62px; min-height: 44px; }
+.stop.end::after { content: ""; position: absolute; left: 20px; top: 5px; width: 15px; height: 15px; background: var(--text); }
+.stop.end.first::before { top: 12px; }
+.stop.end.last { padding: 12px 0 0 62px; }
+.stop.end.last::before { bottom: auto; height: 24px; }
+.stop.end.last::after { top: 17px; }
+.station { display: grid; grid-template-columns: 40px 1fr; gap: 0 14px; margin-bottom: 6px; }
+
+/* wide: the line runs across */
+@media (min-width: 900px) {
+  .map { display: grid; grid-template-columns: 104px repeat(5, minmax(0, 1fr)) 112px; }
+  .stop::before { left: 0; right: 0; bottom: auto; top: 26px; width: auto; height: 3px; }
+  .stop.off::before { left: 0; width: auto; height: 1px; top: 27px; }
+  .stop.end { padding: 58px 8px 0 0; }
+  .stop.end::after { left: 0; top: 20px; }
+  .stop.end.first::before { top: 26px; }
+  .stop.end.last { padding: 58px 0 0 8px; }
+  .stop.end.last::before { height: 3px; right: auto; width: 16px; }
+  .stop.end.last::after { left: 12px; top: 20px; }
+  .station { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; margin: 0; height: 100%; }
+  .station .txt { display: block; margin-top: 10px; padding-right: 6px; }
+}
+.ground { margin-top: 14px; padding: 9px 14px; border: 1px solid var(--line); border-radius: 6px; font-size: 14px; color: var(--muted); }
+.ground b { color: var(--text); }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 16px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
+.legend .tag { margin: 0 6px 0 0; color: var(--text); }
+.legend .tag.proposed { color: var(--accent); }
+
+/* detail */
+#detail { margin-top: 30px; padding-top: 26px; border-top: 3px solid var(--text); scroll-margin-top: 12px; }
+#detail h2 { font-size: 23px; line-height: 1.25; }
+#detail h2:focus { outline: none; }
+.claim { font-size: 18px; margin-top: 6px; max-width: 60ch; }
+.cols { display: grid; gap: 22px 40px; margin-top: 24px; }
+@media (min-width: 760px) { .cols { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+h3 { font-size: 15px; margin-bottom: 4px; }
+.cols p { max-width: 58ch; }
+.states { margin: 26px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.states li { display: grid; grid-template-columns: 82px 1fr; gap: 12px; align-items: start; }
+.states .tag { margin: 0; justify-self: start; }
+.where { margin-top: 22px; }
+.back { min-height: 44px; margin-top: 18px; padding: 0 14px; background: transparent; border: 1px solid var(--control); border-radius: 8px; }
+.back:hover { background: var(--accent-bg); }
+.back:active { border-color: var(--accent); }
+
+/* mechanism drawings */
+figure { margin: 22px 0 0; padding: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+figcaption { margin-top: 14px; font-size: 14px; color: var(--muted); max-width: 74ch; }
+.flow { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.flow li { position: relative; padding: 10px 12px; border: 1px solid var(--text); border-radius: 6px; margin-bottom: 26px; flex: 1 1 0; min-width: 0; }
+.flow li:last-child { margin-bottom: 0; }
+.flow li b { display: block; line-height: 1.3; }
+.flow li span { font-size: 14px; color: var(--muted); display: block; line-height: 1.4; }
+.flow li:not(:last-child)::after { content: ""; position: absolute; left: 24px; top: 100%; height: 26px; border-left: 2px solid var(--text); }
+.flow li.hot { border: 3px solid var(--accent); padding: 8px 10px; }
+.flow li.dim { border-color: var(--line); }
+.flow li.dim b { color: var(--muted); font-weight: 500; }
+.flow li.pick { background: var(--text); }
+.flow li.pick b, .flow li.pick span { color: var(--on-ink); }
+@media (min-width: 760px) {
+  .flow { flex-direction: row; align-items: stretch; }
+  .flow li { margin: 0 26px 0 0; }
+  .flow li:last-child { margin-right: 0; }
+  .flow li:not(:last-child)::after { left: 100%; top: 50%; height: 0; width: 26px; border-left: 0; border-top: 2px solid var(--text); }
+}
+.controls { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 16px; }
+.controls label { display: flex; align-items: center; gap: 9px; min-height: 44px; }
+.controls input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.result { margin-top: 16px; font-weight: 600; min-height: 1.6em; }
+
+details { border-top: 1px solid var(--line); }
+details:last-of-type { border-bottom: 1px solid var(--line); }
+.more { margin-top: 40px; }
+summary { padding: 12px 0; min-height: 44px; font-weight: 600; }
+summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+details p, details ul { max-width: 76ch; margin: 0 0 14px; }
+details ul { padding-left: 20px; }
+details li { margin-bottom: 6px; }
+@media (max-width: 520px) {
+  header { padding: 8px 16px; } main { padding: 22px 16px 44px; } figure { padding: 14px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <p>GitHub Steward</p>
+  <button class="theme" id="theme-btn" type="button">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>
+    <span id="theme-label">Dark theme</span>
+  </button>
+</header>
+<main>
+  <h1>Is this pull request ready for a person to review?</h1>
+  <p class="lead">Steward reads the facts from GitHub, applies fixed rules, and gives one of three answers. It never writes to GitHub. Follow the line, and press a part to open it.</p>
+
+  <fieldset>
+    <legend>Show the line for</legend>
+    <div class="routes">
+      <label><input type="radio" name="route" value="r1" checked>Release 1: one command</label>
+      <label><input type="radio" name="route" value="full">Full service</label>
+      <label><input type="radio" name="route" value="r2">Release 2: with an LLM</label>
+    </div>
+  </fieldset>
+  <p class="routenote" id="routenote" aria-live="polite"></p>
+
+  <ol class="map" id="map"></ol>
+  <p class="ground"><b>PostgreSQL lies under the whole line.</b> Jobs, evidence, answers and sessions are kept there, so a crash loses work in progress, not the record.</p>
+
+  <ul class="legend" aria-label="What the marks mean">
+    <li><span class="tag">Verified</span>in the code, and its tests pass</li>
+    <li><span class="tag assumed">Assumed</span>inferred, not checked</li>
+    <li><span class="tag proposed">Proposed</span>does not exist yet</li>
+    <li><span class="tag unknown">Unknown</span>could not find out</li>
+  </ul>
+
+  <section id="detail" aria-label="Opened part"></section>
+
+  <div class="more">
+    <details>
+      <summary>What is not switched on, not known, or still open</summary>
+      <ul>
+        <li><b>Verified:</b> nothing in the source starts the worker, the reconciler, the token broker or the web pages. Only the tests join those parts together.</li>
+        <li><b>Verified:</b> with made-up data in the shapes GitHub really sends, the Release 1 command gives and saves all three answers.</li>
+        <li><b>Unknown:</b> how often ordinary public pull requests end in "cannot tell". That needs use on real ones.</li>
+        <li><b>Proposed:</b> every part of Release 2.</li>
+      </ul>
+    </details>
+    <details>
+      <summary>Seven words you will meet</summary>
+      <ul>
+        <li><b>Evidence:</b> the facts read from GitHub about one pull request.</li>
+        <li><b>Head commit:</b> the newest commit on the pull request. Checks and reviews count only for this one.</li>
+        <li><b>Profile:</b> the written rule sheet for one repository: which checks are required and what counts as passing.</li>
+        <li><b>Lease:</b> a time-limited claim on a job.</li>
+        <li><b>Webhook:</b> a message GitHub sends when something changes.</li>
+        <li><b>Reconciler:</b> a timer that looks for missed work.</li>
+        <li><b>Digest:</b> a fingerprint of some data. Same data, same fingerprint.</li>
+      </ul>
+    </details>
+    <details>
+      <summary>About this page</summary>
+      <p>Drawn on 2026-12-26 and changed together with the code. Paths are under <code>src/github_steward/</code>. The same architecture in words and diagrams: <a href="architecture.md">architecture.md</a>.</p>
+    </details>
+  </div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  var PARTS = [
+    {
+      name: "Doorbell", does: "Hears that a pull request changed",
+      claim: "Two bells lead to the same place: a fast one that can fail, and a slow one that always comes round.",
+      fig: '<ol class="flow"><li><b>Webhook</b><span>GitHub calls at once. A call can get lost.</span></li><li><b>Reconciler</b><span>A timer looks again: repositories every 5 minutes, permissions every 15.</span></li><li class="pick"><b>One job per target</b><span>Ten calls about one pull request do not make ten jobs.</span></li></ol>',
+      cap: "The webhook makes it quick. The reconciler makes it complete. Neither one decides anything.",
+      what: "Checks that a call really comes from GitHub, saves it, and asks for a fresh look. It replies to GitHub only after the save.",
+      why: "GitHub's message says that something changed. It is not trusted to say what is true now. That is read later, by part 3.",
+      without: "With webhooks alone, one lost call leaves an old answer standing. With a timer alone, every answer arrives late.",
+      states: [["", "Both bells are written and joined in tests."], ["unknown", "No real GitHub webhook delivery was found on record."]],
+      where: ["adapters/web/github_webhook.py  verify_hmac_sha256: signature check", "application/webhook_ingress.py  receive: save, then ask for work", "application/runtime.py  ReconcilerRuntime: the timer", "adapters/postgres/runtime.py  request_due: what is due"]
+    },
+    {
+      name: "Work queue", does: "Holds each job until it is finished",
+      claim: "A worker borrows a job for five minutes. It never owns it.",
+      fig: '<ol class="flow"><li><b>Waiting</b><span>Saved in the database.</span></li><li class="pick"><b>Claimed</b><span>One worker holds a lease with a secret token.</span></li><li><b>Finished</b><span>The result and "done" are saved in one step.</span></li></ol>',
+      cap: "If a try fails for a passing reason, or its lease runs out, the job goes back to waiting. After three tries it is marked failed.",
+      what: "Hands each job to one worker at a time. The worker must still hold a valid lease at the moment it saves its result.",
+      why: "Workers crash and networks stall. The queue has to survive that without a person watching it.",
+      without: "A crashed worker would keep its job forever, or two workers would do the same job and the slower, older result could win.",
+      states: [["", "Claim, renew, retry and recovery are written. No external queue product: PostgreSQL does it."], ["proposed", "Release 1 does not need this part."]],
+      where: ["adapters/postgres/runtime.py  claim_next, renew, recover_expired", "application/runtime.py  ReadWorkerRuntime: one job at a time", "domain/processing.py  MAXIMUM_ATTEMPTS: three tries"]
+    },
+    {
+      name: "Evidence reader", does: "Reads the facts twice and compares",
+      claim: "GitHub cannot hold still for a photo, so Steward takes two and keeps them only if they match.",
+      fig: '<div class="controls" role="group" aria-label="What happens during the reading"><label><input type="radio" name="ev" value="still" checked>Nothing changes</label><label><input type="radio" name="ev" value="move">A commit lands midway</label></div><ol class="flow" id="evflow"><li><b>Pull request</b><span>look 1</span></li><li><b>All facts</b><span>first pass</span></li><li><b>Pull request</b><span>look 2</span></li><li><b>All facts</b><span>second pass</span></li><li><b>Pull request</b><span>look 3</span></li></ol><p class="result" id="evresult" aria-live="polite"></p>',
+      cap: "The facts are of seven kinds: files, commits, reviews, requested reviewers, the check suite count, check runs and commit statuses. Each arrives by its own request, at a slightly different moment.",
+      what: "Reads everything twice, with a look at the pull request before, between and after. If all looks and both passes match, it seals the evidence with a time and a digest.",
+      why: "The facts come from many requests. Without a comparison there is no way to know they describe the same moment.",
+      without: "It could join the old commit's passing checks to a new commit nobody has tested, and call it ready.",
+      states: [["", "Written twice behind one interface: a public reader without sign-in for Release 1, and one for a GitHub App."], ["", "At least 17 requests per check. Without sign-in GitHub allows 60 an hour."], ["assumed", "Two equal readings almost surely show one moment. A change that is made and undone between them would stay unseen."]],
+      where: ["application/preparedness.py  CoherentRecordedAcquisitionService: the two passes and the comparison", "domain/acquisition.py  COHERENT_ATTEMPTS: two attempts at most", "adapters/github/public_evidence.py  the public reader", "adapters/github/wire_format.py  what real GitHub answers look like", "adapters/github/authenticated_rest.py  the GitHub App reader"]
+    },
+    {
+      name: "Decision rule", does: "Turns facts into one of three answers",
+      claim: "Doubt is asked about first. Only solid facts may lead to ready or not ready.",
+      fig: '<div class="controls" role="group" aria-label="Facts about the pull request"><label><input type="checkbox" id="doubt">The facts are doubtful</label><label><input type="checkbox" id="block">A required check failed</label></div><ol class="flow" id="decflow"><li><b>1. Any doubt?</b><span>Yes: cannot tell</span></li><li><b>2. Any blocker?</b><span>Yes: not ready</span></li><li><b>3. Neither</b><span>Ready for a person to review</span></li></ol><p class="result" id="decresult" aria-live="polite"></p>',
+      cap: "Doubtful means incomplete, contradictory or more than 10 minutes old. Blockers are a closed or draft pull request, a required check that is missing, running or failed, or changes requested on the head commit.",
+      what: "Compares sealed evidence with the repository's profile. Same evidence, same profile, same clock time: same answer, always.",
+      why: "Three answers, because \"I found a problem\" and \"I could not look properly\" need different reactions from a person.",
+      without: "With only yes and no, every failed read would have to be reported as one of them, and either would be a guess.",
+      states: [["", "Written, with the reasons stored beside each answer."], ["", "If the reading itself fails, no answer is stored. Only the reason comes back."], ["", "Ready means ready to be looked at. It does not mean correct, safe or fit to merge."], ["", "A review by a deleted GitHub account gives \"cannot tell\". That is a known gap."]],
+      where: ["domain/preparedness.py  assess_preparedness: the rule, doubt first", "domain/preparedness.py  PreparednessReasonCode: every reason", "application/public_assessment.py  the steps of the command", "application/public_assessment.py  REASON_MEANINGS: the reasons in plain words"]
+    },
+    {
+      name: "Answer screen", does: "Shows answers to a signed-in person",
+      claim: "GitHub proves who you are. Steward's own list decides whether you may look.",
+      fig: '<ol class="flow"><li><b>Who are you?</b><span>GitHub sign-in returns a user number.</span></li><li><b>Are you on the list?</b><span>Steward checks its own table.</span></li><li class="pick"><b>Session</b><span>8 hours at most, 30 minutes if idle.</span></li><li><b>Pages</b><span>Read only, with the age of each answer.</span></li></ol>',
+      cap: "The list is checked again on every page, so removing a person takes effect at once, even in an open session.",
+      what: "Signs an operator in and shows repositories, pull requests, answers and their reasons. The only buttons that ask for work ask for a fresh read.",
+      why: "Answers about private repositories should not be open to anyone with the address.",
+      without: "Release 1 lives without it: the answer is printed in the terminal of the person who ran the command.",
+      states: [["", "Written. A security review by reading found no way around the login."], ["", "Sign-out and refresh were tried in real Chrome, with a made-up GitHub."], ["unknown", "The live GitHub login, Firefox, Safari and a public server have not been tried."]],
+      where: ["adapters/web/operator_auth.py  start and callback: sign-in", "application/operator_sessions.py  OperatorSessionAuthenticator: is this session still valid", "application/operator_surface.py  project_freshness: how old is the answer"]
+    }
+  ];
+  var EXPLAINER = {
+    name: "Explainer (LLM)", does: "Puts the finished answer into words",
+    claim: "The LLM speaks after the decision. It cannot change it.",
+    fig: '<ol class="flow"><li><b>Sealed evidence</b><span>from part 3</span></li><li class="pick"><b>Fixed answer</b><span>from part 4</span></li><li><b>LLM explains</b><span>Uses only what it was given.</span></li><li><b>Person reads both</b><span>The answer stays visible beside the words.</span></li></ol>',
+    cap: "This is the direction set for Release 2. The draft is in docs/specs/0002-explain-the-answer.md.",
+    what: "Would turn reason codes into a short explanation a developer can act on.",
+    why: "Reason codes are exact but dry. Language is what an LLM is good at.",
+    without: "Nothing breaks: the answer and its reasons are still there. If the LLM decided instead, the same pull request could get two different answers, and text inside a pull request could try to talk it into one.",
+    states: [["proposed", "Everything here. No LLM code exists in Steward."], ["proposed", "Its quality is to be measured on a test set."], ["unknown", "Which model, which test cases and what score is good enough."]],
+    where: ["no code yet"]
+  };
+
+  var ROUTES = {
+    full: { on: [0, 1, 2, 3, 4], prop: [], note: "Every part is written and tested, but nothing starts them as one service yet.", start: "Something changes", end: "Shown on a page" },
+    r1: { on: [2, 3], prop: [], note: "You name a public pull request and the answer is printed and saved. Only parts 3 and 4 do the work. This is built and is on the dev branch.", start: "You run a command", end: "Printed for you" },
+    r2: { on: [2, 3, 4], prop: [4], note: "The same line as Release 1, with one new stop at the end. An LLM explains the answer after it has been decided. A draft, not agreed or built.", start: "You run a command", end: "Printed and explained" }
+  };
+  var route = "r1", open = null;
+
+  function part(i) { return route === "r2" && i === 4 ? EXPLAINER : PARTS[i]; }
+  function tag(kind, text) { return '<span class="tag ' + kind + '">' + text + "</span>"; }
+
+  function drawMap() {
+    var r = ROUTES[route];
+    var html = '<li class="stop end first">Pull request<small>' + r.start + "</small></li>";
+    for (var i = 0; i < 5; i++) {
+      var on = r.on.indexOf(i) >= 0, prop = r.prop.indexOf(i) >= 0, p = part(i);
+      var mark = !on ? tag("", "Not on this line") : prop ? tag("proposed", "Proposed") : tag("", "Verified");
+      html += '<li class="stop' + (on ? "" : " off") + (prop ? " prop" : "") + '">' +
+        '<button type="button" class="station" data-i="' + i + '" aria-controls="detail" aria-expanded="' + (open === i) + '">' +
+        '<span class="num">' + (i + 1) + '</span><span class="txt"><span class="name">' + p.name + '</span><span class="does">' + p.does + "</span>" + mark + "</span></button></li>";
+    }
+    html += '<li class="stop end last">Answer<small>' + r.end + "</small></li>";
+    $("map").innerHTML = html;
+    $("routenote").textContent = r.note;
+  }
+
+  function drawDetail() {
+    if (open === null) {
+      $("detail").innerHTML = '<p class="claim">No part is open. Press one of the five above.</p>';
+      return;
+    }
+    var p = part(open);
+    $("detail").innerHTML =
+      '<h2 id="dh" tabindex="-1">' + (open + 1) + ". " + p.name + "</h2>" +
+      '<p class="claim">' + p.claim + "</p>" +
+      "<figure>" + p.fig + "<figcaption>" + p.cap + "</figcaption></figure>" +
+      '<div class="cols"><div><h3>What it does</h3><p>' + p.what + "</p></div>" +
+      "<div><h3>Why it exists</h3><p>" + p.why + "</p></div>" +
+      "<div><h3>Without it</h3><p>" + p.without + "</p></div></div>" +
+      '<ul class="states">' + p.states.map(function (s) {
+        var label = s[0] ? s[0].charAt(0).toUpperCase() + s[0].slice(1) : "Verified";
+        return "<li>" + tag(s[0], label) + "<span>" + s[1] + "</span></li>";
+      }).join("") + "</ul>" +
+      '<details class="where"><summary>Where the code is</summary><ul>' + p.where.map(function (w) {
+        var bits = w.split("  ");
+        return "<li>" + (bits[1] ? "<code>" + bits[0] + "</code> " + bits[1] : bits[0]) + "</li>";
+      }).join("") + "</ul></details>" +
+      '<button type="button" class="back" id="back">Close and go back to the line</button>';
+    drawEvidence(); drawDecision();
+  }
+
+  function drawEvidence() {
+    if (!$("evflow")) return;
+    var moved = document.querySelector('input[name="ev"]:checked').value === "move";
+    var li = $("evflow").children;
+    for (var i = 0; i < li.length; i++) li[i].className = moved && i >= 2 ? "hot" : "";
+    $("evresult").textContent = moved
+      ? "The looks differ (thick border). Everything is thrown away and read again, once. Still moving: no evidence is sealed, so it cannot tell."
+      : "All three looks match and both passes match. The evidence is sealed.";
+  }
+
+  function drawDecision() {
+    if (!$("decflow")) return;
+    var doubt = $("doubt").checked, block = $("block").checked;
+    var hit = doubt ? 0 : block ? 1 : 2, li = $("decflow").children;
+    for (var i = 0; i < 3; i++) li[i].className = i === hit ? "pick" : i > hit ? "dim" : "";
+    $("decresult").textContent = doubt && block
+      ? "Cannot tell. The failed check may itself be out of date, so doubt wins."
+      : ["Cannot tell.", "Not ready.", "Ready for a person to review."][hit];
+  }
+
+  $("map").addEventListener("click", function (e) {
+    var b = e.target.closest(".station");
+    if (!b) return;
+    var i = Number(b.dataset.i);
+    open = open === i ? null : i;
+    drawMap(); drawDetail();
+    if (open === null) { document.querySelector('[data-i="' + i + '"]').focus(); return; }
+    $("detail").scrollIntoView({ block: window.innerWidth < 900 ? "start" : "nearest" });
+    $("dh").focus({ preventScroll: true });
+  });
+
+  $("detail").addEventListener("click", function (e) {
+    if (e.target.id !== "back") return;
+    var i = open; open = null;
+    drawMap(); drawDetail();
+    var b = document.querySelector('[data-i="' + i + '"]');
+    b.scrollIntoView({ block: "center" }); b.focus({ preventScroll: true });
+  });
+  $("detail").addEventListener("change", function () { drawEvidence(); drawDecision(); });
+
+  document.querySelectorAll('input[name="route"]').forEach(function (el) {
+    el.addEventListener("change", function () { route = el.value; drawMap(); drawDetail(); });
+  });
+
+  var root = document.documentElement, mq = window.matchMedia("(prefers-color-scheme: dark)");
+  function theme() { return root.getAttribute("data-theme") || (mq.matches ? "dark" : "light"); }
+  function paint() { $("theme-label").textContent = theme() === "dark" ? "Light theme" : "Dark theme"; }
+  $("theme-btn").addEventListener("click", function () {
+    var next = theme() === "dark" ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("se-theme", next); } catch (e) {}
+    paint();
+  });
+  if (mq.addEventListener) mq.addEventListener("change", paint);
+  route = document.querySelector('input[name="route"]:checked').value;
+  paint(); drawMap(); drawDetail();
+})();
+</script>
+</body>
+</html>

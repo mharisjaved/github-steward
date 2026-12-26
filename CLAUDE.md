@@ -1,0 +1,42 @@
+# GitHub Steward
+
+Checks whether a pull request is ready for a person to review. Reads GitHub, never writes.
+Start with `docs/README.md`. The feature you are changing has a spec in `docs/specs`.
+
+## Commands
+
+```bash
+uv sync --frozen
+docker compose up --detach --wait
+export GS_TEST_DATABASE_ADMIN_URL=postgresql+psycopg://steward@127.0.0.1:55432/postgres
+uv run pytest --import-mode=importlib --ignore=tests/integration/runtime
+uv run pytest --import-mode=importlib tests/integration/runtime
+uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports
+```
+
+All of them must pass before a merge into `dev`. Show the output, not only "it passes".
+
+## Things that surprise people
+
+- The runtime tests must run apart from the others. Both need PostgreSQL 16 and a role that
+  is not a superuser.
+- Do not split `tests/integration/postgres/test_protected_posts.py` over several runs: one
+  test depends on the order.
+- Made-up GitHub data must look like the real thing. `tests/github_wire.py` has the shapes
+  seen in real answers. Simpler fakes once hid five faults.
+- Saved answers for one pull request are ordered. A test that changes facts in a way GitHub
+  never would gets `cannot tell`. Give each test its own repository id.
+- `tests/architecture` compares with older commits, so it needs the full Git history. It
+  also pins the allowed dependencies: change both on purpose.
+- Never edit a migration that is on `main`. Add a new one; there must be exactly one newest.
+- The live command has 60 GitHub requests an hour and uses at least 17 per check.
+
+## Rules
+
+- Doubt gives `cannot tell`. Never turn a failed reading into another answer.
+- No code that writes to GitHub. No secrets in code, logs, tests or commits.
+- An LLM may explain an answer, never make one.
+- Work on a branch in this folder, no extra worktrees. Merge into `dev`. `main` and anything
+  else public only on the owner's explicit go.
+- Say what was run and what was only read.
+- `.afef` is history. Do not add to it.
