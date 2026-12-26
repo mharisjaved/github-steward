@@ -100,7 +100,9 @@ def test_all_eight_exact_get_kinds_accept_opaque_bearers(secret: str) -> None:
             "total_count": 1,
             "check_runs": [{"check": 1}],
         },
-        f"/repos/Owner/Repo/commits/{HEAD}/statuses?per_page=100": [{"status": 1}],
+        f"/repos/Owner/Repo/commits/{HEAD}/statuses?per_page=100": [
+            {"url": f"https://api.github.com/repos/Owner/Repo/statuses/{HEAD}"}
+        ],
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -270,7 +272,7 @@ def test_exact_pagination_successor_aggregates_values_and_provenance() -> None:
         calls.append(target)
         if target == first:
             return _json(
-                [{"page": 1}],
+                [{"filename": "one", "patch": "not evidence"}],
                 headers={
                     "Link": (
                         f'<https://api.github.com{second}>; rel="next", '
@@ -280,7 +282,7 @@ def test_exact_pagination_successor_aggregates_values_and_provenance() -> None:
             )
         assert target == second
         return _json(
-            [{"page": 2}],
+            [{"filename": "two"}],
             headers={"Link": f'<https://api.github.com{first}&page=1>; rel="prev"'},
         )
 
@@ -289,7 +291,9 @@ def test_exact_pagination_successor_aggregates_values_and_provenance() -> None:
         facet = adapter.read_facet(TARGET, head_sha=HEAD, facet=EvidenceFacet.FILES)
     finally:
         adapter.close()
-    assert facet.value == [{"page": 1}, {"page": 2}]
+    values = cast(list[dict[str, object]], facet.value)
+    assert [item["filename"] for item in values] == ["one", "two"]
+    assert "patch" not in values[0]
     assert len(facet.raw_responses) == 2
     assert calls == [first, second]
 
