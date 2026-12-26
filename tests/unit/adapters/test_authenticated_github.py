@@ -633,8 +633,9 @@ def test_check_run_total_change_and_suite_shape_fail_closed() -> None:
 
     adapter, _ = _adapter(handler)
     try:
-        with pytest.raises(AcquisitionError, match="changed between pages"):
+        with pytest.raises(AcquisitionError, match="changed between pages") as raised:
             adapter.read_facet(TARGET, head_sha=HEAD, facet=EvidenceFacet.CHECK_RUNS)
+        assert raised.value.outcome is AcquisitionOutcome.CONCURRENT_CHANGE
     finally:
         adapter.close()
 

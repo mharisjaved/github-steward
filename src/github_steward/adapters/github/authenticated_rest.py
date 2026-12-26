@@ -702,7 +702,10 @@ class AuthenticatedGitHubEvidenceAdapter:
             body = _mapping(page.recorded.value, "check-runs response")
             page_total = _nonnegative(body.get("total_count"), "check-run total_count")
             if expected_total is not None and expected_total != page_total:
-                _reject("check-run total_count changed between pages")
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE,
+                    "check-run total_count changed between pages",
+                )
             expected_total = page_total
             values.extend(_list(body.get("check_runs"), "check_runs"))
             raw.append(page.recorded)

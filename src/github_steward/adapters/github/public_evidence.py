@@ -79,7 +79,10 @@ class PublicGitHubEvidenceAdapter:
                 f"{commit}/check-runs?filter=latest&per_page=100", check_runs
             )
             if len(totals) != 1:
-                _reject("check-run total_count changed between pages")
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE,
+                    "check-run total_count changed between pages",
+                )
             return RecordedFacet(values, raw, totals.pop())
         if facet is EvidenceFacet.CHECK_SUITE_COUNT:
             response = self._client.get(f"{commit}/check-suites")

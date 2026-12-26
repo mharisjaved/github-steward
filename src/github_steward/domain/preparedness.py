@@ -318,7 +318,8 @@ class CheckRunEvidence:
         if (
             self.started_at is not None
             and self.completed_at is not None
-            and self.completed_at < self.started_at
+            # Some services round the two times differently, by up to one second.
+            and self.completed_at < self.started_at - timedelta(seconds=1)
             # A skipped check never ran, and GitHub may end it before its start.
             and self.conclusion != "skipped"
         ):
@@ -985,12 +986,19 @@ def _reduce_checks(
             summary.append(item)
             continue
         # The start time decides which check is newest. When it cannot be trusted
-        # and the results differ, the order matters and stays in doubt.
+        # and the results differ, the order matters and stays in doubt. When all
+        # of them passed, the order does not matter.
+        all_passed = all(
+            generation.status == "completed"
+            and generation.conclusion in accepted_conclusions
+            for generation in generations
+        )
         results_differ = len({(g.status, g.conclusion) for g in generations}) > 1
         if len(generations) > 1 and any(
             generation.started_at is None
             or (
                 results_differ
+                and not all_passed
                 and generation.completed_at is not None
                 and generation.completed_at < generation.started_at
             )
@@ -1023,7 +1031,13 @@ def _reduce_checks(
                 item["outcome"] = PreparednessReasonCode.REQUIRED_CHECK_PENDING.value
         elif selected.status == "completed":
             if selected.conclusion in accepted_conclusions:
-                item["outcome"] = "SATISFIED"
+                # Another workflow may use the same name, and GitHub does not say
+                # whether the newer check replaces the older one.
+                if all_passed:
+                    item["outcome"] = "SATISFIED"
+                else:
+                    ambiguous = True
+                    item["outcome"] = PreparednessReasonCode.CHECK_AMBIGUITY.value
             elif selected.conclusion in (
                 RECOGNIZED_SUCCESS_LIKE_CHECK_CONCLUSIONS
                 | _KNOWN_UNSUCCESSFUL_CHECK_CONCLUSIONS

@@ -390,7 +390,8 @@ class NormalizedCheckRun:
         if (
             self.started_at is not None
             and self.completed_at is not None
-            and self.completed_at < self.started_at
+            # Some services round the two times differently, by up to one second.
+            and self.completed_at < self.started_at - timedelta(seconds=1)
             # A skipped check never ran, and GitHub may end it before its start.
             and self.conclusion != "skipped"
         ):

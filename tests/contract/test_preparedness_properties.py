@@ -29,6 +29,7 @@ from github_steward.application.preparedness import (
 )
 from github_steward.domain.acquisition import (
     MAX_CHECK_SUITES,
+    MAX_COMMITS,
     MAX_FILES,
     MAX_PAGES,
     MAX_RESPONSE_BYTES,
@@ -305,14 +306,14 @@ def test_check_remote_timing_cannot_reverse_in_constructor_or_coherent_mapping()
     with pytest.raises(EvidenceNormalizationError, match="must not precede"):
         _check(
             started_at=NOW,
-            completed_at=NOW - timedelta(microseconds=1),
+            completed_at=NOW - timedelta(seconds=1, microseconds=1),
         )
 
     mapping = _view().as_mapping()
     facets = cast(dict[str, object], mapping["facets"])
     checks = cast(list[dict[str, object]], facets["check_runs"])
     checks[0]["started_at"] = "2026-08-11T12:00:00.000000Z"
-    checks[0]["completed_at"] = "2026-08-11T11:59:59.999999Z"
+    checks[0]["completed_at"] = "2026-08-11T11:59:58.999999Z"
     with pytest.raises(EvidenceNormalizationError, match="must not precede"):
         CoherentAnalysisView.from_mapping(mapping)
 
@@ -2097,11 +2098,38 @@ def test_malformed_duplicate_requested_reviewer_identity_fails_closed() -> None:
     assert raised.value.reason is PreparednessReasonCode.REQUESTED_REVIEWER_AMBIGUITY
 
 
-def test_anchor_count_mismatch_is_precise_uncertainty() -> None:
+@pytest.mark.parametrize(
+    ("field", "limit"), [("changed_files", MAX_FILES), ("commits", MAX_COMMITS)]
+)
+def test_a_pull_request_too_large_to_read_stops_after_one_request(
+    field: str, limit: int
+) -> None:
+    fake = _coherent_fake(anchors=[_coherent_anchor() | {field: limit + 1}])
+    with pytest.raises(CoherentAcquisitionFailure) as raised:
+        _coherent_service(fake, CoherentFakeClock(COHERENT_NOW)).acquire(
+            COHERENT_TARGET
+        )
+    assert raised.value.reason is PreparednessReasonCode.EVIDENCE_CAP_EXCEEDED
+    assert fake.calls == ["anchor"]
+
+
+@pytest.mark.parametrize("field", ["changed_files", "commits"])
+def test_anchor_count_mismatch_gets_one_new_attempt(field: str) -> None:
+    moved = _coherent_anchor() | {field: 2}
     fake = _coherent_fake(
-        anchors=[_coherent_anchor(), _coherent_anchor(), _coherent_anchor()]
+        anchors=[moved, _coherent_anchor(), _coherent_anchor(), _coherent_anchor()],
+        passes=3,
     )
-    fake.anchors[0]["changed_files"] = 2
+    result = _coherent_service(fake, CoherentFakeClock(COHERENT_NOW)).acquire(
+        COHERENT_TARGET
+    )
+    assert result.attempts == 2
+
+
+@pytest.mark.parametrize("field", ["changed_files", "commits"])
+def test_repeated_anchor_count_mismatch_is_precise_uncertainty(field: str) -> None:
+    moved = _coherent_anchor() | {field: 2}
+    fake = _coherent_fake(anchors=[moved, dict(moved)])
     with pytest.raises(CoherentAcquisitionFailure) as raised:
         _coherent_service(fake, CoherentFakeClock(COHERENT_NOW)).acquire(
             COHERENT_TARGET
@@ -2130,10 +2158,6 @@ def test_anchor_count_mismatch_is_precise_uncertainty() -> None:
         (
             AcquisitionOutcome.INCOMPLETE_ACQUISITION,
             PreparednessReasonCode.EVIDENCE_INCOMPLETE,
-        ),
-        (
-            AcquisitionOutcome.CONCURRENT_CHANGE,
-            PreparednessReasonCode.EVIDENCE_UNSTABLE,
         ),
         (AcquisitionOutcome.NOT_FOUND, PreparednessReasonCode.EVIDENCE_ROUTE_FAILURE),
         (
@@ -2177,6 +2201,18 @@ def test_classified_acquisition_failures_do_not_retry_or_seal(
     assert clock.calls == 0
 
 
+def test_a_change_between_pages_is_tried_twice_and_never_sealed() -> None:
+    evidence = CoherentFailingEvidence(AcquisitionOutcome.CONCURRENT_CHANGE)
+    clock = CoherentFakeClock(COHERENT_NOW)
+
+    with pytest.raises(CoherentAcquisitionFailure) as raised:
+        _coherent_service(evidence, clock).acquire(COHERENT_TARGET)
+
+    assert raised.value.reason is PreparednessReasonCode.EVIDENCE_UNSTABLE
+    assert evidence.anchor_calls == 2
+    assert clock.calls == 0
+
+
 def test_internal_semantic_inventory_guard_prevents_sealing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2193,21 +2229,6 @@ def test_internal_semantic_inventory_guard_prevents_sealing(
 
     assert clock.calls == 1
     assert fake.calls.count("anchor") == 3
-
-
-def test_anchor_commit_count_mismatch_is_precise_uncertainty() -> None:
-    anchor = _coherent_anchor()
-    anchor["commits"] = 2
-    fake = _coherent_fake(anchors=[anchor, _coherent_anchor(), _coherent_anchor()])
-
-    with pytest.raises(CoherentAcquisitionFailure) as raised:
-        _coherent_service(fake, CoherentFakeClock(COHERENT_NOW)).acquire(
-            COHERENT_TARGET
-        )
-
-    assert (
-        raised.value.reason is PreparednessReasonCode.EVIDENCE_TOTAL_COUNT_INCONSISTENT
-    )
 
 
 def test_exact_response_byte_ceiling_is_accepted() -> None:
