@@ -33,16 +33,21 @@ the commit that was judged, and whether it was saved.
    passed. If the newest passed and an older one did not, the answer is `cannot tell`:
    GitHub does not say whether the newer one replaces it. In 70 real pull requests, 18 had
    shared names and none was in this situation.
+   A workflow on GitHub that never started a job shows no check. It counts too: waiting
+   for approval or not started, and failed before its first check, are `not ready`;
+   cancelled is `cannot tell`, because GitHub does not say whether another run replaced
+   it. Empty entries of other apps do not count: many stay on every commit forever.
    If nothing is named and nothing reported, the answer is `cannot tell`: no failure is
    not the same as a pass.
 6. A dismissed review no longer counts for its reviewer.
 7. An answer is saved together with the facts and rules it came from. A failed reading is
    not saved.
 8. Exit code 0 means an answer was reached and saved, 2 means wrong arguments, and 1 is any
-   other failure.
-9. When GitHub's request limit is used up, the output says when to try again.
-10. The database is reached before the first GitHub request, so a wrong setting does not
-    use up requests.
+   other failure. The same requirement given twice counts once.
+9. When a request limit of GitHub is reached, the output says when to try again: after the
+   wait that GitHub names, or when the hourly limit starts anew.
+10. The database and its tables are looked at before the first GitHub request, so a wrong
+    setting does not use up requests.
 
 ## Not included
 
@@ -55,6 +60,7 @@ checks a repository requires. GitHub does not show that to anonymous readers.
 | --- | --- |
 | 1, 3 to 10 (7 also in `tests/contract/test_preparedness_properties.py`) | `tests/integration/postgres/test_check_public_pr.py`, `tests/unit/domain/test_preparedness.py` |
 | 2 | `tests/contract/test_preparedness_properties.py`, and "a change during reading" in the first file |
+| 5, 8 and 9, the faults of the first self-check | `tests/unit/test_first_self_check.py` |
 | Real data shapes | `tests/unit/adapters/test_public_evidence.py` |
 | Real use | Three public pull requests with a known state. Results below |
 
@@ -71,8 +77,12 @@ On 2026-12-26, compared by hand with what GitHub shows for the same pull request
 | The same way, after rule 5 was changed | `cli/cli` 15453, where nothing had reported | `cannot tell`; it was `ready` before |
 | The same way, after the last fixes | 19, each from another project, the two renamed ones under their new names | 8 `ready`, 10 `not ready`, 1 `cannot tell` (nothing had reported); all agree with GitHub's own summary |
 | Found on the way | `Kludex/starlette` 3842 | `cannot tell`, wrongly: a passed check ended one second before it started. In about 70 pull requests, 5 had such a check that was not skipped, always by exactly one second. Now accepted up to one second |
+| The version before and after the change for workflows without checks | 8 open ones, each from another project | 4 answers changed, listed in [the finding](../findings/0001-first-self-check.md); the other 4 stayed the same |
 
 ## Known gaps
+
+A workflow without checks is not named in the answer, and a cancelled one gives
+`cannot tell` even when a newer run of it passed. Both need one more kind of request.
 
 If one check changes its state while a list of more than 100 checks is being read, so that
 two pages contradict each other, the answer is `cannot tell` at once, without a second try.

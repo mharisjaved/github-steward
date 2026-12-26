@@ -34,6 +34,7 @@ def _run(
     pulls: tuple[tuple[int, str], ...] = ((12, SHA),),
     answer: str = READY,
     steward_code: int = 0,
+    newest: str = SHA,
 ) -> Outcome:
     fakes = tmp_path / "bin"
     fakes.mkdir()
@@ -44,7 +45,10 @@ def _run(
     )
     (tmp_path / "answer.json").write_text(answer)
     for name, action in {
-        "gh": f"cat '{tmp_path}/pulls.json'",
+        "gh": (
+            f"case \"$*\" in *pulls/*) echo '{newest}'; [[ -n '{newest}' ]];; "
+            f"*) cat '{tmp_path}/pulls.json';; esac"
+        ),
         "uv": (
             'printf REPORT >"${@: -1}"; '
             f"cat '{tmp_path}/answer.json'; exit {steward_code}"
@@ -154,6 +158,23 @@ def test_a_commit_pushed_during_the_check_is_not_reported(tmp_path: Path) -> Non
         assert ("REPORT" in done.summary) is reported
         assert (done.answers != "") is reported
         assert ("newer commit" in done.summary) is not reported
+
+
+@pytest.mark.parametrize(
+    ("newest", "reported"), [(SHA, True), ("b" * 40, False), ("", True)]
+)
+def test_a_failed_reading_is_checked_for_a_newer_commit(
+    tmp_path: Path, newest: str, reported: bool
+) -> None:
+    # Without a commit in the answer, GitHub is asked. If that fails too ("" here),
+    # "cannot tell" stays, because nothing shows a newer commit.
+    done = _run(
+        tmp_path, answer='{"answer":"cannot tell"}', steward_code=1, newest=newest
+    )
+    assert done.code == 0
+    assert ("REPORT" in done.summary) is reported
+    assert (done.answers != "") is reported
+    assert ("newer commit" in done.summary) is not reported
 
 
 def test_nothing_from_the_answer_and_no_key_reaches_the_log(tmp_path: Path) -> None:

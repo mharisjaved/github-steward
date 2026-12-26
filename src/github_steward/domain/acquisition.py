@@ -601,6 +601,83 @@ class PullRequestAnchor:
         )
 
 
+@dataclass(frozen=True, slots=True, order=True)
+class SilentWorkflow:
+    """A workflow run on GitHub that shows no check: it never started any job."""
+
+    suite_id: int
+    status: str
+    conclusion: str | None
+    updated_at: datetime
+
+    def __post_init__(self) -> None:
+        _positive(self.suite_id, "suite_id")
+        _text(self.status, "workflow status")
+        if self.conclusion is not None:
+            _text(self.conclusion, "workflow conclusion")
+        _utc(self.updated_at, "workflow updated_at")
+        if (self.status == "completed") != (self.conclusion is not None):
+            raise EvidenceNormalizationError(
+                "a workflow has a conclusion exactly when it is completed"
+            )
+
+    def as_mapping(self) -> dict[str, object]:
+        return {
+            "suite_id": self.suite_id,
+            "status": self.status,
+            "conclusion": self.conclusion,
+            "updated_at": _timestamp(self.updated_at),
+        }
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, object]) -> Self:
+        _keys(
+            value, {"suite_id", "status", "conclusion", "updated_at"}, "silent workflow"
+        )
+        conclusion = value["conclusion"]
+        return cls(
+            _positive(value["suite_id"], "suite_id"),
+            _text(value["status"], "workflow status"),
+            None if conclusion is None else _text(conclusion, "workflow conclusion"),
+            _parse_timestamp(value["updated_at"], "workflow updated_at"),
+        )
+
+
+def check_suite_facts(
+    count: int, silent: Sequence[SilentWorkflow]
+) -> int | dict[str, object]:
+    """Say it as a plain count when no workflow was silent, as older records do."""
+
+    if not silent:
+        return count
+    return {
+        "total_count": count,
+        "silent_workflows": [item.as_mapping() for item in silent],
+    }
+
+
+def parse_check_suite_facts(
+    value: object,
+) -> tuple[int, tuple[SilentWorkflow, ...]]:
+    if not isinstance(value, Mapping):
+        return _nonnegative(value, "check_suite_count"), ()
+    facts = _object(value, "check suites")
+    _keys(facts, {"total_count", "silent_workflows"}, "check suites")
+    return (
+        _nonnegative(facts["total_count"], "check_suite_count"),
+        normalize_silent_workflows(
+            SilentWorkflow.from_mapping(_object(item, "silent workflow"))
+            for item in _list(facts["silent_workflows"], "silent workflows")
+        ),
+    )
+
+
+def normalize_silent_workflows(
+    workflows: Iterable[SilentWorkflow],
+) -> tuple[SilentWorkflow, ...]:
+    return tuple(sorted(_unique_immutable(workflows, "suite_id", "silent workflow")))
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class CoherentAnalysisView:
     analysis_view_id: str
@@ -611,6 +688,7 @@ class CoherentAnalysisView:
     commits_digest: str
     requested_reviewers: RequestedReviewers
     check_suite_count: int
+    silent_workflows: tuple[SilentWorkflow, ...]
     check_runs: tuple[NormalizedCheckRun, ...]
     commit_statuses: tuple[NormalizedCommitStatus, ...]
     reviews: tuple[NormalizedReview, ...]
@@ -640,6 +718,7 @@ class CoherentAnalysisView:
         | Iterable[tuple[str, Sequence[str]]],
         semantic_digest_inventory: Mapping[str, str] | Iterable[tuple[str, str]],
         digest_algorithm: str = DIGEST_FORMAT,
+        silent_workflows: Iterable[SilentWorkflow] = (),
     ) -> None:
         _text(analysis_view_id, "analysis_view_id")
         if not isinstance(anchor, PullRequestAnchor):
@@ -704,6 +783,9 @@ class CoherentAnalysisView:
         object.__setattr__(self, "commits_digest", commits_digest)
         object.__setattr__(self, "requested_reviewers", requested_reviewers)
         object.__setattr__(self, "check_suite_count", check_suite_count)
+        object.__setattr__(
+            self, "silent_workflows", normalize_silent_workflows(silent_workflows)
+        )
         object.__setattr__(self, "check_runs", checks)
         object.__setattr__(self, "commit_statuses", statuses)
         object.__setattr__(self, "reviews", normalized_reviews)
@@ -717,6 +799,10 @@ class CoherentAnalysisView:
         )
         object.__setattr__(self, "digest_algorithm", digest_algorithm)
 
+    @property
+    def check_suite_facts(self) -> int | dict[str, object]:
+        return check_suite_facts(self.check_suite_count, self.silent_workflows)
+
     def as_mapping(self) -> dict[str, object]:
         return {
             "schema": "github-steward/coherent-analysis-view/v1",
@@ -728,7 +814,7 @@ class CoherentAnalysisView:
                 "commits": [item.as_mapping() for item in self.commits],
                 "reviews": [item.as_mapping() for item in self.reviews],
                 "requested_reviewers": self.requested_reviewers.as_mapping(),
-                "check_suite_count": self.check_suite_count,
+                "check_suite_count": self.check_suite_facts,
                 "check_runs": [item.as_mapping() for item in self.check_runs],
                 "commit_statuses": [item.as_mapping() for item in self.commit_statuses],
             },
@@ -781,6 +867,7 @@ class CoherentAnalysisView:
         semantic_inventory = _object(
             value["semantic_digest_inventory"], "semantic inventory"
         )
+        suite_count, silent = parse_check_suite_facts(facets["check_suite_count"])
         return cls(
             analysis_view_id=_text(value["analysis_view_id"], "analysis_view_id"),
             anchor=PullRequestAnchor.from_mapping(_object(value["anchor"], "anchor")),
@@ -797,9 +884,8 @@ class CoherentAnalysisView:
             requested_reviewers=RequestedReviewers.from_mapping(
                 _object(facets["requested_reviewers"], "requested reviewers")
             ),
-            check_suite_count=_nonnegative(
-                facets["check_suite_count"], "check_suite_count"
-            ),
+            check_suite_count=suite_count,
+            silent_workflows=silent,
             check_runs=(
                 NormalizedCheckRun.from_mapping(_object(item, "check run"))
                 for item in _list(facets["check_runs"], "check runs")
@@ -982,8 +1068,38 @@ def compare_source_order(
             anchor_relation,
         ),
         _compare_count(current.check_suite_count, candidate.check_suite_count),
+        *_compare_silent_workflows(current, candidate),
     ]
     return _aggregate(relations)
+
+
+def _compare_silent_workflows(
+    current: CoherentAnalysisView, candidate: CoherentAnalysisView
+) -> list[_FacetOrder]:
+    before = {item.suite_id: item for item in current.silent_workflows}
+    after = {item.suite_id: item for item in candidate.silent_workflows}
+    relations: list[_FacetOrder] = []
+    for identifier in before.keys() & after.keys():
+        old, new = before[identifier], after[identifier]
+        if old == new:
+            continue
+        if old.updated_at == new.updated_at:
+            relations.append(_FacetOrder.INCOMPARABLE)
+        else:
+            relations.append(
+                _FacetOrder.ADVANCE
+                if new.updated_at > old.updated_at
+                else _FacetOrder.REGRESS
+            )
+    # A workflow joins or leaves the list when it is created or its first job starts.
+    # Then the number of suites or the checks changed too, and they give the order.
+    if (
+        before.keys() != after.keys()
+        and current.check_suite_count == candidate.check_suite_count
+        and current.check_runs == candidate.check_runs
+    ):
+        relations.append(_FacetOrder.INCOMPARABLE)
+    return relations
 
 
 def _compare_anchor(

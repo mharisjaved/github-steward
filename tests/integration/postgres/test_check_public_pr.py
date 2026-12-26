@@ -11,7 +11,14 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
-from tests.github_wire import HEAD, FakeGitHub, check_run, commit_status, review
+from tests.github_wire import (
+    HEAD,
+    FakeGitHub,
+    check_run,
+    check_suite,
+    commit_status,
+    review,
+)
 
 from github_steward import cli
 from github_steward.adapters.github.public_rest import PublicGitHubRestClient
@@ -203,6 +210,35 @@ def test_a_check_that_finishes_later_turns_the_answer_to_ready(
     assert (output["answer"], output["reasons"]) == ("ready", [])
 
 
+def test_a_workflow_that_gets_its_approval_turns_the_answer_to_ready(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.suites.append(check_suite(2, "completed", "action_required"))
+    _, output, _ = run()
+    assert _codes(output) == ["WORKFLOW_NOT_STARTED"]
+    # The same suite moves on before its first check exists.
+    later = "2026-12-26T10:02:00Z"
+    github.suites[-1] = check_suite(2, "queued", updated_at=later)
+    _, output, _ = run()
+    assert _codes(output) == ["WORKFLOW_NOT_STARTED"]
+    github.suites[-1] = check_suite(2, "completed", "success", runs=1)
+    github.set_runs(check_run(1, "lint"), check_run(2, "tests"))
+    _, output, _ = run()
+    assert (output["answer"], output["reasons"]) == ("ready", [])
+
+
+def test_an_older_look_at_a_silent_workflow_cannot_replace_a_newer_one(
+    run: Run, github: FakeGitHub
+) -> None:
+    newer = check_suite(
+        2, "completed", "startup_failure", updated_at="2026-12-26T10:02:00Z"
+    )
+    github.suites.append(newer)
+    assert run()[1]["answer"] == "not ready"
+    github.suites[-1] = check_suite(2, "queued")
+    assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
+
+
 def test_a_dismissed_objection_no_longer_blocks(run: Run, github: FakeGitHub) -> None:
     github.reviews = [review(1, 5, "CHANGES_REQUESTED")]
     _, output, _ = run()
@@ -392,6 +428,24 @@ def test_database_trouble_is_reported_before_any_request_and_hides_the_url(
     code, output, error = run()
     assert (code, output) == (1, {"outcome": "PERSISTENCE_FAILURE"})
     assert "hidden-value" not in error
+    assert github.requests == []
+
+
+def test_a_database_without_tables_costs_no_request(
+    run: Run,
+    github: FakeGitHub,
+    postgres_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = sa.make_url(postgres_database_url).update_query_dict(
+        {"options": "-csearch_path=nowhere"}
+    )
+    monkeypatch.setenv(
+        "GITHUB_STEWARD_DATABASE_URL", url.render_as_string(hide_password=False)
+    )
+    code, output, error = run()
+    assert (code, output) == (1, {"outcome": "PERSISTENCE_FAILURE"})
+    assert "alembic upgrade head" in error
     assert github.requests == []
 
 

@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import NoReturn, cast
 
-from github_steward.adapters.github.wire_format import file_items, status_items
+from github_steward.adapters.github.wire_format import (
+    file_items,
+    silent_workflows,
+    status_items,
+)
 from github_steward.domain.acquisition import (
     AcquisitionError,
     AcquisitionOutcome,
@@ -74,27 +78,28 @@ class PublicGitHubEvidenceAdapter:
             )
             return RecordedFacet(status_items(values, head_sha=head_sha), raw)
         if facet is EvidenceFacet.CHECK_RUNS:
-            totals: set[int] = set()
-
-            def check_runs(value: object) -> list[object]:
-                body = _object(value, "check runs")
-                totals.add(_count(body.get("total_count"), "check-run total_count"))
-                return _array(body.get("check_runs"), "check runs")
-
-            values, raw = self._pages(
-                f"{commit}/check-runs?filter=latest&per_page=100", check_runs
+            return RecordedFacet(
+                *self._counted(
+                    f"{commit}/check-runs?filter=latest&per_page=100", "check_runs"
+                )
             )
-            if len(totals) != 1:
+        if facet is EvidenceFacet.CHECK_SUITE_COUNT:
+            suites, raw, total = self._counted(
+                f"{commit}/check-suites?per_page=100", "check_suites"
+            )
+            if len(suites) != total:
                 raise AcquisitionError(
                     AcquisitionOutcome.CONCURRENT_CHANGE,
-                    "check-run total_count changed between pages",
+                    "check-suite total_count did not match its items",
                 )
-            return RecordedFacet(values, raw, totals.pop())
-        if facet is EvidenceFacet.CHECK_SUITE_COUNT:
-            response = self._client.get(f"{commit}/check-suites")
-            body = _object(response.value, "check suites")
-            total = _count(body.get("total_count"), "check-suite total_count")
-            return RecordedFacet(total, (_recorded(response),), total)
+            return RecordedFacet(
+                {
+                    "total_count": total,
+                    "silent_workflows": silent_workflows(suites, head_sha=head_sha),
+                },
+                raw,
+                total,
+            )
         if facet is EvidenceFacet.REQUESTED_REVIEWERS:
             response = self._client.get(f"{_pull(target)}/requested_reviewers")
             body = _object(response.value, "requested reviewers")
@@ -106,6 +111,26 @@ class PublicGitHubEvidenceAdapter:
                 (_recorded(response),),
             )
         raise RuntimeError("evidence facet inventory was incomplete")
+
+    def _counted(
+        self, path: str, name: str
+    ) -> tuple[list[object], tuple[RecordedGitHubResponse, ...], int]:
+        """Read a list that states its own length on every page."""
+
+        totals: set[int] = set()
+
+        def items(value: object) -> list[object]:
+            body = _object(value, name)
+            totals.add(_count(body.get("total_count"), f"{name} total_count"))
+            return _array(body.get(name), name)
+
+        values, raw = self._pages(path, items)
+        if len(totals) != 1:
+            raise AcquisitionError(
+                AcquisitionOutcome.CONCURRENT_CHANGE,
+                f"{name} total_count changed between pages",
+            )
+        return values, raw, totals.pop()
 
     def _pages(
         self, path: str, items: Callable[[object], list[object]]

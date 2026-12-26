@@ -15,8 +15,8 @@ read, and it is then rewritten to the project's own named route.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from typing import Final, cast
+from collections.abc import Mapping, Sequence
+from typing import Final, NoReturn, cast
 
 import httpx
 
@@ -26,6 +26,7 @@ from github_steward.domain.runtime import RateLimitHeaders
 _ORIGIN: Final = "https://api.github.com"
 _NUMERIC_PREFIX: Final = f"{_ORIGIN}/repositories/"
 _STATUS_SUFFIX: Final = re.compile(r"/commits/([0-9a-f]{40})/statuses\Z")
+GITHUB_ACTIONS_APP_ID: Final = 15368
 _DIGITS: Final = re.compile(r"[0-9]+\Z")
 _FILE_FIELDS: Final = (
     "sha",
@@ -114,3 +115,37 @@ def rate_limit_headers(response: httpx.Response) -> RateLimitHeaders:
         resource=response.headers.get("x-ratelimit-resource"),
         retry_after_seconds=integer("retry-after"),
     )
+
+
+def silent_workflows(suites: Sequence[object], *, head_sha: str) -> list[object]:
+    """Keep GitHub's own workflow runs that show no check at all.
+
+    A workflow that failed to start or waits for approval appears only here. Other
+    apps are left out: many leave an empty suite waiting forever on every commit.
+    """
+
+    kept: list[object] = []
+    for suite in suites:
+        if not isinstance(suite, Mapping):
+            _malformed("check suite was not a JSON object")
+        app = suite.get("app")
+        if suite.get("head_sha") != head_sha:
+            _malformed("check suite belonged to another commit")
+        if (
+            isinstance(app, Mapping)
+            and app.get("id") == GITHUB_ACTIONS_APP_ID
+            and suite.get("latest_check_runs_count") == 0
+        ):
+            kept.append(
+                {
+                    "suite_id": suite.get("id"),
+                    "status": suite.get("status"),
+                    "conclusion": suite.get("conclusion"),
+                    "updated_at": suite.get("updated_at"),
+                }
+            )
+    return kept
+
+
+def _malformed(message: str) -> NoReturn:
+    raise AcquisitionError(AcquisitionOutcome.MALFORMED_RESPONSE, message)

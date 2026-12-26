@@ -46,6 +46,11 @@ class FakeGitHub:
         self.commits: list[object] = [{"sha": HEAD, "commit": {"message": "x"}}]
         self.reviews: list[object] = []
         self.runs: list[object] = [_run(1, "lint")]
+        # Many installed apps leave an empty suite waiting forever on every commit.
+        self.suites: list[object] = [
+            check_suite(1, "completed", "success", runs=1),
+            *(check_suite(100 + index, app_id=254) for index in range(30)),
+        ]
         self.statuses: list[object] = [_status(1, "docs", "success")]
         self.link_repository_id = repository_id
 
@@ -72,18 +77,12 @@ class FakeGitHub:
             return _json(self.pull)
         if path == f"{pull}/requested_reviewers":
             return _json({"users": [{"id": 9, "login": "reviewer"}], "teams": []})
-        if path == f"{commit}/check-suites":
-            # More suites than one page: GitHub adds a Link although only the
-            # total is needed.
-            return _json(
-                {"total_count": 31, "check_suites": [{}] * 30},
-                f"<{self._numeric(path)}?page=2>",
-            )
         lists = {
             f"{pull}/files": self.files,
             f"{pull}/commits": self.commits,
             f"{pull}/reviews": self.reviews,
             f"{commit}/check-runs": self.runs,
+            f"{commit}/check-suites": self.suites,
             f"{commit}/statuses": self.statuses,
         }
         if path not in lists:
@@ -93,6 +92,8 @@ class FakeGitHub:
         body: object = items[(page - 1) * 100 : page * 100]
         if path.endswith("/check-runs"):
             body = {"total_count": len(items), "check_runs": body}
+        if path.endswith("/check-suites"):
+            body = {"total_count": len(items), "check_suites": body}
         link = None
         if page * 100 < len(items):
             invariant = query.split("&page=")[0]
@@ -111,6 +112,29 @@ def _json(value: object, next_link: str | None = None) -> httpx.Response:
     if next_link is not None:
         headers["Link"] = f'{next_link}; rel="next"'
     return httpx.Response(200, content=json.dumps(value).encode(), headers=headers)
+
+
+def check_suite(
+    suite_id: int,
+    status: str = "queued",
+    conclusion: str | None = None,
+    *,
+    app_id: int = 15368,
+    runs: int = 0,
+    updated_at: str = "2026-12-26T09:59:00Z",
+    head_sha: str = HEAD,
+) -> dict[str, object]:
+    """One suite. For GitHub's own app (15368) it stands for one workflow run."""
+
+    return {
+        "id": suite_id,
+        "head_sha": head_sha,
+        "status": status,
+        "conclusion": conclusion,
+        "app": {"id": app_id, "slug": "an-app"},
+        "latest_check_runs_count": runs,
+        "updated_at": updated_at,
+    }
 
 
 def _file(index: int) -> dict[str, object]:

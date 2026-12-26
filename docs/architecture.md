@@ -77,7 +77,7 @@ sequenceDiagram
     end
 ```
 
-The seven kinds: files, commits, reviews, requested reviewers, check suite count, check
+The seven kinds: files, commits, reviews, requested reviewers, check suites, check
 runs and commit statuses. With one page each, that is 3 + 2 × 7 = 17 requests.
 [Why twice?](decisions/0002-read-everything-twice.md)
 

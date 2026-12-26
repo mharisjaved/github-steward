@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final, cast
 from uuid import UUID, uuid5
 
@@ -28,6 +28,7 @@ from github_steward.domain.preparedness import (
     RequiredCheck,
     RequiredStatus,
 )
+from github_steward.ports.clock import Clock
 from github_steward.ports.github import CoherentAcquisitionFailure
 from github_steward.ports.persistence import (
     PreparednessProfileId,
@@ -55,7 +56,7 @@ REASON_MEANINGS: Final[Mapping[PreparednessReasonCode, str]] = {
     _R.EVIDENCE_STALE: "the evidence is too old",
     _R.EVIDENCE_CLOCK_ANOMALY: "the evidence time does not make sense",
     _R.EVIDENCE_PERMISSION_DENIED: "GitHub refused access",
-    _R.EVIDENCE_RATE_LIMITED: "GitHub's hourly request limit is used up",
+    _R.EVIDENCE_RATE_LIMITED: "GitHub's request limit is reached",
     _R.EVIDENCE_CAP_EXCEEDED: "the pull request is larger than the supported size",
     _R.EVIDENCE_ROUTE_FAILURE: "no public pull request was found under this name",
     _R.EVIDENCE_MALFORMED_RESPONSE: "GitHub's answer had an unexpected shape",
@@ -71,6 +72,10 @@ REASON_MEANINGS: Final[Mapping[PreparednessReasonCode, str]] = {
     _R.PROFILE_REPOSITORY_MISMATCH: "the rules belong to another repository",
     _R.PROFILE_NOT_APPLICABLE: "the rules were not in force at that time",
     _R.CHECK_AMBIGUITY: "a check's result cannot be read one way only",
+    _R.WORKFLOW_AMBIGUITY: (
+        "a workflow was cancelled before any check started, and GitHub does not say "
+        "whether another run replaced it"
+    ),
     _R.STATUS_AMBIGUITY: "a commit status cannot be read one way only",
     _R.REVIEW_AMBIGUITY: "a review's effect cannot be read one way only",
     _R.REQUESTED_REVIEWER_AMBIGUITY: "the requested reviewers are unclear",
@@ -80,6 +85,8 @@ REASON_MEANINGS: Final[Mapping[PreparednessReasonCode, str]] = {
     _R.REQUIRED_CHECK_MISSING: "a required check has not reported",
     _R.REQUIRED_CHECK_PENDING: "a required check is still running",
     _R.REQUIRED_CHECK_UNSUCCESSFUL: "a required check did not pass",
+    _R.WORKFLOW_NOT_STARTED: "a workflow has not started or waits for approval",
+    _R.WORKFLOW_FAILED_TO_START: "a workflow failed before any check started",
     _R.REQUIRED_STATUS_MISSING: "a required commit status has not reported",
     _R.REQUIRED_STATUS_PENDING: "a required commit status is pending",
     _R.REQUIRED_STATUS_FAILURE: "a required commit status failed",
@@ -156,7 +163,9 @@ class PublicPullRequestAssessmentService:
         pipeline: DeterministicPreparednessPipeline,
         unit_of_work_factory: UnitOfWorkFactory,
         envelope_factory: EnvelopeFactory,
+        clock: Clock,
     ) -> None:
+        self._clock = clock
         self._pipeline = pipeline
         self._unit_of_work_factory = unit_of_work_factory
         self._envelope_factory = envelope_factory
@@ -178,7 +187,7 @@ class PublicPullRequestAssessmentService:
                 rules,
                 failure=exc.reason,
                 failure_detail=str(exc),
-                retry_at=_retry_at(exc),
+                retry_at=_retry_at(exc, self._clock.now()),
             )
         except CanonicalizationError:
             return PublicAssessmentResult(
@@ -188,18 +197,18 @@ class PublicPullRequestAssessmentService:
             )
         view = acquired.view
         if not named:
-            required_checks = tuple(
-                {
-                    RequiredCheck(run.producer_app_id, run.check_name)
-                    for run in view.check_runs
-                }
-            )
-            required_statuses = tuple(
-                {
-                    status.context.casefold(): RequiredStatus(status.context)
-                    for status in view.commit_statuses
-                }.values()
-            )
+            required_checks = [
+                RequiredCheck(run.producer_app_id, run.check_name)
+                for run in view.check_runs
+            ]
+            required_statuses = [
+                RequiredStatus(status.context) for status in view.commit_statuses
+            ]
+        # Naming the same requirement twice is not a mistake worth refusing.
+        required_checks = tuple(set(required_checks))
+        required_statuses = tuple(
+            {status.context_key: status for status in required_statuses}.values()
+        )
         anchor = view.anchor
         with self._unit_of_work_factory() as unit:
             outcome = self._pipeline.persist_acquired(
@@ -215,7 +224,7 @@ class PublicPullRequestAssessmentService:
                     base_sha=anchor.base_sha,
                 ),
                 profile_reference=self._save_rules(
-                    unit, view, required_checks, required_statuses
+                    unit, view, required_checks, required_statuses, named=named
                 ),
             )
             unit.commit()
@@ -232,6 +241,8 @@ class PublicPullRequestAssessmentService:
         view: CoherentAnalysisView,
         checks: Sequence[RequiredCheck],
         statuses: Sequence[RequiredStatus],
+        *,
+        named: bool,
     ) -> ProfileReference:
         """Save the exact rules once; equal rules always get the same identity."""
 
@@ -250,6 +261,7 @@ class PublicPullRequestAssessmentService:
                     1, Digest(value=view.acquisition_configuration_digest)
                 ),
                 effective_from=PROFILE_EFFECTIVE_FROM,
+                count_silent_workflows=not named,
             )
 
         rules = self._envelope_factory(build(PROFILE_NAMESPACE).as_mapping()).digest
@@ -280,24 +292,27 @@ def public_configuration_digest(
 
     return envelope_factory(
         {
-            "schema": "github-steward/public-acquisition-configuration/v1",
+            # v2 also looks for workflows that show no check.
+            "schema": "github-steward/public-acquisition-configuration/v2",
             "access": "token" if signed_in else "anonymous",
             "api_version": API_VERSION,
         }
     ).digest
 
 
-def _retry_at(exc: CoherentAcquisitionFailure) -> datetime | None:
-    if (
-        exc.reason is not PreparednessReasonCode.EVIDENCE_RATE_LIMITED
-        or exc.rate_limits is None
-        or exc.rate_limits.reset_epoch is None
-    ):
+def _retry_at(exc: CoherentAcquisitionFailure, now: datetime) -> datetime | None:
+    limits = exc.rate_limits
+    if exc.reason is not PreparednessReasonCode.EVIDENCE_RATE_LIMITED or limits is None:
         return None
     try:
-        return datetime.fromtimestamp(exc.rate_limits.reset_epoch, UTC)
+        # GitHub's short limit names a wait; only the hourly one is over at the reset.
+        if limits.retry_after_seconds is not None and limits.remaining != 0:
+            return now + timedelta(seconds=limits.retry_after_seconds)
+        if limits.reset_epoch is not None:
+            return datetime.fromtimestamp(limits.reset_epoch, UTC)
     except (OverflowError, ValueError, OSError):
-        return None
+        pass
+    return None
 
 
 def _outcomes(value: object, name: str) -> list[dict[str, object]]:

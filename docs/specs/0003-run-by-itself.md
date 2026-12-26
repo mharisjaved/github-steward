@@ -34,7 +34,8 @@ has it.
    building blocks that fetch Steward and its tools may use it at `github.com`.
 4. It runs Steward's own code. Code from the pull request is never downloaded or run.
 5. If the pull request gets a newer commit before or during the check, it says so and gives
-   no answer: the tests of the newer commit start their own run.
+   no answer: the tests of the newer commit start their own run. When the facts did not hold
+   still, it asks GitHub once more whether a newer commit was the reason.
 6. Names written by others, such as check and branch names, are shown as plain text. They
    cannot add links, headings or another answer to the report. They are not written to the
    log, because GitHub obeys commands that it finds there.
@@ -85,6 +86,11 @@ that nothing was judged.
   not start either.
 - It looks once, when the named workflows finish. A slower check from elsewhere shows as
   still running, and a later review does not start a new look. Start it by hand then.
+
+- On a pull request *from* the default branch into another one, Steward's own job should be
+  attached to the commit it judges. It would then count as still running, so the answer would
+  always be `not ready`. Seen in a test with made-up data, not on GitHub. `dev` into `main` is
+  not affected when `main` is the default branch.
 
 ## Open questions
 
