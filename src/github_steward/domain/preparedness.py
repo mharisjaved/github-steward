@@ -84,6 +84,7 @@ class PreparednessReasonCode(StrEnum):
     STATUS_AMBIGUITY = "STATUS_AMBIGUITY"
     REVIEW_AMBIGUITY = "REVIEW_AMBIGUITY"
     REQUESTED_REVIEWER_AMBIGUITY = "REQUESTED_REVIEWER_AMBIGUITY"
+    NO_CHECKS_REPORTED = "NO_CHECKS_REPORTED"
 
     PR_CLOSED = "PR_CLOSED"
     PR_DRAFT = "PR_DRAFT"
@@ -120,6 +121,7 @@ _INDETERMINATE_REASONS: Final = frozenset(
         PreparednessReasonCode.STATUS_AMBIGUITY,
         PreparednessReasonCode.REVIEW_AMBIGUITY,
         PreparednessReasonCode.REQUESTED_REVIEWER_AMBIGUITY,
+        PreparednessReasonCode.NO_CHECKS_REPORTED,
     }
 )
 _REASON_RANK: Final = {
@@ -890,6 +892,14 @@ def assess_preparedness(
         uncertainty.add(PreparednessReasonCode.STATUS_AMBIGUITY)
     if review_ambiguous:
         uncertainty.add(PreparednessReasonCode.REVIEW_AMBIGUITY)
+    if not (
+        profile.required_checks
+        or profile.required_statuses
+        or evidence.checks
+        or evidence.statuses
+    ):
+        # No failure is not the same as a pass.
+        uncertainty.add(PreparednessReasonCode.NO_CHECKS_REPORTED)
 
     blockers = set(check_blockers) | set(status_blockers)
     if evidence.pull_request_state == "closed":

@@ -173,6 +173,33 @@ def test_a_dismissal_clears_only_its_own_reviewer(run: Run, github: FakeGitHub) 
     assert _codes(output) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
 
 
+def test_nothing_reported_cannot_be_told(run: Run, github: FakeGitHub) -> None:
+    # Seen on cli/cli on 2026-12-26: no failure is not the same as a pass.
+    github.set_runs()
+    github.statuses = []
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (0, "cannot tell", True)
+    assert _codes(output) == ["NO_CHECKS_REPORTED"]
+    code, output, _ = run("--require-check", "15368:lint")
+    assert (code, output["answer"]) == (0, "not ready")
+    assert _codes(output) == ["REQUIRED_CHECK_MISSING"]
+
+
+def test_a_draft_without_checks_cannot_be_told(run: Run, github: FakeGitHub) -> None:
+    github.set_runs()
+    github.statuses = []
+    github.pull["draft"] = True
+    _, output, _ = run()
+    assert output["answer"] == "cannot tell"
+    assert _codes(output) == ["NO_CHECKS_REPORTED"]
+
+
+def test_one_passed_status_is_enough_to_tell(run: Run, github: FakeGitHub) -> None:
+    github.set_runs()
+    _, output, _ = run()
+    assert output["answer"] == "ready"
+
+
 @pytest.mark.parametrize(
     ("field", "value", "reason"),
     [("draft", True, "PR_DRAFT"), ("state", "closed", "PR_CLOSED")],

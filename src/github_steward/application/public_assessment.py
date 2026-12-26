@@ -71,6 +71,7 @@ REASON_MEANINGS: Final[Mapping[PreparednessReasonCode, str]] = {
     _R.STATUS_AMBIGUITY: "a commit status cannot be read one way only",
     _R.REVIEW_AMBIGUITY: "a review's effect cannot be read one way only",
     _R.REQUESTED_REVIEWER_AMBIGUITY: "the requested reviewers are unclear",
+    _R.NO_CHECKS_REPORTED: "no check has reported, so nothing shows that it works",
     _R.PR_CLOSED: "the pull request is closed",
     _R.PR_DRAFT: "the pull request is a draft",
     _R.REQUIRED_CHECK_MISSING: "a required check has not reported",
