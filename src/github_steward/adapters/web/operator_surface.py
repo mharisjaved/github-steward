@@ -6,6 +6,7 @@ from asyncio import to_thread
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
+from starlette.convertors import IntegerConvertor, register_url_convertor
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
@@ -37,6 +38,19 @@ from github_steward.application.session_security import BrowserSecret
 
 PAGE_SIZE_DEFAULT = 50
 PAGE_SIZE_MAX = 100
+
+
+class _PathNumberConvertor(IntegerConvertor):
+    """A path number short enough for PostgreSQL bigint; longer ones do not match.
+
+    Starlette's own ``int`` is unbounded, and Python refuses to parse more than
+    4,300 digits, which turned such a path into a 500 before any login check.
+    """
+
+    regex = "[0-9]{1,18}"
+
+
+register_url_convertor("path_number", _PathNumberConvertor())
 
 
 def jinja_environment() -> Environment:
@@ -213,28 +227,28 @@ class OperatorSurfaceRoutes:
 def operator_surface_routes(routes: OperatorSurfaceRoutes) -> list[Route]:
     return [
         Route(
-            "/repositories/{repository_id:int}/refresh",
+            "/repositories/{repository_id:path_number}/refresh",
             routes.refresh,
             methods=["POST"],
         ),
         Route(
-            "/repositories/{repository_id:int}/pulls/{pull_number:int}/refresh",
+            "/repositories/{repository_id:path_number}/pulls/{pull_number:path_number}/refresh",
             routes.refresh,
             methods=["POST"],
         ),
         Route("/repositories", routes.repositories, methods=["GET"]),
         Route(
-            "/repositories/{repository_id:int}",
+            "/repositories/{repository_id:path_number}",
             routes.repository,
             methods=["GET"],
         ),
         Route(
-            "/repositories/{repository_id:int}/pulls",
+            "/repositories/{repository_id:path_number}/pulls",
             routes.pulls,
             methods=["GET"],
         ),
         Route(
-            "/repositories/{repository_id:int}/pulls/{pull_number:int}",
+            "/repositories/{repository_id:path_number}/pulls/{pull_number:path_number}",
             routes.pull,
             methods=["GET"],
         ),

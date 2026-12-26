@@ -816,6 +816,25 @@ def test_operator_surface_idor_targets_share_404(target: str) -> None:
     assert response.text == "Not found"
 
 
+@pytest.mark.parametrize("digits", [19, 4_300, 4_301, 20_000])
+@pytest.mark.parametrize(
+    "target",
+    ["/repositories/{}", "/repositories/{}/pulls", "/repositories/101/pulls/{}"],
+)
+def test_overlong_path_numbers_are_not_found_without_login(
+    target: str, digits: int
+) -> None:
+    application, _, _ = app(surface_reader=FakeSurfaceReader())
+    response = web_client(application).get(target.format("9" * digits))
+    assert response.status_code == 404
+
+
+def test_longest_accepted_path_number_reaches_the_login_check() -> None:
+    application, _, _ = app(surface_reader=FakeSurfaceReader())
+    response = web_client(application).get(f"/repositories/{'9' * 18}")
+    assert response.status_code == 303 and response.headers["location"] == "/login"
+
+
 def test_repository_authority_is_rechecked_and_csrf_is_required_each_get() -> None:
     reader = FakeSurfaceReader()
     application, _, _ = app(surface_reader=reader)
