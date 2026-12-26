@@ -7,7 +7,7 @@ person to review? The answer is always one of three:
 | --- | --- |
 | `ready` | It is open, not a draft, every check that counts has passed, and nobody is asking for changes on the current commit. |
 | `not ready` | Something specific stands in the way. Each reason is listed. |
-| `cannot tell` | The facts could not be read reliably. It never guesses. |
+| `cannot tell` | The facts could not be read reliably, or no check has reported. It never guesses. |
 
 It only reads. It never comments, approves, merges or changes anything on GitHub.
 
@@ -64,6 +64,8 @@ check (`lint-imports`) stops the inner layers from depending on the outer ones.
 - It cannot know about a required check that never reported, because GitHub does not
   show a repository's required checks to anonymous readers. Name it with
   `--require-check`.
+- It answers `cannot tell` when nothing at all reported on the current commit, so a
+  project without any checks never gets `ready`.
 - It answers `cannot tell` when a reviewer's GitHub account was deleted, or when
   saved and new facts cannot be put in order.
 - The repository also holds a webhook receiver, a background worker, and a signed-in

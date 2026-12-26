@@ -28,6 +28,7 @@ from github_steward.application.preparedness import (
 from github_steward.domain.acquisition import (
     SEMANTIC_FACETS,
     CoherentAnalysisView,
+    NormalizedCheckRun,
     PullRequestAnchor,
     RepositoryTarget,
     RequestedReviewers,
@@ -113,13 +114,23 @@ def _acquisition(
         commit_count=0,
     )
     requested_reviewers = RequestedReviewers()
+    passed = NormalizedCheckRun(
+        check_run_id=1,
+        head_sha="a" * 40,
+        producer_app_id=7,
+        check_name="tests",
+        status="completed",
+        conclusion="success",
+        started_at=None,
+        completed_at=None,
+    )
     facet_payloads: dict[str, object] = {
         "files": [],
         "commits": [],
         "reviews": [],
         "requested_reviewers": requested_reviewers.as_mapping(),
         "check_suite_count": 0,
-        "check_runs": [],
+        "check_runs": [passed.as_mapping()],
         "commit_statuses": [],
     }
     facet_envelopes = {
@@ -139,7 +150,7 @@ def _acquisition(
         commits_digest=semantic_digests["commits"],
         requested_reviewers=requested_reviewers,
         check_suite_count=0,
-        check_runs=(),
+        check_runs=(passed,),
         commit_statuses=(),
         reviews=(),
         acquisition_configuration_digest=CONFIGURATION.value,
