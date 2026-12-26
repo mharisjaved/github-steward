@@ -24,6 +24,7 @@ ROUTE = f"/repos/{OWNER}/{REPOSITORY}"
 
 class FakeGitHub:
     def __init__(self, repository_id: int = REPOSITORY_ID) -> None:
+        self.token: str | None = None
         self.requests: list[str] = []
         self.pull: dict[str, object] = {
             "id": 70,
@@ -60,7 +61,8 @@ class FakeGitHub:
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
-        assert "authorization" not in request.headers
+        expected = None if self.token is None else f"Bearer {self.token}"
+        assert request.headers.get("authorization") == expected
         target = request.url.raw_path.decode("ascii")
         self.requests.append(target)
         path, _, query = target.partition("?")

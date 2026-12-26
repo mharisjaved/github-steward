@@ -8,6 +8,7 @@ behaviour changes.
 | --- | --- | --- |
 | [0001](0001-check-public-pr.md) | Check a public pull request | Built, not released |
 | [0002](0002-explain-the-answer.md) | Explain the answer with an LLM | Draft |
+| [0003](0003-run-by-itself.md) | Run by itself on GitHub | Built and tried on GitHub |
 
 Status is one of: Draft, Agreed, Built, Released, Dropped. Code starts at Agreed.
 

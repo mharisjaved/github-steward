@@ -18,3 +18,4 @@ at the time.
 | [6](0006-read-only-separate-token-holder.md) | Read only, with one part that holds the keys |
 | [7](0007-release-1-reads-anonymously.md) | Release 1 reads without signing in |
 | [8](0008-llm-explains-never-decides.md) | The LLM explains and never decides |
+| [9](0009-run-on-githubs-computers.md) | Run on GitHub's computers, with the key of the run |

@@ -273,13 +273,15 @@ class PublicPullRequestAssessmentService:
         return profile.reference(envelope.digest)
 
 
-def public_configuration_digest(envelope_factory: EnvelopeFactory) -> Digest:
+def public_configuration_digest(
+    envelope_factory: EnvelopeFactory, *, signed_in: bool = False
+) -> Digest:
     """Identify how the evidence was read."""
 
     return envelope_factory(
         {
             "schema": "github-steward/public-acquisition-configuration/v1",
-            "access": "anonymous",
+            "access": "token" if signed_in else "anonymous",
             "api_version": API_VERSION,
         }
     ).digest

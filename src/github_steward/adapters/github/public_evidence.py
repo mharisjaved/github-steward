@@ -27,7 +27,7 @@ _PULL_LISTS = {
 
 
 class PublicGitHubEvidenceAdapter:
-    """Supply every evidence facet through the credential-free public client."""
+    """Supply every evidence facet of a public pull request."""
 
     def __init__(self, client: GitHubReadPort) -> None:
         self._client = client
@@ -36,7 +36,13 @@ class PublicGitHubEvidenceAdapter:
         response = self._client.get(_pull(target))
         body = _object(response.value, "pull request")
         base = _object(body.get("base"), "pull request base")
-        observed = _object(base.get("repo"), "base repository").get("full_name")
+        repository = _object(base.get("repo"), "base repository")
+        if repository.get("private") is True:
+            # Only a token can get this far. Private data must not be saved or shown.
+            raise AcquisitionError(
+                AcquisitionOutcome.NOT_FOUND, "private repositories are not supported"
+            )
+        observed = repository.get("full_name")
         if (
             isinstance(observed, str)
             and observed != target.full_name

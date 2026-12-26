@@ -40,6 +40,41 @@ uv run github-steward check-public-pr --owner OWNER --repo REPOSITORY --pull NUM
 
 `15368` is the number of the GitHub app that reports the check (GitHub Actions).
 
+## Run it by itself
+
+Steward can look at every pull request of a public repository, for free, without a server.
+GitHub starts it when your tests finish, and the answer is on the page of that run, under
+"Actions". Add this as `.github/workflows/steward.yml` on your default branch:
+
+```yaml
+name: steward
+run-name: steward for ${{ inputs.pull-request || github.event.workflow_run.head_branch }}
+on:
+  workflow_run:
+    workflows: [checks] # the name of the workflow that runs your tests
+    types: [completed]
+  workflow_dispatch: # start it by hand, with a number
+    inputs:
+      pull-request:
+        required: true
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: read
+jobs:
+  steward:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: mharisjaved/github-steward@main
+        with:
+          pull-request: ${{ inputs.pull-request }}
+```
+
+It can only read. It never downloads or runs code from the pull request. To pin it, replace
+`main` with a commit id. What it does exactly, and what it misses, is in
+[the spec](docs/specs/0003-run-by-itself.md).
+
 More depth: [documentation](docs/README.md), with the
 [architecture](docs/architecture.md) and the [reasons behind it](docs/decisions/README.md).
 
@@ -60,7 +95,8 @@ check (`lint-imports`) stops the inner layers from depending on the outer ones.
 ## Limits
 
 - Public repositories only. The command uses no login, and GitHub allows 60
-  such requests an hour. One check takes at least 17, so about three an hour.
+  such requests an hour. One check takes at least 17, so about three an hour. If the
+  setting `GITHUB_STEWARD_TOKEN` holds a GitHub token, that token's higher limit counts.
 - It cannot know about a required check that never reported, because GitHub does not
   show a repository's required checks to anonymous readers. Name it with
   `--require-check`.

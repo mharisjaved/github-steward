@@ -194,6 +194,7 @@ details li { margin-bottom: 6px; }
     <legend>Show the line for</legend>
     <div class="routes">
       <label><input type="radio" name="route" value="r1" checked>Release 1: one command</label>
+      <label><input type="radio" name="route" value="auto">Started by GitHub</label>
       <label><input type="radio" name="route" value="full">Full service</label>
       <label><input type="radio" name="route" value="r2">Release 2: with an LLM</label>
     </div>
@@ -317,7 +318,8 @@ details li { margin-bottom: 6px; }
 
   var ROUTES = {
     full: { on: [0, 1, 2, 3, 4], prop: [], note: "Every part is written and tested, but nothing starts them as one service yet.", start: "Something changes", end: "Shown on a page" },
-    r1: { on: [2, 3], prop: [], note: "You name a public pull request and the answer is printed and saved. Only parts 3 and 4 do the work. This is built and is on the dev branch.", start: "You run a command", end: "Printed for you" },
+    r1: { on: [2, 3], prop: [], note: "You name a public pull request and the answer is printed and saved. Only parts 3 and 4 do the work. This is built.", start: "You run a command", end: "Printed for you" },
+    auto: { on: [2, 3], prop: [], note: "The same two parts. GitHub starts them on one of its own computers when the tests of a pull request finish. Free for public repositories. The database is thrown away after the run. Tried there in a test repository.", start: "Its tests finish", end: "On the page of the run" },
     r2: { on: [2, 3, 4], prop: [4], note: "The same line as Release 1, with one new stop at the end. An LLM explains the answer after it has been decided. A draft, not agreed or built.", start: "You run a command", end: "Printed and explained" }
   };
   var route = "r1", open = null;
