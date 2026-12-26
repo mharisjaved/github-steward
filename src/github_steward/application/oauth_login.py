@@ -85,7 +85,14 @@ class OAuthLoginService:
                     limit=self._policy.cleanup_batch_size,
                     consumed_retention_seconds=self._policy.consumed_retention_seconds,
                 )
-                if repository.count_pending(now=now) >= self._policy.maximum_pending:
+                excess = (
+                    repository.count_pending(now=now) - self._policy.maximum_pending + 1
+                )
+                # Anyone can start a login, so refusing at capacity would let
+                # abandoned starts block every operator. Drop the oldest instead.
+                if excess > 0 and excess > repository.evict_oldest_pending(
+                    now=now, limit=min(excess, self._policy.cleanup_batch_size)
+                ):
                     unit.commit()  # Retain bounded cleanup even at capacity.
                     raise OAuthError(OAuthFailure.CAPACITY_EXHAUSTED)
                 repository.insert(

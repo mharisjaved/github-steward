@@ -42,6 +42,13 @@ class OAuthLoginTransactionRepository(Protocol):
 
     def count_pending(self, *, now: datetime) -> int: ...
 
+    def evict_oldest_pending(self, *, now: datetime, limit: int) -> int:
+        """Delete at most limit unexpired pending rows, oldest first.
+
+        Rows locked by a login that is completing right now are left alone.
+        """
+        ...
+
 
 class OperatorAuthorizationRepository(Protocol):
     def get(self, github_user_id: int) -> OperatorAuthorizationV1 | None: ...

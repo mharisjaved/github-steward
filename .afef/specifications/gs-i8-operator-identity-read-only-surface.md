@@ -156,8 +156,12 @@ installation tokens and rejected by the repository adapters and broker wire.
   `OAuthLoginTransaction` row holding only SHA-256 digests of state and verifier.
 - The insert runs after a transaction-scoped PostgreSQL advisory capacity guard,
   bounded cleanup of expired pending and retention-aged consumed rows, and a
-  pending-count check; at or above `maximum_pending` (default 1024) the cleanup
-  commits and the start fails with `CAPACITY_EXHAUSTED` (HTTP 429).
+  pending-count check; at or above `maximum_pending` (default 1024) the oldest
+  pending rows are dropped to make room, so abandoned starts cannot block new
+  logins. Rows locked by a completing login are kept; only when too few can be
+  dropped does the start fail with `CAPACITY_EXHAUSTED` (HTTP 429). A fast flood
+  can still push out logins in progress, so a public server also needs a
+  per-client limit in front of `/auth/github/start`.
 - Lifetime is server-side: `expires_at` is at most 600 seconds after `created_at`
   and PostgreSQL enforces it; the browser cookies carrying the raw state and
   verifier are `__Host-` cookies with the same bounded max-age.
