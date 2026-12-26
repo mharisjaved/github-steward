@@ -78,7 +78,7 @@ flowchart TD
 
 | Doubt | Blocker |
 | --- | --- |
-| incomplete or changing facts, facts older than 10 minutes, GitHub refused or failed, a result that can be read two ways, facts that cannot be put in order | closed, draft, changes requested on the current commit, a required check or status that is missing, running or failed |
+| incomplete or changing facts, facts older than 10 minutes, GitHub refused or failed, a result that can be read two ways, no check reported at all, facts that cannot be put in order | closed, draft, changes requested on the current commit, a required check or status that is missing, running or failed |
 
 The full list is `PreparednessReasonCode` in `domain/preparedness.py`.
 [Why three answers?](decisions/0003-fixed-rules-three-answers.md)

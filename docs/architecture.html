@@ -284,7 +284,7 @@ details li { margin-bottom: 6px; }
       name: "Decision rule", does: "Turns facts into one of three answers",
       claim: "Doubt is asked about first. Only solid facts may lead to ready or not ready.",
       fig: '<div class="controls" role="group" aria-label="Facts about the pull request"><label><input type="checkbox" id="doubt">The facts are doubtful</label><label><input type="checkbox" id="block">A required check failed</label></div><ol class="flow" id="decflow"><li><b>1. Any doubt?</b><span>Yes: cannot tell</span></li><li><b>2. Any blocker?</b><span>Yes: not ready</span></li><li><b>3. Neither</b><span>Ready for a person to review</span></li></ol><p class="result" id="decresult" aria-live="polite"></p>',
-      cap: "Doubtful means incomplete, contradictory or more than 10 minutes old. Blockers are a closed or draft pull request, a required check that is missing, running or failed, or changes requested on the head commit.",
+      cap: "Doubtful means incomplete, contradictory, more than 10 minutes old, or no check reported at all. Blockers are a closed or draft pull request, a required check that is missing, running or failed, or changes requested on the head commit.",
       what: "Compares sealed evidence with the repository's profile. Same evidence, same profile, same clock time: same answer, always.",
       why: "Three answers, because \"I found a problem\" and \"I could not look properly\" need different reactions from a person.",
       without: "With only yes and no, every failed read would have to be reported as one of them, and either would be a guess.",
