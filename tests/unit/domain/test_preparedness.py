@@ -922,7 +922,6 @@ def test_dismissing_a_superseded_opinion_keeps_the_active_replacement() -> None:
     [
         (_review(commit_id=None, state="CHANGES_REQUESTED"),),
         (_review(state="MYSTERY"),),
-        (_review(state="DISMISSED", dismisses_review_id=None),),
         (_review(state="DISMISSED", dismisses_review_id=999),),
         (_review(state="APPROVED", dismisses_review_id=999),),
         (

@@ -1115,7 +1115,7 @@ def _reduce_reviews(
             if review.dismisses_review_id is not None:
                 ambiguous = True
         elif review.state == "DISMISSED":
-            if review.submitted_at is None or review.dismisses_review_id is None:
+            if review.submitted_at is None:
                 ambiguous = True
             else:
                 ordered_events.append(review)
@@ -1131,8 +1131,11 @@ def _reduce_reviews(
         if review.state in opinion_states:
             active[review.reviewer_id] = review
             opinions_by_id[review.review_id] = review
+        elif review.dismisses_review_id is None:
+            # GitHub rewrites the dismissed review itself.
+            active.pop(review.reviewer_id, None)
         else:
-            target = opinions_by_id.get(cast(int, review.dismisses_review_id))
+            target = opinions_by_id.get(review.dismisses_review_id)
             if target is None or target.reviewer_id != review.reviewer_id:
                 ambiguous = True
             elif active.get(review.reviewer_id) == target:

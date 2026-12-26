@@ -366,7 +366,6 @@ def test_later_approval_replaces_change_request_and_dismissal_removes_opinion() 
     [
         (_review(1, "CHANGES_REQUESTED", commit_id=None),),
         (_review(1, "CHANGES_REQUESTED", submitted_at=None),),
-        (_review(2, "DISMISSED", dismisses=None),),
         (_review(2, "DISMISSED", dismisses=99),),
     ],
 )
