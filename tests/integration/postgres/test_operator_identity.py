@@ -15,6 +15,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from tests.postgres_safety import operator_audit_truncate_allowed
 
 from github_steward import cli
 from github_steward.adapters.postgres.metadata import (
@@ -99,7 +100,10 @@ def _session(identifier: int = 1) -> OperatorSessionV1:
 @pytest.fixture(autouse=True)
 def identity_tables(postgres_engine: Engine) -> Iterator[None]:
     # Only the established harness's disposable database is used.
-    with postgres_engine.begin() as connection:
+    with (
+        postgres_engine.begin() as connection,
+        operator_audit_truncate_allowed(connection),
+    ):
         connection.exec_driver_sql(
             "TRUNCATE oauth_login_transaction, operator_session, operator_authorization, operator_audit_event"
         )

@@ -84,6 +84,7 @@ class PreparednessReasonCode(StrEnum):
     STATUS_AMBIGUITY = "STATUS_AMBIGUITY"
     REVIEW_AMBIGUITY = "REVIEW_AMBIGUITY"
     REQUESTED_REVIEWER_AMBIGUITY = "REQUESTED_REVIEWER_AMBIGUITY"
+    NO_CHECKS_REPORTED = "NO_CHECKS_REPORTED"
 
     PR_CLOSED = "PR_CLOSED"
     PR_DRAFT = "PR_DRAFT"
@@ -120,6 +121,7 @@ _INDETERMINATE_REASONS: Final = frozenset(
         PreparednessReasonCode.STATUS_AMBIGUITY,
         PreparednessReasonCode.REVIEW_AMBIGUITY,
         PreparednessReasonCode.REQUESTED_REVIEWER_AMBIGUITY,
+        PreparednessReasonCode.NO_CHECKS_REPORTED,
     }
 )
 _REASON_RANK: Final = {
@@ -316,7 +318,10 @@ class CheckRunEvidence:
         if (
             self.started_at is not None
             and self.completed_at is not None
-            and self.completed_at < self.started_at
+            # Some services round the two times differently, by up to one second.
+            and self.completed_at < self.started_at - timedelta(seconds=1)
+            # A skipped check never ran, and GitHub may end it before its start.
+            and self.conclusion != "skipped"
         ):
             raise DomainValidationError(
                 "check completed_at must not precede started_at"
@@ -888,6 +893,14 @@ def assess_preparedness(
         uncertainty.add(PreparednessReasonCode.STATUS_AMBIGUITY)
     if review_ambiguous:
         uncertainty.add(PreparednessReasonCode.REVIEW_AMBIGUITY)
+    if not (
+        profile.required_checks
+        or profile.required_statuses
+        or evidence.checks
+        or evidence.statuses
+    ):
+        # No failure is not the same as a pass.
+        uncertainty.add(PreparednessReasonCode.NO_CHECKS_REPORTED)
 
     blockers = set(check_blockers) | set(status_blockers)
     if evidence.pull_request_state == "closed":
@@ -972,8 +985,24 @@ def _reduce_checks(
             item["outcome"] = PreparednessReasonCode.REQUIRED_CHECK_MISSING.value
             summary.append(item)
             continue
+        # The start time decides which check is newest. When it cannot be trusted
+        # and the results differ, the order matters and stays in doubt. When all
+        # of them passed, the order does not matter.
+        all_passed = all(
+            generation.status == "completed"
+            and generation.conclusion in accepted_conclusions
+            for generation in generations
+        )
+        results_differ = len({(g.status, g.conclusion) for g in generations}) > 1
         if len(generations) > 1 and any(
-            generation.started_at is None for generation in generations
+            generation.started_at is None
+            or (
+                results_differ
+                and not all_passed
+                and generation.completed_at is not None
+                and generation.completed_at < generation.started_at
+            )
+            for generation in generations
         ):
             ambiguous = True
             item["outcome"] = PreparednessReasonCode.CHECK_AMBIGUITY.value
@@ -1002,7 +1031,13 @@ def _reduce_checks(
                 item["outcome"] = PreparednessReasonCode.REQUIRED_CHECK_PENDING.value
         elif selected.status == "completed":
             if selected.conclusion in accepted_conclusions:
-                item["outcome"] = "SATISFIED"
+                # Another workflow may use the same name, and GitHub does not say
+                # whether the newer check replaces the older one.
+                if all_passed:
+                    item["outcome"] = "SATISFIED"
+                else:
+                    ambiguous = True
+                    item["outcome"] = PreparednessReasonCode.CHECK_AMBIGUITY.value
             elif selected.conclusion in (
                 RECOGNIZED_SUCCESS_LIKE_CHECK_CONCLUSIONS
                 | _KNOWN_UNSUCCESSFUL_CHECK_CONCLUSIONS
@@ -1115,7 +1150,7 @@ def _reduce_reviews(
             if review.dismisses_review_id is not None:
                 ambiguous = True
         elif review.state == "DISMISSED":
-            if review.submitted_at is None or review.dismisses_review_id is None:
+            if review.submitted_at is None:
                 ambiguous = True
             else:
                 ordered_events.append(review)
@@ -1131,8 +1166,11 @@ def _reduce_reviews(
         if review.state in opinion_states:
             active[review.reviewer_id] = review
             opinions_by_id[review.review_id] = review
+        elif review.dismisses_review_id is None:
+            # GitHub rewrites the dismissed review itself.
+            active.pop(review.reviewer_id, None)
         else:
-            target = opinions_by_id.get(cast(int, review.dismisses_review_id))
+            target = opinions_by_id.get(review.dismisses_review_id)
             if target is None or target.reviewer_id != review.reviewer_id:
                 ambiguous = True
             elif active.get(review.reviewer_id) == target:

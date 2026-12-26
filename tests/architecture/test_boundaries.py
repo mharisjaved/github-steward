@@ -282,7 +282,7 @@ def test_application_imports_only_domain_and_ports_with_no_remote_technology() -
     }
 
 
-def test_exactly_seven_linear_alembic_revisions() -> None:
+def test_exactly_eight_linear_alembic_revisions() -> None:
     revision_files = sorted((ROOT / "migrations" / "versions").glob("*.py"))
     assert [path.name for path in revision_files] == [
         "0001_gs_i1_foundation.py",
@@ -292,6 +292,7 @@ def test_exactly_seven_linear_alembic_revisions() -> None:
         "0005_gs_i6_webhook_ingress.py",
         "0006_gs_i7_runtime_reconciliation.py",
         "0007_gs_i8_operator_identity_surface.py",
+        "0008_gs_r1_operator_audit_truncate_guard.py",
     ]
     identities = []
     for path in revision_files:
@@ -316,6 +317,7 @@ def test_exactly_seven_linear_alembic_revisions() -> None:
         ("gs_i6_0005", '"gs_i5_0004"'),
         ("gs_i7_0006", '"gs_i6_0005"'),
         ("gs_i8_0007", '"gs_i7_0006"'),
+        ("gs_r1_0008", '"gs_i8_0007"'),
     ]
 
 
@@ -348,8 +350,8 @@ def test_dependency_categories_are_bounded() -> None:
         "Jinja2>=3.1.6,<4",
         "psycopg[binary]>=3.3,<3.4",
         "rfc8785>=0.1.4,<0.2",
-        "PyJWT[crypto]>=2.13,<3",
-        "starlette>=1.2,<1.3",
+        "PyJWT[crypto]>=2.15,<3",
+        "starlette>=1.3.1,<2",
         "uvicorn>=0.49,<0.50",
     }
     expected_dev = {

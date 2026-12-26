@@ -26,6 +26,7 @@ class GitHubResponse:
     raw_sha256: str
     next_url: str | None
     path: str
+    response_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)

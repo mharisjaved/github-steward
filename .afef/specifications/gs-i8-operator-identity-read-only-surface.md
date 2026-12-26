@@ -97,7 +97,7 @@ acceptance_criteria:
   - id: "AC-0010"
     description: "LOGIN_SUCCEEDED, LOGIN_DENIED_NOT_AUTHORIZED, LOGOUT, REPOSITORY_REFRESH_REQUESTED, and PR_REFRESH_REQUESTED audit rows are appended atomically with their effects, OPERATOR_GRANTED and OPERATOR_REVOKED accompany administration, and PostgreSQL rejects every UPDATE or DELETE on operator_audit_event."
   - id: "AC-0011"
-    description: "Templates render only explicit view models under Jinja2 autoescape and StrictUndefined, and every browser response carries CSP, Cache-Control no-store, Referrer-Policy, nosniff, DENY framing, and Permissions-Policy headers set route-locally."
+    description: "Templates render only explicit view models under Jinja2 autoescape and StrictUndefined, and every response produced by an operator route handler carries CSP, Cache-Control no-store, Referrer-Policy, nosniff, DENY framing, and Permissions-Policy headers set route-locally."
   - id: "AC-0012"
     description: "POST /webhooks/github keeps bounded raw body, exact-byte HMAC-SHA256, then parse, and browser cookie, CSRF, origin, session, and template logic never intercepts it."
   - id: "AC-0013"
@@ -156,8 +156,12 @@ installation tokens and rejected by the repository adapters and broker wire.
   `OAuthLoginTransaction` row holding only SHA-256 digests of state and verifier.
 - The insert runs after a transaction-scoped PostgreSQL advisory capacity guard,
   bounded cleanup of expired pending and retention-aged consumed rows, and a
-  pending-count check; at or above `maximum_pending` (default 1024) the cleanup
-  commits and the start fails with `CAPACITY_EXHAUSTED` (HTTP 429).
+  pending-count check; at or above `maximum_pending` (default 1024) the oldest
+  pending rows are dropped to make room, so abandoned starts cannot block new
+  logins. Rows locked by a completing login are kept; only when too few can be
+  dropped does the start fail with `CAPACITY_EXHAUSTED` (HTTP 429). A fast flood
+  can still push out logins in progress, so a public server also needs a
+  per-client limit in front of `/auth/github/start`.
 - Lifetime is server-side: `expires_at` is at most 600 seconds after `created_at`
   and PostgreSQL enforces it; the browser cookies carrying the raw state and
   verifier are `__Host-` cookies with the same bounded max-age.
@@ -189,6 +193,7 @@ installation tokens and rejected by the repository adapters and broker wire.
 - `OperatorSessionAuthenticator` is read-only. Bounded idle maintenance is a
   separate service that touches a locked row at most every 300 seconds using the
   expected row version, and cleanup deletes only retention-aged invalid rows.
+  Cleanup runs after each successful login, in its own bounded transaction.
 - Reauthentication with a valid presented session revokes that session and
   creates the new one in the same transaction; an unauthorized verified identity
   is audited and denied without touching an existing session.
@@ -237,7 +242,7 @@ installation tokens and rejected by the repository adapters and broker wire.
 | `GET /repositories/{repository_id}` | protected GET | repository detail and refresh form |
 | `GET /repositories/{repository_id}/pulls` | protected GET | bounded pull-request page (`page` 1..10001, `page_size` 1..100, default 50) |
 | `GET /repositories/{repository_id}/pulls/{pull_number}` | protected GET | pull detail, latest persisted assessment, freshness, refresh form |
-| `POST /logout` | protected POST | revoke presented session plus LOGOUT audit; 204 and cookie clearing |
+| `POST /logout` | protected POST | revoke presented session plus LOGOUT audit; 303 to `/login` and cookie clearing |
 | `POST /repositories/{repository_id}/refresh` | protected POST | scheduler-only repository refresh plus audit; 303 |
 | `POST /repositories/{repository_id}/pulls/{pull_number}/refresh` | protected POST | scheduler-only pull-request refresh plus audit; 303 |
 | `POST /webhooks/github` | webhook ingress | unchanged GS-I6/GS-I7 boundary composed beside browser routes |
@@ -298,7 +303,8 @@ version. Mandatory atomic events are `LOGIN_SUCCEEDED`,
 `OPERATOR_REVOKED`. Each is appended in the root transaction of the effect it
 records, and `trg_operator_audit_event_reject_mutation` makes PostgreSQL reject
 every UPDATE or DELETE on `operator_audit_event`, including statements that
-match no row.
+match no row. `gs_r1_0008` adds the same rejection for TRUNCATE. The table owner
+can still disable triggers, so this prevents accidents, not a hostile owner.
 
 ## Web security
 
@@ -306,15 +312,17 @@ Templates are rendered by a Jinja2 environment with `select_autoescape` enabled
 by default and `StrictUndefined`; they receive only explicit frozen view models
 and a `CsrfFormView` created after validating the presented CSRF cookie against
 the stored digest. No raw row, service, token, or credential crosses the
-template boundary. Every browser response is passed through `secure_response`,
-which sets route-locally, without global middleware:
+template boundary. Every response an operator route handler produces is passed
+through `secure_response`, which sets the headers below route-locally, without
+global middleware. The framework's own plain-text 404, 405, and 500 responses do
+not carry them; they contain no operator data.
 
 ```text
 Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' data:;
   script-src 'none'; connect-src 'self'; form-action 'self'; frame-ancestors 'none';
   base-uri 'none';
 Cache-Control: no-store
-Referrer-Policy: no-referrer
+Referrer-Policy: same-origin
 X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
 Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(),
@@ -336,16 +344,19 @@ bounded raw body → exact-byte HMAC-SHA256 → parse
 
 Browser cookies, CSRF, same-origin, session, Jinja2, and operator projection
 logic never intercept or wrap the webhook route, and the webhook has no browser
-dependency. The only GS-I8 change to the webhook adapter is the route factory and
-an equivalent thread offload.
+dependency. The only GS-I8 change to the webhook adapter is the route factory.
+Webhook work runs on Starlette's thread pool and browser work on the event loop's
+default executor, so slow logins cannot hold up webhook deliveries.
 
 ## Persistence and migration
 
-`gs_i8_0007` follows `gs_i7_0006` as the sole head and creates exactly four
+`gs_i8_0007` follows `gs_i7_0006` and creates exactly four
 tables from a frozen migration-local schema: `oauth_login_transaction`,
 `operator_authorization`, `operator_session` (foreign key to the authorization),
 and `operator_audit_event`, with digest, lifetime, status, and expiry-ordering
-check constraints and the append-only trigger. Downgrade drops them. Migrations
+check constraints and the append-only trigger. Downgrade drops them, including
+every audit row, so export `operator_audit_event` first if the history matters.
+`gs_r1_0008` follows it and adds only the TRUNCATE guard. Migrations
 0001 through 0006 are byte-identical to the accepted baseline. `PostgresUnitOfWork`
 exposes the four operator repositories on the same connection and root
 transaction as the scheduler and repository-authorization repositories, which is

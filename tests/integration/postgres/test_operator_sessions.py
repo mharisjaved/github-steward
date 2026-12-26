@@ -10,6 +10,7 @@ from threading import Event, current_thread
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from tests.postgres_safety import operator_audit_truncate_allowed
 
 from github_steward.adapters.postgres.metadata import (
     operator_audit_event as audit,
@@ -74,7 +75,10 @@ def session_services(
 
 @pytest.fixture(autouse=True)
 def clean_identity_tables(postgres_engine: Engine) -> Iterator[None]:
-    with postgres_engine.begin() as connection:
+    with (
+        postgres_engine.begin() as connection,
+        operator_audit_truncate_allowed(connection),
+    ):
         connection.exec_driver_sql(
             "TRUNCATE oauth_login_transaction, operator_session, "
             "operator_authorization, operator_audit_event"

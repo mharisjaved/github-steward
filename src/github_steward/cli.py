@@ -11,13 +11,23 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from github_steward.adapters.canonicalization.rfc8785 import envelope_payload
+from github_steward.adapters.github.public_evidence import PublicGitHubEvidenceAdapter
 from github_steward.adapters.github.public_rest import PublicGitHubRestClient
 from github_steward.adapters.postgres.unit_of_work import PostgresUnitOfWork
 from github_steward.application.local_processing import SyntheticReceiptService
 from github_steward.application.operator_admin import OperatorAdminService
+from github_steward.application.preparedness import (
+    CoherentRecordedAcquisitionService,
+    DeterministicPreparednessPipeline,
+)
 from github_steward.application.public_acquisition import (
     AcquisitionResult,
     PublicPullRequestAcquisitionService,
+)
+from github_steward.application.public_assessment import (
+    PublicAssessmentResult,
+    PublicPullRequestAssessmentService,
+    public_configuration_digest,
 )
 from github_steward.domain.acquisition import (
     AcquisitionError,
@@ -26,6 +36,7 @@ from github_steward.domain.acquisition import (
 )
 from github_steward.domain.errors import DomainValidationError
 from github_steward.domain.operator_identity import OperatorAuthorizationV1, positive_id
+from github_steward.domain.preparedness import RequiredCheck, RequiredStatus
 from github_steward.infrastructure.clock import SystemClock
 
 
@@ -33,9 +44,30 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="github-steward")
     commands = parser.add_subparsers(dest="command", required=True)
     acquire = commands.add_parser("acquire-public-pr")
-    acquire.add_argument("--owner", required=True)
-    acquire.add_argument("--repo", required=True)
-    acquire.add_argument("--pull", required=True, type=int)
+    check = commands.add_parser(
+        "check-public-pr",
+        help="say whether one public pull request is ready for human review",
+    )
+    for command in (acquire, check):
+        command.add_argument("--owner", required=True)
+        command.add_argument("--repo", required=True)
+        command.add_argument("--pull", required=True, type=int)
+    check.add_argument(
+        "--require-check",
+        action="append",
+        default=[],
+        type=_required_check,
+        metavar="APP_ID:NAME",
+        help="judge only named checks and statuses; may be repeated",
+    )
+    check.add_argument(
+        "--require-status",
+        action="append",
+        default=[],
+        type=_required_status,
+        metavar="CONTEXT",
+        help="judge only named checks and statuses; may be repeated",
+    )
     operator = commands.add_parser("operator")
     operator_commands = operator.add_subparsers(dest="operator_command", required=True)
     for name in ("grant", "revoke"):
@@ -54,6 +86,23 @@ def _positive_id(raw: str) -> int:
             "GitHub user ID must be a positive bigint"
         ) from exc
     return value
+
+
+def _required_check(raw: str) -> RequiredCheck:
+    app_id, separator, name = raw.partition(":")
+    try:
+        if not separator:
+            raise ValueError
+        return RequiredCheck(int(app_id), name)
+    except (ValueError, DomainValidationError) as exc:
+        raise argparse.ArgumentTypeError("use APP_ID:NAME, such as 15368:lint") from exc
+
+
+def _required_status(raw: str) -> RequiredStatus:
+    try:
+        return RequiredStatus(raw)
+    except DomainValidationError as exc:
+        raise argparse.ArgumentTypeError("status context must not be empty") from exc
 
 
 def _operator_facts(value: OperatorAuthorizationV1) -> dict[str, object]:
@@ -115,6 +164,65 @@ def _run(target: RepositoryTarget) -> AcquisitionResult:
         engine.dispose()
 
 
+def _check(
+    target: RepositoryTarget,
+    checks: Sequence[RequiredCheck],
+    statuses: Sequence[RequiredStatus],
+) -> PublicAssessmentResult:
+    database_url = os.environ.get("GITHUB_STEWARD_DATABASE_URL")
+    if not database_url:
+        raise RuntimeError("GITHUB_STEWARD_DATABASE_URL is required")
+    engine = sa.create_engine(database_url, pool_pre_ping=True, hide_parameters=True)
+    try:
+        with engine.connect():
+            pass  # Fail before spending GitHub requests.
+        with PublicGitHubRestClient() as github:
+            clock = SystemClock()
+            pipeline = DeterministicPreparednessPipeline(
+                acquisition=CoherentRecordedAcquisitionService(
+                    evidence=PublicGitHubEvidenceAdapter(github),
+                    clock=clock,
+                    envelope_factory=envelope_payload,
+                    acquisition_configuration_digest=public_configuration_digest(
+                        envelope_payload
+                    ),
+                ),
+                unit_of_work_factory=lambda: PostgresUnitOfWork(engine),
+                evaluation_clock=clock,
+                envelope_factory=envelope_payload,
+            )
+            return PublicPullRequestAssessmentService(
+                pipeline=pipeline,
+                unit_of_work_factory=lambda: PostgresUnitOfWork(engine),
+                envelope_factory=envelope_payload,
+            ).assess(target, required_checks=checks, required_statuses=statuses)
+    finally:
+        engine.dispose()
+
+
+def _main_check(arguments: argparse.Namespace) -> int:
+    """Return 0 when an answer was reached and saved, otherwise 1."""
+
+    try:
+        target = RepositoryTarget(arguments.owner, arguments.repo, arguments.pull)
+        result = _check(target, arguments.require_check, arguments.require_status)
+    except DomainValidationError as exc:
+        print('{"outcome":"INVALID_REQUEST"}')
+        print(str(exc), file=sys.stderr)
+        return 1
+    except (RuntimeError, sa.exc.SQLAlchemyError):
+        # Driver/configuration exceptions may contain credentials or bind values.
+        print('{"outcome":"PERSISTENCE_FAILURE"}')
+        print(
+            "the database could not be used; check GITHUB_STEWARD_DATABASE_URL "
+            "and run 'alembic upgrade head'",
+            file=sys.stderr,
+        )
+        return 1
+    print(json.dumps(result.as_mapping(), separators=(",", ":"), sort_keys=True))
+    return 0 if result.assessment is not None else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one bounded command and emit exactly one JSON value on stdout."""
 
@@ -131,6 +239,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(json.dumps(output, separators=(",", ":"), sort_keys=True))
         return 0
+    if arguments.command == "check-public-pr":
+        return _main_check(arguments)
     try:
         target = RepositoryTarget(arguments.owner, arguments.repo, arguments.pull)
         result = _run(target)

@@ -111,9 +111,9 @@ def test_read_only_operator_routes_have_no_acquisition_or_mutation_dependency() 
     web = (SRC / "adapters/web/operator_surface.py").read_text()
     for route in (
         'Route("/repositories"',
-        '"/repositories/{repository_id:int}"',
-        '"/repositories/{repository_id:int}/pulls"',
-        '"/repositories/{repository_id:int}/pulls/{pull_number:int}"',
+        '"/repositories/{repository_id:path_number}"',
+        '"/repositories/{repository_id:path_number}/pulls"',
+        '"/repositories/{repository_id:path_number}/pulls/{pull_number:path_number}"',
     ):
         assert route in web
     for prohibited in (

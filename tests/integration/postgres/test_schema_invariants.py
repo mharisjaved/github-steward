@@ -315,7 +315,12 @@ def test_direct_catalog_table_column_constraint_index_and_fk_inventory(
                 "repository_authorization",
                 "trg_repository_authorization_require_cas_version",
                 "gs_i5_require_authorization_cas_version",
-            )
+            ),
+            (
+                "operator_audit_event",
+                "trg_operator_audit_event_reject_truncate",
+                "gs_i1_reject_append_only_mutation",
+            ),
         }
     assert {column["name"] for column in inspector.get_columns("delivery_inbox")} == {
         "delivery_id",

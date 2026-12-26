@@ -134,6 +134,19 @@ class PostgresOAuthLoginTransactionRepository:
             or 0
         )
 
+    def evict_oldest_pending(self, *, now: datetime, limit: int) -> int:
+        _limit(limit)
+        ids = (
+            sa.select(oauth.c.oauth_transaction_id)
+            .where(oauth.c.status == "PENDING", oauth.c.expires_at >= now)
+            .order_by(oauth.c.expires_at, oauth.c.oauth_transaction_id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        return self._connection.execute(
+            oauth.delete().where(oauth.c.oauth_transaction_id.in_(ids))
+        ).rowcount
+
 
 class PostgresOperatorAuthorizationRepository:
     def __init__(self, connection: Connection) -> None:

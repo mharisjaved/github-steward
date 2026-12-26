@@ -1,0 +1,35 @@
+name: checks
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GS_TEST_DATABASE_ADMIN_URL: postgresql+psycopg://steward@127.0.0.1:55432/postgres
+      GITHUB_STEWARD_DATABASE_URL: postgresql+psycopg://steward@127.0.0.1:55432/steward
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Some tests compare against older commits.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run lint-imports
+      - name: Exactly one newest migration
+        run: test "$(uv run alembic heads | wc -l)" -eq 1
+      - run: docker compose up --detach --wait
+      - run: uv run alembic upgrade head
+      - run: uv run pytest --import-mode=importlib --ignore=tests/integration/runtime
+      - run: uv run pytest --import-mode=importlib tests/integration/runtime

@@ -247,6 +247,45 @@ def test_two_concurrent_callbacks_only_one_durable_exchange_eligibility(
         assert connection.scalar(sa.select(oauth.c.status)) == "CONSUMED"
 
 
+def test_abandoned_logins_cannot_block_a_new_login(oauth_engine: Engine) -> None:
+    clock = ServerClock()
+    policy = OAuthTransactionPolicy(maximum_pending=3)
+    app = service(oauth_engine, clock=clock, policy=policy)
+    abandoned = []
+    for _ in range(3):
+        abandoned.append(app.start())
+        clock.value += timedelta(seconds=1)
+
+    wanted = app.start()
+    identity = app.resolve_callback(
+        state=wanted.state, verifier=wanted.verifier, code=CODE
+    )
+    assert identity.github_user_id == 42
+
+    # Only the oldest was dropped; the two newer ones still work.
+    for index, start in enumerate(abandoned):
+        if index == 0:
+            with pytest.raises(OAuthError) as error:
+                app.consume(state=start.state, verifier=start.verifier)
+            assert error.value.outcome is OAuthFailure.INVALID_TRANSACTION
+        else:
+            app.consume(state=start.state, verifier=start.verifier)
+
+
+def test_logins_being_completed_are_not_dropped(oauth_engine: Engine) -> None:
+    policy = OAuthTransactionPolicy(maximum_pending=1)
+    app = service(oauth_engine, policy=policy)
+    completing = app.start()
+    with PostgresUnitOfWork(oauth_engine) as unit:
+        assert unit.oauth_transactions.get_by_state_digest(
+            secret_digest(completing.state), lock=True
+        )
+        with pytest.raises(OAuthError) as error:
+            app.start()
+        assert error.value.outcome is OAuthFailure.CAPACITY_EXHAUSTED
+    app.consume(state=completing.state, verifier=completing.verifier)
+
+
 def test_concurrent_capacity_is_serialized(oauth_engine: Engine) -> None:
     maximum, contenders = 3, 12
     policy = OAuthTransactionPolicy(maximum_pending=maximum)
@@ -262,8 +301,7 @@ def test_concurrent_capacity_is_serialized(oauth_engine: Engine) -> None:
 
     with ThreadPoolExecutor(max_workers=contenders) as pool:
         results = list(pool.map(lambda _: race(), range(contenders)))
-    assert results.count("success") == maximum
-    assert results.count(OAuthFailure.CAPACITY_EXHAUSTED.value) == contenders - maximum
+    assert results == ["success"] * contenders
     with oauth_engine.connect() as connection:
         count = connection.scalar(
             sa.select(sa.func.count())

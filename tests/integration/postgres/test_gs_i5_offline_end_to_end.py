@@ -263,8 +263,19 @@ def _repository_responses() -> dict[str, object]:
             "check_suites": [],
         },
         f"/repos/{TARGET.owner}/{TARGET.repository}/commits/{HEAD}/check-runs?filter=latest&per_page=100": {
-            "total_count": 0,
-            "check_runs": [],
+            "total_count": 1,
+            "check_runs": [
+                {
+                    "id": 1,
+                    "name": "tests",
+                    "head_sha": HEAD,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "started_at": None,
+                    "completed_at": None,
+                    "app": {"id": 7},
+                }
+            ],
         },
         f"/repos/{TARGET.owner}/{TARGET.repository}/commits/{HEAD}/statuses?per_page=100": [],
     }

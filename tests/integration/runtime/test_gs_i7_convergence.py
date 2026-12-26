@@ -478,8 +478,19 @@ class _DeterministicRemote:
                 "check_suites": [],
             },
             f"{prefix}/commits/{self.head}/check-runs?filter=latest&per_page=100": {
-                "total_count": 0,
-                "check_runs": [],
+                "total_count": 1,
+                "check_runs": [
+                    {
+                        "id": 1,
+                        "name": "tests",
+                        "head_sha": self.head,
+                        "status": "completed",
+                        "conclusion": "success",
+                        "started_at": None,
+                        "completed_at": None,
+                        "app": {"id": 7},
+                    }
+                ],
             },
             f"{prefix}/commits/{self.head}/statuses?per_page=100": [],
         }

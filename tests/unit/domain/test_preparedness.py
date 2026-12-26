@@ -686,7 +686,7 @@ def test_check_identity_and_remote_generation_order_are_exact() -> None:
 
     assert _assess(
         evidence=_evidence(checks=(newer_success, older_failure))
-    ).verdict is (PreparednessVerdict.READY_FOR_HUMAN_REVIEW)
+    ).reason_codes == (PreparednessReasonCode.CHECK_AMBIGUITY,)
     assert _assess(
         evidence=_evidence(checks=(newer_success, same_time_higher_id_failure))
     ).reason_codes == (PreparednessReasonCode.REQUIRED_CHECK_UNSUCCESSFUL,)
@@ -922,7 +922,6 @@ def test_dismissing_a_superseded_opinion_keeps_the_active_replacement() -> None:
     [
         (_review(commit_id=None, state="CHANGES_REQUESTED"),),
         (_review(state="MYSTERY"),),
-        (_review(state="DISMISSED", dismisses_review_id=None),),
         (_review(state="DISMISSED", dismisses_review_id=999),),
         (_review(state="APPROVED", dismisses_review_id=999),),
         (
@@ -1206,7 +1205,7 @@ def test_check_run_remote_timing_rejects_clock_reversal() -> None:
     with pytest.raises(DomainValidationError, match="must not precede"):
         _check(
             started_at=NOW,
-            completed_at=NOW - timedelta(microseconds=1),
+            completed_at=NOW - timedelta(seconds=1, microseconds=1),
         )
 
 

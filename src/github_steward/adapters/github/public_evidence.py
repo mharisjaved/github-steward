@@ -1,0 +1,147 @@
+"""Anonymous evidence reader for one public pull request."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import NoReturn, cast
+
+from github_steward.adapters.github.wire_format import file_items, status_items
+from github_steward.domain.acquisition import (
+    AcquisitionError,
+    AcquisitionOutcome,
+    RepositoryTarget,
+)
+from github_steward.ports.github import (
+    EvidenceFacet,
+    GitHubReadPort,
+    GitHubResponse,
+    RecordedFacet,
+    RecordedGitHubResponse,
+)
+
+_PULL_LISTS = {
+    EvidenceFacet.FILES: "files",
+    EvidenceFacet.COMMITS: "commits",
+    EvidenceFacet.REVIEWS: "reviews",
+}
+
+
+class PublicGitHubEvidenceAdapter:
+    """Supply every evidence facet through the credential-free public client."""
+
+    def __init__(self, client: GitHubReadPort) -> None:
+        self._client = client
+
+    def read_anchor(self, target: RepositoryTarget) -> RecordedGitHubResponse:
+        response = self._client.get(_pull(target))
+        body = _object(response.value, "pull request")
+        base = _object(body.get("base"), "pull request base")
+        observed = _object(base.get("repo"), "base repository").get("full_name")
+        if (
+            isinstance(observed, str)
+            and observed != target.full_name
+            and observed.casefold() == target.full_name.casefold()
+        ):
+            _reject(f"repository name must be written exactly as {observed}")
+        return _recorded(response)
+
+    def read_facet(
+        self,
+        target: RepositoryTarget,
+        *,
+        head_sha: str,
+        facet: EvidenceFacet,
+    ) -> RecordedFacet:
+        commit = f"/repos/{target.full_name}/commits/{head_sha}"
+        if facet in _PULL_LISTS:
+            values, raw = self._pages(
+                f"{_pull(target)}/{_PULL_LISTS[facet]}?per_page=100",
+                lambda value: _array(value, facet.value),
+            )
+            if facet is EvidenceFacet.FILES:
+                values = file_items(values)
+            return RecordedFacet(values, raw)
+        if facet is EvidenceFacet.COMMIT_STATUSES:
+            values, raw = self._pages(
+                f"{commit}/statuses?per_page=100",
+                lambda value: _array(value, facet.value),
+            )
+            return RecordedFacet(status_items(values, head_sha=head_sha), raw)
+        if facet is EvidenceFacet.CHECK_RUNS:
+            totals: set[int] = set()
+
+            def check_runs(value: object) -> list[object]:
+                body = _object(value, "check runs")
+                totals.add(_count(body.get("total_count"), "check-run total_count"))
+                return _array(body.get("check_runs"), "check runs")
+
+            values, raw = self._pages(
+                f"{commit}/check-runs?filter=latest&per_page=100", check_runs
+            )
+            if len(totals) != 1:
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE,
+                    "check-run total_count changed between pages",
+                )
+            return RecordedFacet(values, raw, totals.pop())
+        if facet is EvidenceFacet.CHECK_SUITE_COUNT:
+            response = self._client.get(f"{commit}/check-suites")
+            body = _object(response.value, "check suites")
+            total = _count(body.get("total_count"), "check-suite total_count")
+            return RecordedFacet(total, (_recorded(response),), total)
+        if facet is EvidenceFacet.REQUESTED_REVIEWERS:
+            response = self._client.get(f"{_pull(target)}/requested_reviewers")
+            body = _object(response.value, "requested reviewers")
+            return RecordedFacet(
+                {
+                    "users": _array(body.get("users"), "requested users"),
+                    "teams": _array(body.get("teams"), "requested teams"),
+                },
+                (_recorded(response),),
+            )
+        raise RuntimeError("evidence facet inventory was incomplete")
+
+    def _pages(
+        self, path: str, items: Callable[[object], list[object]]
+    ) -> tuple[list[object], tuple[RecordedGitHubResponse, ...]]:
+        values: list[object] = []
+        raw: list[RecordedGitHubResponse] = []
+        current: str | None = path
+        while current is not None:
+            response = self._client.get(current)
+            values.extend(items(response.value))
+            raw.append(_recorded(response))
+            current = response.next_url
+        return values, tuple(raw)
+
+
+def _pull(target: RepositoryTarget) -> str:
+    return f"/repos/{target.full_name}/pulls/{target.pull_number}"
+
+
+def _recorded(response: GitHubResponse) -> RecordedGitHubResponse:
+    return RecordedGitHubResponse(
+        response.value, response.raw_sha256, response.response_bytes
+    )
+
+
+def _object(value: object, label: str) -> Mapping[str, object]:
+    if not isinstance(value, Mapping):
+        _reject(f"{label} was not a JSON object")
+    return cast(Mapping[str, object], value)
+
+
+def _array(value: object, label: str) -> list[object]:
+    if not isinstance(value, list):
+        _reject(f"{label} was not a JSON array")
+    return cast(list[object], value)
+
+
+def _count(value: object, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        _reject(f"{label} was not a nonnegative integer")
+    return value
+
+
+def _reject(message: str) -> NoReturn:
+    raise AcquisitionError(AcquisitionOutcome.MALFORMED_RESPONSE, message)
