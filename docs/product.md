@@ -43,10 +43,12 @@ time on it. This user is an assumption: no one outside the project has used it y
 | Release | What a user can do | State |
 | --- | --- | --- |
 | 1 | Check a public pull request with one command ([spec](specs/0001-check-public-pr.md)) | Built, not released |
+| 1b | Let GitHub start the check for every pull request ([spec](specs/0003-run-by-itself.md)) | Built, not yet run on GitHub |
 | 2 | Get the reasons explained in plain language by an LLM ([spec](specs/0002-explain-the-answer.md)) | Draft |
 
 ## Not now
 
-Hosting, a GitHub App for real users, private repositories, and any write to GitHub. The
-code for webhooks, background work and sign-in exists and is tested, but it is not part
+A server of our own, a GitHub App for real users, private repositories, and any write to
+GitHub. Running by itself costs nothing and needs no server
+([why](decisions/0009-run-on-githubs-computers.md)). The code for webhooks, background work and sign-in exists and is tested, but it is not part
 of either release.

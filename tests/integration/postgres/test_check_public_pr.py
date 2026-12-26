@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from itertools import count
+from pathlib import Path
 
 import httpx
 import pytest
@@ -40,10 +41,11 @@ def run(
     capsys: pytest.CaptureFixture[str],
 ) -> Run:
     monkeypatch.setenv("GITHUB_STEWARD_DATABASE_URL", postgres_database_url)
+    monkeypatch.delenv("GITHUB_STEWARD_TOKEN", raising=False)
     monkeypatch.setattr(
         cli,
         "PublicGitHubRestClient",
-        lambda: PublicGitHubRestClient(transport=github.transport()),
+        lambda token: PublicGitHubRestClient(token=token, transport=github.transport()),
     )
 
     def call(*extra: str) -> tuple[int, dict[str, object], str]:
@@ -402,3 +404,52 @@ def test_malformed_required_check_is_a_usage_error(run: Run, value: str) -> None
     with pytest.raises(SystemExit) as raised:
         run("--require-check", value)
     assert raised.value.code == 2
+
+
+def test_a_token_and_a_readable_report(
+    run: Run,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("GITHUB_STEWARD_TOKEN", "made-up-token")
+    github.token = "made-up-token"
+    github.set_runs(
+        check_run(1, "lint"), check_run(2, "[ready](x)", conclusion="failure")
+    )
+    report = tmp_path / "report.md"
+    report.write_text("before\n", encoding="utf-8")
+    code, output, error = run("--report", str(report))
+    shown = report.read_text(encoding="utf-8")
+    assert (code, output["answer"], error) == (0, "not ready", "")
+    assert shown.startswith("before\n## Pull request 7: not ready\n")
+    assert "- `[ready](x)`: a required check did not pass\n" in shown
+    assert "made-up-token" not in shown + json.dumps(output)
+
+
+def test_a_malformed_token_is_a_failure_without_an_answer(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_STEWARD_TOKEN", "two words")
+    code, output, error = run()
+    assert (code, output) == (1, {"outcome": "INVALID_REQUEST"})
+    assert "token" in error
+    assert "two words" not in error
+
+
+def test_a_report_that_cannot_be_written_is_a_failure(run: Run, tmp_path: Path) -> None:
+    code, output, error = run("--report", str(tmp_path / "missing" / "report.md"))
+    assert (code, output["saved"]) == (1, True)
+    assert "report" in error
+
+
+def test_a_private_repository_is_refused_after_one_request(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_STEWARD_TOKEN", "made-up-token")
+    github.token = "made-up-token"
+    github.pull["base"]["repo"]["private"] = True  # type: ignore[index]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert output["detail"] == "private repositories are not supported"
+    assert len(github.requests) == 1

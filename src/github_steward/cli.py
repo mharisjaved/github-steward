@@ -29,6 +29,7 @@ from github_steward.application.public_assessment import (
     PublicPullRequestAssessmentService,
     public_configuration_digest,
 )
+from github_steward.application.public_report import markdown_report
 from github_steward.domain.acquisition import (
     AcquisitionError,
     AcquisitionOutcome,
@@ -67,6 +68,11 @@ def _parser() -> argparse.ArgumentParser:
         type=_required_status,
         metavar="CONTEXT",
         help="judge only named checks and statuses; may be repeated",
+    )
+    check.add_argument(
+        "--report",
+        metavar="FILE",
+        help="also add the answer to this file, as Markdown for people",
     )
     operator = commands.add_parser("operator")
     operator_commands = operator.add_subparsers(dest="operator_command", required=True)
@@ -176,7 +182,8 @@ def _check(
     try:
         with engine.connect():
             pass  # Fail before spending GitHub requests.
-        with PublicGitHubRestClient() as github:
+        token = os.environ.get("GITHUB_STEWARD_TOKEN") or None
+        with PublicGitHubRestClient(token=token) as github:
             clock = SystemClock()
             pipeline = DeterministicPreparednessPipeline(
                 acquisition=CoherentRecordedAcquisitionService(
@@ -184,7 +191,7 @@ def _check(
                     clock=clock,
                     envelope_factory=envelope_payload,
                     acquisition_configuration_digest=public_configuration_digest(
-                        envelope_payload
+                        envelope_payload, signed_in=token is not None
                     ),
                 ),
                 unit_of_work_factory=lambda: PostgresUnitOfWork(engine),
@@ -220,6 +227,13 @@ def _main_check(arguments: argparse.Namespace) -> int:
         )
         return 1
     print(json.dumps(result.as_mapping(), separators=(",", ":"), sort_keys=True))
+    if arguments.report is not None:
+        try:
+            with open(arguments.report, "a", encoding="utf-8") as report:
+                report.write(markdown_report(result))
+        except OSError:
+            print("the report file could not be written", file=sys.stderr)
+            return 1
     return 0 if result.assessment is not None else 1
 
 
