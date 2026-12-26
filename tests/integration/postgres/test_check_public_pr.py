@@ -171,7 +171,11 @@ def test_checks_that_share_a_name_cannot_hide_each_other(
 
 @pytest.mark.parametrize(
     ("other", "answer", "codes"),
-    [("failure", "cannot tell", ["CHECK_AMBIGUITY"]), ("skipped", "ready", [])],
+    [
+        ("failure", "cannot tell", ["CHECK_AMBIGUITY"]),
+        ("skipped", "ready", []),
+        ("success", "ready", []),
+    ],
 )
 def test_a_skipped_check_with_odd_times_cannot_hide_a_failure(
     run: Run, github: FakeGitHub, other: str, answer: str, codes: list[str]
