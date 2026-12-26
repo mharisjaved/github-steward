@@ -19,11 +19,14 @@ target_metadata = metadata
 
 
 def _database_url() -> str:
-    url = os.environ.get("GS_TEST_DATABASE_URL")
-    if url is None:
-        raise RuntimeError("GS_TEST_DATABASE_URL is required")
+    # The test harness sets its own variable, which must win over a real database.
+    url = os.environ.get("GS_TEST_DATABASE_URL") or os.environ.get(
+        "GITHUB_STEWARD_DATABASE_URL"
+    )
+    if not url:
+        raise RuntimeError("GITHUB_STEWARD_DATABASE_URL is required")
     if not url.startswith("postgresql+psycopg://"):
-        raise RuntimeError("GS_TEST_DATABASE_URL must use postgresql+psycopg")
+        raise RuntimeError("the database URL must use postgresql+psycopg")
     return url
 
 
