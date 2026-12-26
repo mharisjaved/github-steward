@@ -739,6 +739,7 @@ class PublicGitHubRestClient:
         if status == 429:
             return AcquisitionOutcome.RATE_LIMITED.value
         mapping = {
+            301: AcquisitionOutcome.NOT_FOUND,
             403: AcquisitionOutcome.FORBIDDEN,
             404: AcquisitionOutcome.NOT_FOUND,
             422: AcquisitionOutcome.UNPROCESSABLE,
@@ -758,6 +759,8 @@ class PublicGitHubRestClient:
         outcome = AcquisitionOutcome(classification)
         raise AcquisitionError(
             outcome,
-            f"GitHub returned HTTP {response.status_code}",
+            "the repository was renamed or moved; use its current name"
+            if response.status_code == 301
+            else f"GitHub returned HTTP {response.status_code}",
             rate_limits=rate_limit_headers(response),
         )
