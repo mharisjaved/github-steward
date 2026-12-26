@@ -1,4 +1,5 @@
 name: steward
+run-name: steward for ${{ inputs.pull-request || github.event.workflow_run.head_branch }}
 
 on:
   # Runs from main, with the code of main, after the tests of a pull request.
