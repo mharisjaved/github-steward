@@ -97,7 +97,7 @@ acceptance_criteria:
   - id: "AC-0010"
     description: "LOGIN_SUCCEEDED, LOGIN_DENIED_NOT_AUTHORIZED, LOGOUT, REPOSITORY_REFRESH_REQUESTED, and PR_REFRESH_REQUESTED audit rows are appended atomically with their effects, OPERATOR_GRANTED and OPERATOR_REVOKED accompany administration, and PostgreSQL rejects every UPDATE or DELETE on operator_audit_event."
   - id: "AC-0011"
-    description: "Templates render only explicit view models under Jinja2 autoescape and StrictUndefined, and every browser response carries CSP, Cache-Control no-store, Referrer-Policy, nosniff, DENY framing, and Permissions-Policy headers set route-locally."
+    description: "Templates render only explicit view models under Jinja2 autoescape and StrictUndefined, and every response produced by an operator route handler carries CSP, Cache-Control no-store, Referrer-Policy, nosniff, DENY framing, and Permissions-Policy headers set route-locally."
   - id: "AC-0012"
     description: "POST /webhooks/github keeps bounded raw body, exact-byte HMAC-SHA256, then parse, and browser cookie, CSRF, origin, session, and template logic never intercepts it."
   - id: "AC-0013"
@@ -312,8 +312,10 @@ Templates are rendered by a Jinja2 environment with `select_autoescape` enabled
 by default and `StrictUndefined`; they receive only explicit frozen view models
 and a `CsrfFormView` created after validating the presented CSRF cookie against
 the stored digest. No raw row, service, token, or credential crosses the
-template boundary. Every browser response is passed through `secure_response`,
-which sets route-locally, without global middleware:
+template boundary. Every response an operator route handler produces is passed
+through `secure_response`, which sets the headers below route-locally, without
+global middleware. The framework's own plain-text 404, 405, and 500 responses do
+not carry them; they contain no operator data.
 
 ```text
 Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' data:;
