@@ -42,7 +42,7 @@ time on it. This user is an assumption: no one outside the project has used it y
 
 | Release | What a user can do | State |
 | --- | --- | --- |
-| 1 | Check a public pull request with one command ([spec](specs/0001-check-public-pr.md)) | On `dev`, not released |
+| 1 | Check a public pull request with one command ([spec](specs/0001-check-public-pr.md)) | Built, not released |
 | 2 | Get the reasons explained in plain language by an LLM ([spec](specs/0002-explain-the-answer.md)) | Draft |
 
 ## Not now
