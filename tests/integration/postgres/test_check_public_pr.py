@@ -113,6 +113,37 @@ def test_a_check_that_has_not_started_counts_as_running(
     assert _codes(output) == ["REQUIRED_CHECK_PENDING"]
 
 
+@pytest.mark.parametrize(
+    ("conclusion", "answer"), [("skipped", "ready"), ("success", "cannot tell")]
+)
+def test_only_a_skipped_check_may_end_before_it_starts(
+    run: Run, github: FakeGitHub, conclusion: str, answer: str
+) -> None:
+    # Seen on python/cpython and astral-sh/ruff on 2026-12-26, one second apart.
+    skipped = check_run(2, "report", conclusion=conclusion)
+    skipped["started_at"] = "2026-12-26T10:01:01Z"
+    github.set_runs(check_run(1, "lint"), skipped)
+    _, output, _ = run()
+    assert output["answer"] == answer
+
+
+@pytest.mark.parametrize(
+    ("other", "answer", "codes"),
+    [("failure", "cannot tell", ["CHECK_AMBIGUITY"]), ("skipped", "ready", [])],
+)
+def test_a_skipped_check_with_odd_times_cannot_hide_a_failure(
+    run: Run, github: FakeGitHub, other: str, answer: str, codes: list[str]
+) -> None:
+    first = check_run(1, "lint", conclusion=other)
+    skipped = check_run(2, "lint", conclusion="skipped")
+    first["started_at"] = "2026-12-26T10:01:00Z"
+    skipped["started_at"] = "2026-12-26T10:01:01Z"
+    github.set_runs(first, skipped)
+    _, output, _ = run()
+    assert output["answer"] == answer
+    assert _codes(output) == codes
+
+
 def test_a_check_that_finishes_later_turns_the_answer_to_ready(
     run: Run, github: FakeGitHub
 ) -> None:
@@ -179,6 +210,17 @@ def test_a_change_during_reading_cannot_be_told(run: Run, github: FakeGitHub) ->
     code, output, _ = run()
     assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
     assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+
+
+def test_a_renamed_repository_is_named_as_such(run: Run, github: FakeGitHub) -> None:
+    # Seen on encode/starlette, now Kludex/starlette, on 2026-12-26.
+    github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
+        301, headers={"Location": "https://api.github.com/repositories/1/pulls/7"}
+    )
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_ROUTE_FAILURE"]
+    assert "renamed or moved" in str(output["detail"])
 
 
 def test_rate_limit_says_when_to_retry(run: Run, github: FakeGitHub) -> None:
