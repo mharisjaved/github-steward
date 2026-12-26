@@ -274,7 +274,7 @@ details li { margin-bottom: 6px; }
       name: "Evidence reader", does: "Reads the facts twice and compares",
       claim: "GitHub cannot hold still for a photo, so Steward takes two and keeps them only if they match.",
       fig: '<div class="controls" role="group" aria-label="What happens during the reading"><label><input type="radio" name="ev" value="still" checked>Nothing changes</label><label><input type="radio" name="ev" value="move">A commit lands midway</label></div><ol class="flow" id="evflow"><li><b>Pull request</b><span>look 1</span></li><li><b>All facts</b><span>first pass</span></li><li><b>Pull request</b><span>look 2</span></li><li><b>All facts</b><span>second pass</span></li><li><b>Pull request</b><span>look 3</span></li></ol><p class="result" id="evresult" aria-live="polite"></p>',
-      cap: "The facts are of seven kinds: files, commits, reviews, requested reviewers, the check suite count, check runs and commit statuses. Each arrives by its own request, at a slightly different moment.",
+      cap: "The facts are of seven kinds: files, commits, reviews, requested reviewers, check suites, check runs and commit statuses. Each arrives by its own request, at a slightly different moment.",
       what: "Reads everything twice, with a look at the pull request before, between and after. If all looks and both passes match, it seals the evidence with a time and a digest.",
       why: "The facts come from many requests. Without a comparison there is no way to know they describe the same moment.",
       without: "It could join the old commit's passing checks to a new commit nobody has tested, and call it ready.",

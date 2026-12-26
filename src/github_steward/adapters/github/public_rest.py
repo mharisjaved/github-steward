@@ -317,7 +317,12 @@ def _parse_raw_endpoint(
         if parts[6] == "check-suites":
             kind = _EndpointKind.CHECK_SUITES
             if pairs:
-                _reject_policy("check-suite endpoint did not allow a query")
+                paginatable = True
+                per_page = 100
+                invariants = (("per_page", "100"),)
+                page, page_explicit, allowed_query_keys = _paged_query(
+                    pairs, invariants
+                )
         elif parts[6] == "check-runs":
             kind = _EndpointKind.CHECK_RUNS
             paginatable = True
@@ -450,8 +455,8 @@ def _next_link(
 ) -> _CanonicalEndpoint | None:
     if value is None:
         return None
-    if origin.kind is _EndpointKind.CHECK_SUITES:
-        # Only total_count is read, so further suite pages are never needed.
+    if origin.kind is _EndpointKind.CHECK_SUITES and not origin.paginatable:
+        # Without a page size only total_count is read, so no page is missing.
         return None
     if not origin.paginatable:
         _reject_policy("non-paginatable endpoint returned a Link header")

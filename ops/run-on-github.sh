@@ -42,6 +42,10 @@ for number in $numbers; do
     continue
   fi
   judged=$(jq --raw-output '.head_sha // empty' <<<"$answer")
+  if [[ -n "$sha" && -z "$judged" ]]; then
+    # The facts did not hold still, so ask whether a newer commit was the reason.
+    judged=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .head.sha) || judged=
+  fi
   if [[ -n "$sha" && -n "$judged" && "$judged" != "$sha" ]]; then
     echo "Pull request $number got a newer commit meanwhile. Its own run judges it." \
       >>"$GITHUB_STEP_SUMMARY"

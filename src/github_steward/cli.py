@@ -180,8 +180,9 @@ def _check(
         raise RuntimeError("GITHUB_STEWARD_DATABASE_URL is required")
     engine = sa.create_engine(database_url, pool_pre_ping=True, hide_parameters=True)
     try:
-        with engine.connect():
-            pass  # Fail before spending GitHub requests.
+        with engine.connect() as connection:
+            # Fail before spending GitHub requests, also when the tables are missing.
+            connection.execute(sa.text("SELECT 1 FROM preparedness_profile LIMIT 0"))
         token = os.environ.get("GITHUB_STEWARD_TOKEN") or None
         with PublicGitHubRestClient(token=token) as github:
             clock = SystemClock()
@@ -202,16 +203,22 @@ def _check(
                 pipeline=pipeline,
                 unit_of_work_factory=lambda: PostgresUnitOfWork(engine),
                 envelope_factory=envelope_payload,
+                clock=clock,
             ).assess(target, required_checks=checks, required_statuses=statuses)
     finally:
         engine.dispose()
 
 
 def _main_check(arguments: argparse.Namespace) -> int:
-    """Return 0 when an answer was reached and saved, otherwise 1."""
+    """Return 0 for a saved answer, 2 for wrong arguments, otherwise 1."""
 
     try:
         target = RepositoryTarget(arguments.owner, arguments.repo, arguments.pull)
+    except DomainValidationError as exc:
+        print('{"outcome":"INVALID_REQUEST"}')
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
         result = _check(target, arguments.require_check, arguments.require_status)
     except DomainValidationError as exc:
         print('{"outcome":"INVALID_REQUEST"}')

@@ -11,7 +11,14 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
-from tests.github_wire import HEAD, FakeGitHub, check_run, commit_status, review
+from tests.github_wire import (
+    HEAD,
+    FakeGitHub,
+    check_run,
+    check_suite,
+    commit_status,
+    review,
+)
 
 from github_steward import cli
 from github_steward.adapters.github.public_rest import PublicGitHubRestClient
@@ -19,6 +26,7 @@ from github_steward.adapters.postgres.metadata import (
     preparedness_assessment,
     preparedness_profile,
 )
+from github_steward.application import preparedness
 from github_steward.application.public_assessment import REASON_MEANINGS
 from github_steward.domain.preparedness import PreparednessReasonCode
 
@@ -201,6 +209,60 @@ def test_a_check_that_finishes_later_turns_the_answer_to_ready(
     github.set_runs(check_run(1, "lint"))
     _, output, _ = run()
     assert (output["answer"], output["reasons"]) == ("ready", [])
+
+
+def test_a_workflow_that_gets_its_approval_turns_the_answer_to_ready(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.suites.append(check_suite(2, "completed", "action_required"))
+    _, output, _ = run()
+    assert _codes(output) == ["WORKFLOW_NOT_FINISHED"]
+    # The same suite moves on before its first check exists.
+    later = "2026-12-26T10:02:00Z"
+    github.suites[-1] = check_suite(2, "queued", updated_at=later)
+    _, output, _ = run()
+    assert _codes(output) == ["WORKFLOW_NOT_FINISHED"]
+    later = "2026-12-26T10:05:00Z"
+    github.suites[-1] = check_suite(2, "completed", "success", runs=1, updated_at=later)
+    github.set_runs(check_run(1, "lint"), check_run(2, "tests"))
+    _, output, _ = run()
+    assert (output["answer"], output["reasons"]) == ("ready", [])
+
+
+def test_an_older_look_at_a_workflow_cannot_replace_a_newer_one(
+    run: Run, github: FakeGitHub
+) -> None:
+    newer = check_suite(
+        2, "completed", "startup_failure", updated_at="2026-12-26T10:02:00Z"
+    )
+    github.suites.append(newer)
+    assert run()[1]["answer"] == "not ready"
+    github.suites[-1] = check_suite(2, "queued")
+    assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
+
+
+def test_a_workflow_that_ends_without_a_new_check_turns_the_answer_to_ready(
+    run: Run, github: FakeGitHub
+) -> None:
+    # Between two jobs, all checks that exist have passed, but more may come.
+    github.suites[0] = check_suite(1, "in_progress", runs=1)
+    assert _codes(run()[1]) == ["WORKFLOW_NOT_FINISHED"]
+    # Everything within the same second, which is as exact as GitHub's times are.
+    github.suites[0] = check_suite(1, "completed", "success", runs=1)
+    assert run()[1]["answer"] == "ready"
+
+
+def test_a_record_from_before_workflows_were_read_does_not_block(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.suites.append(check_suite(2, "completed", "startup_failure"))
+    with monkeypatch.context() as before:
+        before.setattr(preparedness, "_workflows", lambda _: None)
+        assert run()[1]["answer"] == "ready"  # The fault, saved as it was then.
+    assert _codes(run()[1]) == ["WORKFLOW_FAILED_TO_START"]
+    # The new record took its place, so an older look is refused again.
+    github.suites[-1] = check_suite(2, "queued", updated_at="2026-12-26T09:58:00Z")
+    assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
 
 
 def test_a_dismissed_objection_no_longer_blocks(run: Run, github: FakeGitHub) -> None:
@@ -392,6 +454,24 @@ def test_database_trouble_is_reported_before_any_request_and_hides_the_url(
     code, output, error = run()
     assert (code, output) == (1, {"outcome": "PERSISTENCE_FAILURE"})
     assert "hidden-value" not in error
+    assert github.requests == []
+
+
+def test_a_database_without_tables_costs_no_request(
+    run: Run,
+    github: FakeGitHub,
+    postgres_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = sa.make_url(postgres_database_url).update_query_dict(
+        {"options": "-csearch_path=nowhere"}
+    )
+    monkeypatch.setenv(
+        "GITHUB_STEWARD_DATABASE_URL", url.render_as_string(hide_password=False)
+    )
+    code, output, error = run()
+    assert (code, output) == (1, {"outcome": "PERSISTENCE_FAILURE"})
+    assert "alembic upgrade head" in error
     assert github.requests == []
 
 
