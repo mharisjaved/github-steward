@@ -237,7 +237,20 @@ def create_operator_web_app(
     webhook_ingress: GitHubWebhookIngress | None = None,
     webhook_max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
 ) -> Starlette:
-    """Compose browser routes and, when supplied, the isolated webhook route."""
+    """Compose browser routes and, when supplied, the isolated webhook route.
+
+    Nothing in this package starts a server yet. Whatever does must:
+
+    - keep query strings out of access logs, in the server and in any proxy.
+      Uvicorn logs them by default, and the query of /auth/github/callback holds
+      the login code and state. Pass ``access_log=False`` or redact that route.
+    - serve ``public_origin`` over HTTPS. The ``__Host-`` cookies require it.
+    - pass ``session_maintenance``. Without it old sessions are never deleted and
+      an active session is not extended.
+    - if reachable from the internet, limit requests per client address to
+      /auth/github/start in the proxy. The application cannot do this itself,
+      because behind a proxy it sees only the proxy's address.
+    """
 
     browser = OperatorBrowserRoutes(
         configuration=configuration,
