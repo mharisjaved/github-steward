@@ -75,7 +75,8 @@ And one card for each repair:
 10. `ready`: every step finished, and none is open. It says how many suspicions were studied,
     and that no proven fault does not mean no fault.
 11. A fault is open until both its tests pass twice on `dev`, or the owner sets it aside with a
-    reason, which stays visible. Proofs and reasons are kept in a folder that Git ignores. They
+    reason, which stays visible. It makes no difference whether the fault is new or already on
+    `main` (owner, 2026-12-28): the first self-check found a wrong `ready` that was on both. Proofs and reasons are kept in a folder that Git ignores. They
     survive a new start, and the reviewer gets the list so that it does not report them again.
 
 **The owner decides**
@@ -135,5 +136,4 @@ If step B does not beat the plain prompt, the prompt stays and the agents go.
 
 ## Open questions
 
-- Does a proven fault that is already on `main` also stop a release? Rule 11 says yes, unless
-  the owner sets it aside. Owner.
+None. The status becomes Agreed when the owner agrees to the whole page.
