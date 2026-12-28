@@ -136,7 +136,7 @@ was "not found", and the operator command did not name a missing setting.
 | Rules | Check | Pass mark |
 | --- | --- | --- |
 | 1, 2, 5 to 13 | Tests without any agent, with made-up findings | All pass |
-| 3 to 5 | Known faults found, three runs each, against the plain prompt | Proposed: at least 3 more |
+| 3 to 5 | Known faults found, three runs each, against the plain prompt | Proposed: at least 3 more. Decided after [card 6](../cards/0006-a-fair-score-to-beat.md) |
 | 5 | "Proven" faults that the owner rejects | Proposed: at most 1 in 5 |
 | All together | One real release of this project | Written down here, also what was missed |
 
