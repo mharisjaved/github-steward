@@ -1,5 +1,20 @@
 # Product
 
+## Goal
+
+**A trusted gate before `main`.** AI agents look for hidden faults, plain code proves them, and a
+person decides.
+
+The goal is reached when all three are true (owner, 2026-12-29):
+
+1. The agents find more of the 22 known faults than one plain prompt does. If they cannot, the
+   prompt stays, and the owner decides whether that is enough.
+2. One real release of this project has gone through the whole check: find, prove, repair,
+   approve.
+3. The owner can explain the system in ten minutes, without notes.
+
+Work that brings none of these closer waits.
+
 ## Problem
 
 A reviewer opens a pull request, starts reading, and then finds a failing check, a
@@ -44,8 +59,8 @@ time on it. This user is an assumption: no one outside the project has used it y
 | --- | --- | --- |
 | 1 | Check a public pull request with one command ([spec](specs/0001-check-public-pr.md)) | Built, not released |
 | 1b | Let GitHub start the check for every pull request ([spec](specs/0003-run-by-itself.md)) | Built and tried on GitHub, not released |
-| 2 | Get the reasons explained in plain language by an LLM ([spec](specs/0002-explain-the-answer.md)) | Draft |
-| 3 | Check everything on `dev` before a release, with AI agents that must prove what they find ([spec](specs/0004-check-a-release.md)) | Agreed, being built before 2 |
+| 3 | Check everything on `dev` before a release, with AI agents that must prove what they find ([spec](specs/0004-check-a-release.md)) | Being built, this is the goal |
+| 2 | Get the reasons explained in plain language by an LLM ([spec](specs/0002-explain-the-answer.md)) | Draft, after the goal |
 
 ## Not now
 
