@@ -143,3 +143,13 @@ def test_a_damaged_assessment_is_an_error_and_not_missing(
         for path in (pulls, f"{pulls}/{PULL}", f"{pulls}/{PULL + 1}")
     ]
     assert answers == [503, 503, 404]
+
+
+def test_number_zero_is_not_found(postgres_engine: Engine) -> None:
+    site = build_site(postgres_engine)
+    repository = f"/repositories/{site.repository_id}"
+    for path in ("/repositories/0", "/repositories/00/pulls", f"{repository}/pulls/0"):
+        assert site.request("GET", path).status_code == 404
+    assert (
+        site.request("GET", f"/repositories/0{site.repository_id}").status_code == 200
+    )

@@ -40,13 +40,27 @@ from github_steward.domain.operator_identity import OperatorAuthorizationV1, pos
 from github_steward.domain.preparedness import RequiredCheck, RequiredStatus
 from github_steward.infrastructure.clock import SystemClock
 
-# Driver and configuration exceptions may contain credentials or bind values, so this is
-# said instead. A missing driver, as with `postgresql://`, is an ImportError.
-_DATABASE_ERRORS = (RuntimeError, ImportError, sa.exc.SQLAlchemyError)
 _DATABASE_ADVICE = (
     "the database could not be used; check GITHUB_STEWARD_DATABASE_URL "
     "and run 'alembic upgrade head'"
 )
+
+
+def _database() -> sa.Engine:
+    """Read the address. A wrong one can hold a password, so no message repeats it."""
+
+    address = os.environ.get("GITHUB_STEWARD_DATABASE_URL")
+    if not address:
+        raise RuntimeError("GITHUB_STEWARD_DATABASE_URL is required")
+    try:
+        return sa.create_engine(address, pool_pre_ping=True, hide_parameters=True)
+    except (ValueError, ImportError, sa.exc.SQLAlchemyError):
+        # A part of the password can be taken for the port; `postgresql://` alone asks
+        # for a driver that is not installed.
+        raise RuntimeError(
+            "GITHUB_STEWARD_DATABASE_URL is not a usable address; "
+            "it starts with postgresql+psycopg://"
+        ) from None
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -132,10 +146,7 @@ def _operator_facts(value: OperatorAuthorizationV1) -> dict[str, object]:
 
 
 def _run_operator(command: str, github_user_id: int | None) -> dict[str, object]:
-    database_url = os.environ.get("GITHUB_STEWARD_DATABASE_URL")
-    if not database_url:
-        raise RuntimeError("operator database is not configured")
-    engine = sa.create_engine(database_url, pool_pre_ping=True, hide_parameters=True)
+    engine = _database()
     try:
         service = OperatorAdminService(
             unit_of_work_factory=lambda: PostgresUnitOfWork(engine), clock=SystemClock()
@@ -154,13 +165,12 @@ def _run_operator(command: str, github_user_id: int | None) -> dict[str, object]
 
 
 def _run(target: RepositoryTarget) -> AcquisitionResult:
-    database_url = os.environ.get("GITHUB_STEWARD_DATABASE_URL")
-    if not database_url:
+    try:
+        engine = _database()
+    except RuntimeError as exc:
         raise AcquisitionError(
-            AcquisitionOutcome.PERSISTENCE_FAILURE,
-            "GITHUB_STEWARD_DATABASE_URL is required",
-        )
-    engine = sa.create_engine(database_url, pool_pre_ping=True)
+            AcquisitionOutcome.PERSISTENCE_FAILURE, str(exc)
+        ) from None
     try:
         with PublicGitHubRestClient() as github:
             receipt = SyntheticReceiptService(
@@ -183,10 +193,7 @@ def _check(
     checks: Sequence[RequiredCheck],
     statuses: Sequence[RequiredStatus],
 ) -> PublicAssessmentResult:
-    database_url = os.environ.get("GITHUB_STEWARD_DATABASE_URL")
-    if not database_url:
-        raise RuntimeError("GITHUB_STEWARD_DATABASE_URL is required")
-    engine = sa.create_engine(database_url, pool_pre_ping=True, hide_parameters=True)
+    engine = _database()
     try:
         with engine.connect() as connection:
             # Fail before spending GitHub requests, also when the tables are missing.
@@ -232,7 +239,8 @@ def _main_check(arguments: argparse.Namespace) -> int:
         print('{"outcome":"INVALID_REQUEST"}')
         print(str(exc), file=sys.stderr)
         return 1
-    except _DATABASE_ERRORS:
+    except (RuntimeError, sa.exc.SQLAlchemyError):
+        # Driver exceptions may contain credentials or bind values.
         print('{"outcome":"PERSISTENCE_FAILURE"}')
         print(_DATABASE_ADVICE, file=sys.stderr)
         return 1
@@ -256,7 +264,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             output = _run_operator(
                 arguments.operator_command, getattr(arguments, "github_user_id", None)
             )
-        except (ValueError, *_DATABASE_ERRORS):
+        except (RuntimeError, ValueError, sa.exc.SQLAlchemyError):
+            # Driver exceptions may contain credentials or bind values.
             print('{"outcome":"PERSISTENCE_FAILURE"}')
             print(_DATABASE_ADVICE, file=sys.stderr)
             return 1

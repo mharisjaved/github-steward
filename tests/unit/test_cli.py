@@ -114,28 +114,36 @@ def test_operator_configuration_failure_does_not_expose_exception(
 
 @pytest.mark.parametrize(
     "address",
-    [None, "", "no address", "postgresql://operator:secret@127.0.0.1/steward"],
+    [
+        None,
+        "",
+        "no address",
+        "postgresql://operator:secret@127.0.0.1/steward",
+        "postgresql+psycopg://operator:first@half:secret@127.0.0.1:1/steward",
+        "postgresql+psycopg://operator:secret@127.0.0.1:port/steward",
+    ],
 )
 @pytest.mark.parametrize(
     "command",
     [
-        ["operator", "list"],
-        ["check-public-pr", "--owner", "o", "--repo", "r", "--pull", "1"],
+        "operator list",
+        "check-public-pr --owner o --repo r --pull 1",
+        "acquire-public-pr --owner o --repo r --pull 1",
     ],
 )
 def test_a_missing_or_wrong_database_setting_is_named(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    command: list[str],
+    command: str,
     address: str | None,
 ) -> None:
     if address is None:
         monkeypatch.delenv("GITHUB_STEWARD_DATABASE_URL", raising=False)
     else:
         monkeypatch.setenv("GITHUB_STEWARD_DATABASE_URL", address)
-    assert cli.main(command) == 1
+    assert cli.main(command.split()) == 1
     output = capsys.readouterr()
-    assert json.loads(output.out) == {"outcome": "PERSISTENCE_FAILURE"}
+    assert json.loads(output.out)["outcome"] == "PERSISTENCE_FAILURE"
     assert "GITHUB_STEWARD_DATABASE_URL" in output.err
     assert "secret" not in output.err
 
@@ -144,7 +152,7 @@ def test_operator_requires_database_configuration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("GITHUB_STEWARD_DATABASE_URL", raising=False)
-    with pytest.raises(RuntimeError, match="not configured"):
+    with pytest.raises(RuntimeError, match="is required"):
         cli._run_operator("list", None)
 
 

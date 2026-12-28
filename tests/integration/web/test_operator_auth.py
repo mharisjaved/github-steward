@@ -917,15 +917,6 @@ def test_unreadable_data_is_an_error_and_not_missing(
     assert response.status_code == 503 and response.content == b""
 
 
-@pytest.mark.parametrize(
-    "target", ["/repositories/0", "/repositories/00/pulls", "/repositories/101/pulls/0"]
-)
-def test_number_zero_is_not_found(target: str) -> None:
-    application, _, _ = app(surface_reader=FakeSurfaceReader())
-    response = web_client(application).get(target, headers=_operator_cookie())
-    assert response.status_code == 404
-
-
 @pytest.mark.parametrize("digits", [19, 4_300, 4_301, 20_000])
 @pytest.mark.parametrize(
     "target",
