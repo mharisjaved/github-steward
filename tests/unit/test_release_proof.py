@@ -1,5 +1,6 @@
 """Rules 5, 6 and 8 of docs/specs/0004-check-a-release.md, without any agent."""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -19,7 +20,7 @@ def _pair(
 ) -> TestPair:
     file = tmp_path / "test_new.py"
     file.write_text(
-        "import os\nimport pathlib\nimport pytest\nfrom sample import double\n\n"
+        "import os\nimport pathlib\nimport pytest\nfrom sample import call, double\n\n"
         f"def test_fault():\n    {fault}\n\n"
         f"def test_control():\n    {control}\n"
     )
@@ -32,7 +33,8 @@ def _pair(
         ("compared", "passed", Verdict.PROVEN),
         ("passed", "passed", Verdict.NOT_SHOWN),
         ("error", "passed", Verdict.NOT_SHOWN),
-        ("skipped", "passed", Verdict.NOT_SHOWN),
+        ("skipped", "passed", Verdict.UNFINISHED),
+        ("setup", "passed", Verdict.UNFINISHED),
         ("compared", "compared", Verdict.UNFINISHED),
         ("compared", "error", Verdict.UNFINISHED),
         ("compared", "skipped", Verdict.UNFINISHED),
@@ -70,6 +72,10 @@ def test_5_real_runs_in_fresh_copies(project: Path, tmp_path: Path) -> None:
         # A crash has to be caught and compared, also one that looks like a comparison.
         "double(0)": Verdict.NOT_SHOWN,
         "double(5)": Verdict.NOT_SHOWN,
+        # A stand-in that gets a call it does not know is not a comparison either.
+        "call(lambda: pytest.fail('unexpected'))": Verdict.NOT_SHOWN,
+        "pytest.skip('no database')": Verdict.UNFINISHED,
+        "import tempfile; assert len(tempfile.gettempdir()) > 40": Verdict.PROVEN,
     }
 
     def verdict(item: tuple[int, str]) -> Verdict:
@@ -150,3 +156,29 @@ def test_an_unknown_commit_is_a_failure_and_no_answer(
 ) -> None:
     with pytest.raises(RunFailed):
         fresh_copy(project, "no-such-commit", tmp_path / "copy")
+
+
+def test_5_a_test_with_parameters_counts_as_one() -> None:
+    run = {f"{FAULT}[1]": "passed", f"{FAULT}[3]": "compared", CONTROL: "passed"}
+    assert judge([run, run], FAULT, CONTROL).verdict is Verdict.PROVEN
+    run[f"{FAULT}[4]"] = "setup"
+    assert judge([run, run], FAULT, CONTROL).verdict is Verdict.UNFINISHED
+
+
+def test_a_folder_can_end_with_a_slash() -> None:
+    pair = TestPair(Path("test_new.py"), "a", "b", "tests/unit/")
+    assert pair.place == "tests/unit/test_found_new.py"
+
+
+def test_nothing_that_a_test_started_stays(project: Path, tmp_path: Path) -> None:
+    mark = tmp_path / "still-running"
+    late = f"import time; time.sleep(6); open({str(mark)!r}, 'w')"
+    pair = _pair(
+        tmp_path,
+        "import subprocess, sys\n"
+        f"    subprocess.Popen([sys.executable, '-c', {late!r}])\n"
+        "    assert double(3) == 6",
+    )
+    proof = prove(project, "HEAD", pair, tmp_path / "work")
+    time.sleep(6)
+    assert proof.verdict is Verdict.PROVEN and not mark.exists()

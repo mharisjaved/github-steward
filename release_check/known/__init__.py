@@ -20,6 +20,7 @@ from release_check.copies import (
 
 HERE = Path(__file__).parent
 PROMPTS = HERE.parent / "prompts"
+RULES = HERE / "RULES.md"
 
 
 @dataclass(frozen=True)
@@ -95,9 +96,11 @@ def hand_out(repository: Path, version: KnownVersion, folder: Path) -> Sequence[
     """Prepare a folder for the agent, with nothing in it that tells the known faults."""
 
     code = fresh_copy(repository, version.before, folder / "code")
+    # Old work records. They name places on the computer of the owner.
+    shutil.rmtree(code / ".afef", ignore_errors=True)
     change = change_between(repository, version.start, version.before)
     (folder / "CHANGE.diff").write_bytes(change)
-    shutil.copy(HERE / "RULES.md", folder)
+    shutil.copy(RULES, folder)
     shutil.copy(PROMPTS / "plain.md", folder / "TASK.md")
     (folder / "answer").mkdir()
     script = folder / "run-tests"

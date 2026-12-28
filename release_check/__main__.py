@@ -54,8 +54,12 @@ def _score(version: KnownVersion, folder: Path, work: Path) -> int:
             print(
                 f"   gone after repair: {item.repaired_by or 'none of the known ones'}"
             )
-    proven = [item for item in scored if item.proof.verdict is Verdict.PROVEN]
+        if item.not_finished:
+            print(f"   the repairs could not be tried: {item.not_finished}")
+    proven = [item for item in scored if item.counts]
     known = [item for item in proven if item.repaired_by]
+    if any(item.not_finished for item in scored):
+        print("This score is not complete. Run it again.")
     print(
         f"{len(scored)} reported, {len(proven)} proven, {len(known)} gone after a known "
         f"repair. The version has {len(version.faults)} known faults:"

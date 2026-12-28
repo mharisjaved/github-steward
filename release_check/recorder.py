@@ -25,8 +25,9 @@ def _failed_at_its_comparison(
         for entry in excinfo.traceback
         if (path := Path(str(entry.path))).is_relative_to(root)
     ]
-    # An assertion inside the program is a crash of the program, not a comparison.
-    return bool(inside) and inside[-1].is_relative_to(root / "tests")
+    # Once the program is involved, it is a crash: its own assertion, or a stand-in in the
+    # test that got a call it does not know.
+    return bool(inside) and all(path.is_relative_to(root / "tests") for path in inside)
 
 
 @pytest.hookimpl(wrapper=True)
@@ -38,17 +39,17 @@ def pytest_runtest_makereport(
         outcome = "skipped"
     elif report.passed:
         outcome = "passed"
-    elif (
-        call.when == "call"
-        and call.excinfo is not None
-        and _failed_at_its_comparison(call.excinfo, item.config.rootpath)
+    elif call.when != "call":
+        outcome = "setup"
+    elif call.excinfo is not None and _failed_at_its_comparison(
+        call.excinfo, item.config.rootpath
     ):
         outcome = "compared"
     else:
         outcome = "error"
     before = _results.get(item.nodeid, "passed")
-    # A crash while cleaning up spoils the result, whatever the test itself said.
-    if before == "passed" or outcome == "error":
+    # A failure while cleaning up spoils the result, whatever the test itself said.
+    if before == "passed" or outcome == "setup":
         _results[item.nodeid] = outcome
     return report
 

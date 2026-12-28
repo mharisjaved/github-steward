@@ -28,6 +28,8 @@ def project(tmp_path: Path) -> Path:
         "    if n == 0:\n"
         "        raise KeyError('zero')\n"
         "    return 7 if n == 3 else 2 * n\n"
+        "def call(function):\n"
+        "    return function()\n"
     )
     git(repository, "init", "-q")
     git(repository, "add", ".")

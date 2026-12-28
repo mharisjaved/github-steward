@@ -1,15 +1,17 @@
 """Score the answer of a reviewer against the known faults of one version. No AI in here."""
 
 import json
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from release_check.copies import RunFailed
-from release_check.known import KnownVersion
-from release_check.proof import Proof, TestPair, Verdict, judge, prove, run_pair
+from release_check.copies import fresh_copy
+from release_check.known import RULES, KnownVersion
+from release_check.proof import PASSES, Proof, TestPair, Verdict, prove
 
 MOST_FINDINGS = 10
+FEWEST_WORDS = 5
 
 
 class BadAnswer(ValueError):
@@ -38,6 +40,14 @@ class Scored:
     rule_exists: bool
     # The first repair after which both tests pass. A person still says which fault it is.
     repaired_by: str | None
+    # Why the repairs could not be tried. Then nothing is known, which is not a miss.
+    not_finished: str | None
+
+    @property
+    def counts(self) -> bool:
+        """Rules 5 and 6: proven, and a document says what is right."""
+
+        return self.proof.verdict is Verdict.PROVEN and self.rule_exists
 
 
 def read_answer(folder: Path) -> Answer:
@@ -80,12 +90,17 @@ def _plain(text: str) -> str:
     return " ".join(text.replace("`", "").split()).strip(' ".').lower()
 
 
-def rule_exists(rule: str, code: Path, rules: Path) -> bool:
-    """Whether the sentence stands in the rules, the README or a document."""
+def rule_exists(rule: str, code: Path) -> bool:
+    """Whether these words stand in a spec, a decision, the README or the common list.
+
+    `code` is a fresh copy: an agent could have written into the one it worked in.
+    """
 
     wanted = _plain(rule)
-    files = [rules, code / "README.md", *(code / "docs").rglob("*.md")]
-    return len(wanted.split()) >= 4 and any(
+    files = [RULES, code / "README.md"]
+    for folder in ("specs", "decisions"):
+        files += (code / "docs" / folder).glob("*.md")
+    return len(wanted.split()) >= FEWEST_WORDS and any(
         wanted in _plain(file.read_text()) for file in files if file.is_file()
     )
 
@@ -93,27 +108,33 @@ def rule_exists(rule: str, code: Path, rules: Path) -> bool:
 def score(
     repository: Path, version: KnownVersion, handed_out: Path, work: Path
 ) -> tuple[Scored, ...]:
+    answer = read_answer(handed_out / "answer")
+    shutil.rmtree(work, ignore_errors=True)
+    code = fresh_copy(repository, version.before, work / "documents")
     result = []
-    for number, finding in enumerate(read_answer(handed_out / "answer").findings, 1):
+    for number, finding in enumerate(answer.findings, 1):
         place = work / str(number)
         proof = prove(repository, version.before, finding.pair, place)
-        repaired_by = None
+        known = rule_exists(finding.rule, code)
         if proof.verdict is Verdict.PROVEN:
-            repaired_by = _first_repair(repository, version, finding.pair, place)
-        known = rule_exists(finding.rule, handed_out / "code", handed_out / "RULES.md")
-        result.append(Scored(finding, proof, known, repaired_by))
+            repaired_by, not_finished = _first_repair(
+                repository, version, finding.pair, place
+            )
+        else:
+            repaired_by, not_finished = None, None
+        result.append(Scored(finding, proof, known, repaired_by, not_finished))
     return tuple(result)
 
 
 def _first_repair(
     repository: Path, version: KnownVersion, pair: TestPair, work: Path
-) -> str | None:
+) -> tuple[str | None, str | None]:
+    """The first repair that makes the fault go away, or why this is not known."""
+
     for fix in version.fixes:
-        try:
-            runs = run_pair(repository, fix, pair, work / fix)
-        except RunFailed:
-            continue
-        passed = all(run.get(name) == "passed" for run in runs for name in pair.names)
-        if passed and judge(runs, *pair.names).verdict is Verdict.NOT_SHOWN:
-            return fix
-    return None
+        proof = prove(repository, fix, pair, work / fix)
+        if proof.verdict is Verdict.UNFINISHED:
+            return None, f"{fix}: {proof.reason}"
+        if proof == PASSES:
+            return fix, None
+    return None, None

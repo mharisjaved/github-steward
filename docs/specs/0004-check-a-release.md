@@ -1,7 +1,8 @@
 # 0004: Check a release with three agents
 
-Status: Agreed, 2026-12-28. Nothing is built yet. It was tried once by hand
-([findings 0001](../findings/0001-first-self-check.md)).
+Status: Agreed, 2026-12-28. Step A is being built in `release_check/`: the known
+faults, the proof check and a first score. No agent of the design exists yet. It was tried once
+by hand ([findings 0001](../findings/0001-first-self-check.md)).
 
 ## Why
 
@@ -112,8 +113,23 @@ without history, and the broken rule if no document had it yet. A fault counts a
 prover's test fails before the fix and passes after it, and a person confirms once that it is
 the same fault.
 
-On 2026-12-28 the tests of 23 past fixes were run on the version before each. 7 can be used
-now, 9 need a database and were not tried, 4 need a new test, and 3 cannot be used as they are.
+The set has 22 known faults in 8 versions (`release_check/known/faults.toml`). Each version is
+the state after a feature and before its fixes. On 2026-12-28 the project's own test of every
+fault failed before its fix and passed after it. `python -m release_check check` repeats this.
+
+First score, one run of the plain prompt on the version `web-pages`, which has 6 known faults:
+
+| | Number |
+| --- | --- |
+| Reported, the most that was allowed | 10 |
+| Test fails as claimed | 10 |
+| Also names a written rule, so it counts | 8 |
+| Of these, gone after the fix of a known fault | 4 of 6 known |
+| Not found | 2: logins hold up webhooks, the audit table can be emptied |
+
+The owner has not confirmed the 4 matches yet. One run says little, because the next one can
+differ. The other 6 findings match no known fix, and their tests still fail on `dev`. Whether
+each is a fault or only the agent's opinion is not decided.
 
 | Rules | Check | Pass mark |
 | --- | --- | --- |
@@ -126,8 +142,8 @@ If step B does not beat the plain prompt, the prompt stays and the agents go.
 
 ## Known limits
 
-- The set is small, below the 20 cases that [the process](../process.md) asks for, and three of
-  the seven come from the first self-check. Only a large difference can be seen.
+- The set is small, and 9 of the 22 faults come from the first self-check. Only a large difference
+  can be seen. Faults that nobody has found yet are not in it.
 - A test can prove the agent's own guess. Plain code checks that the named sentence exists, not
   that it fits. That is the owner's part on the card.
 - On the owner's computer rule 14 is an instruction, not a lock: the owner's own GitHub login is

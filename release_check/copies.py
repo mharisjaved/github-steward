@@ -4,11 +4,13 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
+import tempfile
 from collections.abc import Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from threading import Lock
 
@@ -44,7 +46,7 @@ def changed_files(repository: Path, start: str, end: str) -> tuple[str, ...]:
 
 
 def change_between(repository: Path, start: str, end: str) -> bytes:
-    return _git(repository, "diff", start, end)
+    return _git(repository, "diff", start, end, "--", ".", ":!.afef")
 
 
 def fresh_copy(repository: Path, commit: str, destination: Path) -> Path:
@@ -62,37 +64,50 @@ def _environment(copy: Path, scratch: Path) -> dict[str, str]:
     kept = ("PATH", "LANG", "LC_ALL", DATABASE_SETTING)
     return {name: os.environ[name] for name in kept if name in os.environ} | {
         "HOME": str(scratch),
-        "TMPDIR": str(scratch),
         "PYTHONPATH": os.pathsep.join([str(copy / "src"), str(scratch)]),
         "PYTHONDONTWRITEBYTECODE": "1",
         "RELEASE_CHECK_RESULTS": str(scratch / "results.json"),
     }
 
 
-def _run(command: Sequence[str], folder: Path, environment: Mapping[str, str]) -> str:
-    with subprocess.Popen(
-        command,
-        cwd=folder,
-        env=environment,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    ) as process:
+def _run(command: Sequence[str], folder: Path, scratch: Path) -> str:
+    # A short path of its own: sockets cannot have a name of more than about 100 signs.
+    with (
+        tempfile.TemporaryDirectory(prefix="rc-", ignore_cleanup_errors=True) as short,
+        (scratch / "output.txt").open("w") as output,
+    ):
+        process = subprocess.Popen(
+            command,
+            cwd=folder,
+            env=_environment(folder, scratch) | {"TMPDIR": short},
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
         try:
-            return process.communicate(timeout=SECONDS_PER_RUN)[0]
+            process.wait(SECONDS_PER_RUN)
         except subprocess.TimeoutExpired as error:
             # The recorder turns this into a normal stop. A run that is only killed
             # leaves its throwaway database behind.
             process.terminate()
-            try:
-                process.communicate(timeout=SECONDS_TO_CLEAN_UP)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            with suppress(subprocess.TimeoutExpired):
+                process.wait(SECONDS_TO_CLEAN_UP)
             raise RunFailed(f"no result after {SECONDS_PER_RUN} seconds") from error
+        finally:
+            # Also what a test started and did not stop.
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+    return (scratch / "output.txt").read_text(errors="replace")
 
 
 def run_tests(copy: Path, scratch: Path, tests: Sequence[str]) -> Mapping[str, str]:
-    """Run tests in a copy. Answer how each ended: passed, compared, error or skipped."""
+    """Run tests in a copy. Answer how each ended.
+
+    `passed`, `compared` (failed at its own comparison), `error` (crashed), `skipped`, or
+    `setup` (failed before or after the test itself).
+    """
 
     copy = copy.resolve()
     shutil.rmtree(scratch, ignore_errors=True)
@@ -109,8 +124,7 @@ def run_tests(copy: Path, scratch: Path, tests: Sequence[str]) -> Mapping[str, s
     # The database tests refuse to start next to another run on the same server.
     needs_database = any("integration/postgres" in test for test in tests)
     with _one_at_a_time if needs_database else nullcontext():
-        output = _run(command, copy, _environment(copy, scratch))
-    (scratch / "output.txt").write_text(output)
+        output = _run(command, copy, scratch)
     try:
         results: dict[str, str] = json.loads((scratch / "results.json").read_text())
     except (OSError, ValueError) as error:
