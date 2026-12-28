@@ -58,6 +58,9 @@ select = [
   "RUF",
 ]
 
+[tool.ruff.lint.isort]
+known-first-party = ["release_check"]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
@@ -69,7 +72,7 @@ strict = true
 warn_unreachable = true
 show_error_codes = true
 pretty = true
-files = ["src", "tests"]
+files = ["src", "tests", "release_check"]
 explicit_package_bases = true
 mypy_path = "src"
 

@@ -11,3 +11,5 @@ coverage.xml
 build/
 dist/
 *.egg-info/
+# Answers and proofs of the release check
+.steward/
