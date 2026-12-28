@@ -6,6 +6,7 @@ result does not tell a failed comparison from a crash, and rule 5 needs the diff
 
 import json
 import os
+import signal
 from collections.abc import Generator
 from pathlib import Path
 
@@ -50,6 +51,11 @@ def pytest_runtest_makereport(
     if before == "passed" or outcome == "error":
         _results[item.nodeid] = outcome
     return report
+
+
+def pytest_configure() -> None:
+    # Not SIGINT: a program started in the background ignores it.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
 
 
 def pytest_sessionfinish() -> None:

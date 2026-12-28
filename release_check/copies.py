@@ -8,10 +8,15 @@ import subprocess
 import sys
 import tarfile
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from pathlib import Path
+from threading import Lock
 
 DATABASE_SETTING = "GS_TEST_DATABASE_ADMIN_URL"
 SECONDS_PER_RUN = 120
+SECONDS_TO_CLEAN_UP = 10
+
+_one_at_a_time = Lock()
 
 
 class RunFailed(Exception):
@@ -64,6 +69,28 @@ def _environment(copy: Path, scratch: Path) -> dict[str, str]:
     }
 
 
+def _run(command: Sequence[str], folder: Path, environment: Mapping[str, str]) -> str:
+    with subprocess.Popen(
+        command,
+        cwd=folder,
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    ) as process:
+        try:
+            return process.communicate(timeout=SECONDS_PER_RUN)[0]
+        except subprocess.TimeoutExpired as error:
+            # The recorder turns this into a normal stop. A run that is only killed
+            # leaves its throwaway database behind.
+            process.terminate()
+            try:
+                process.communicate(timeout=SECONDS_TO_CLEAN_UP)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            raise RunFailed(f"no result after {SECONDS_PER_RUN} seconds") from error
+
+
 def run_tests(copy: Path, scratch: Path, tests: Sequence[str]) -> Mapping[str, str]:
     """Run tests in a copy. Answer how each ended: passed, compared, error or skipped."""
 
@@ -79,22 +106,14 @@ def run_tests(copy: Path, scratch: Path, tests: Sequence[str]) -> Mapping[str, s
         *("-p", "no:cacheprovider", "--import-mode=importlib", "-q", "--tb=short"),
         *tests,
     ]
-    try:
-        done = subprocess.run(
-            command,
-            cwd=copy,
-            env=_environment(copy, scratch),
-            capture_output=True,
-            text=True,
-            timeout=SECONDS_PER_RUN,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise RunFailed(f"no result after {SECONDS_PER_RUN} seconds") from error
-    (scratch / "output.txt").write_text(done.stdout + done.stderr)
+    # The database tests refuse to start next to another run on the same server.
+    needs_database = any("integration/postgres" in test for test in tests)
+    with _one_at_a_time if needs_database else nullcontext():
+        output = _run(command, copy, _environment(copy, scratch))
+    (scratch / "output.txt").write_text(output)
     try:
         results: dict[str, str] = json.loads((scratch / "results.json").read_text())
     except (OSError, ValueError) as error:
-        last = (done.stdout + done.stderr).strip().splitlines()[-1:]
+        last = output.strip().splitlines()[-1:]
         raise RunFailed(f"pytest gave no result: {''.join(last)}") from error
     return results

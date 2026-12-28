@@ -1,5 +1,6 @@
 """Rules 5, 6 and 8 of docs/specs/0004-check-a-release.md, without any agent."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -61,22 +62,25 @@ def test_8_a_test_that_did_not_run_is_not_finished(missing: str) -> None:
     assert judge([run, run], FAULT, CONTROL).verdict is Verdict.UNFINISHED
 
 
-@pytest.mark.parametrize(
-    ("fault", "verdict"),
-    [
-        ("assert double(3) == 6", Verdict.PROVEN),
-        ("with pytest.raises(ValueError): double(3)", Verdict.PROVEN),
-        ("assert double(4) == 8", Verdict.NOT_SHOWN),
+def test_5_real_runs_in_fresh_copies(project: Path, tmp_path: Path) -> None:
+    expected = {
+        "assert double(3) == 6": Verdict.PROVEN,
+        "with pytest.raises(ValueError): double(3)": Verdict.PROVEN,
+        "assert double(4) == 8": Verdict.NOT_SHOWN,
         # A crash has to be caught and compared, also one that looks like a comparison.
-        ("double(0)", Verdict.NOT_SHOWN),
-        ("double(5)", Verdict.NOT_SHOWN),
-    ],
-)
-def test_5_real_runs_in_fresh_copies(
-    project: Path, tmp_path: Path, fault: str, verdict: Verdict
-) -> None:
-    proof = prove(project, "HEAD", _pair(tmp_path, fault), tmp_path / "work")
-    assert proof.verdict is verdict, proof
+        "double(0)": Verdict.NOT_SHOWN,
+        "double(5)": Verdict.NOT_SHOWN,
+    }
+
+    def verdict(item: tuple[int, str]) -> Verdict:
+        place = tmp_path / str(item[0])
+        place.mkdir()
+        return prove(project, "HEAD", _pair(place, item[1]), place / "work").verdict
+
+    # At the same time, because each proof starts pytest twice.
+    with ThreadPoolExecutor() as pool:
+        verdicts = list(pool.map(verdict, enumerate(expected)))
+    assert dict(zip(expected, verdicts, strict=True)) == expected
 
 
 def test_5_each_run_gets_its_own_copy(project: Path, tmp_path: Path) -> None:
@@ -98,10 +102,18 @@ def test_8_a_broken_set_up_is_not_finished(project: Path, tmp_path: Path) -> Non
 def test_8_tests_that_never_end_are_not_finished(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("release_check.copies.SECONDS_PER_RUN", 2)
-    pair = _pair(tmp_path, "import time; time.sleep(60)")
+    monkeypatch.setattr("release_check.copies.SECONDS_PER_RUN", 5)
+    left_behind = tmp_path / "throwaway-database"
+    pair = _pair(
+        tmp_path,
+        "import time\n"
+        f"    left = pathlib.Path({str(left_behind)!r}); left.touch()\n"
+        "    try: time.sleep(60)\n"
+        "    finally: left.unlink()",
+    )
     proof = prove(project, "HEAD", pair, tmp_path / "work")
-    assert proof == Proof(Verdict.UNFINISHED, "no result after 2 seconds")
+    assert proof == Proof(Verdict.UNFINISHED, "no result after 5 seconds")
+    assert not left_behind.exists()
 
 
 def test_the_tests_never_see_a_key_or_the_history(
