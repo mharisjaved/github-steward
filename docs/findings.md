@@ -78,8 +78,8 @@ requests move on, so running it again will give other answers.
 
 ## What this does not show
 
-- How many faults the agents missed. That needs a test set of known faults, which does not
-  exist yet.
+- How many faults the agents missed. That needs a test set of known faults. It was built
+  afterwards ([spec 0004](specs/0004-check-a-release.md)).
 - That the rest is free of faults. Sign-in, webhooks, the worker and the database code were
   not studied.
 - That it works without a person. A person started it, and an agent of the same kind wrote

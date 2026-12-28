@@ -94,9 +94,9 @@ flowchart TD
 
 | Doubt | Blocker |
 | --- | --- |
-| incomplete or changing facts, facts older than 10 minutes, GitHub refused or failed, a result that can be read two ways, no check reported at all, facts that cannot be put in order | closed, draft, changes requested on the current commit, a required check or status that is missing, running or failed, a workflow that waits for approval, has not finished or could not start |
+| incomplete or changing facts, facts older than 10 minutes, GitHub refused or failed, a result that can be read two ways, no check reported at all, a cancelled workflow, facts that cannot be put in order | closed, draft, changes requested on the current commit, a required check or status that is missing, running or failed, a workflow that waits for approval, has not finished or could not start |
 
-The full list is `PreparednessReasonCode` in `domain/preparedness.py`.
+Workflows count only when no check or status is named. The full list is `PreparednessReasonCode` in `domain/preparedness.py`.
 [Why three answers?](decisions/0003-fixed-rules-three-answers.md)
 
 ## 4. The layers in the code
@@ -123,6 +123,10 @@ inner layer imports an outer one. [Why?](decisions/0001-one-program-strict-layer
 | The command's steps | `application/public_assessment.py` |
 | The run on GitHub | `action.yml` and `ops/run-on-github.sh` |
 | The job queue | `adapters/postgres/runtime.py` |
+| Receiving webhooks | `application/webhook_ingress.py` |
+| The worker and the reconciler | `application/runtime.py` |
+| Sign-in | `application/operator_sessions.py` |
+| Known faults, proof check and score | `release_check/`, beside `src` |
 
 ## 5. The life of a job (full service only)
 

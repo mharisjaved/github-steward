@@ -19,10 +19,10 @@ them, and a person decides.
 
 | Part | State |
 | --- | --- |
-| Check a public pull request with one command ([spec](docs/specs/0001-check-public-pr.md)) | Built, not released |
+| Check a public pull request with one command (Release 1, [spec](docs/specs/0001-check-public-pr.md)) | Built, not released |
 | Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | Built and tried, not released |
-| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | First step built: known faults, a proof check, a score. No agents yet |
-| Explain an answer in plain language with an LLM ([spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
+| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Started: known faults and a proof check are built, one of eight versions has a score. No agents yet |
+| Explain an answer in plain language with an LLM (Release 2, [spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
 
 A first trial of the idea found a wrong `ready` in Steward itself. [How that went](docs/findings.md).
 
@@ -142,8 +142,7 @@ The tests make and drop their own databases. They use made-up data and never con
 GitHub. The same checks run on GitHub for `main`, `dev` and every pull request.
 
 Work happens on a branch, is merged into `dev`, and reaches `main` only when the owner says so.
-A feature starts with a [spec](docs/specs/README.md). The design records of the first eight steps
-are in the Git history, in the folder `.afef` at commit `07b98ce`.
+A feature starts with a [spec](docs/specs/README.md).
 
 ## Licence
 
