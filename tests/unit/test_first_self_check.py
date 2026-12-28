@@ -1,6 +1,6 @@
 """The bugs that the first self-check found, tried through the real command.
 
-See docs/findings/0001-first-self-check.md. Only the network and the database are
+See docs/findings.md. Only the network and the database are
 replaced. Some cases passed before the fixes too. They are here so that a fix does not
 go too far.
 """

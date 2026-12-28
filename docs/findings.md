@@ -1,4 +1,4 @@
-# 0001: First self-check
+# Findings: the first self-check
 
 2026-12-26, on `dev` at `cbe13fa`. The most serious result: Steward could answer `ready` for
 a pull request whose tests had never run.
@@ -65,7 +65,7 @@ saved, and all three have a test. Neither kind was seen among 940 real workflows
 | A commit pushed while Steward reads could give `cannot tell` instead of "newer commit". Only when the second try failed too | Fixed |
 | With GitHub's short limit, the time to try again was missing or up to an hour too late | Fixed |
 | The same requirement given twice ended in an error after 17 requests; `--pull 0` gave the wrong exit code; missing tables were noticed only after all requests | Fixed |
-| Steward may count its own running job when the pull request comes *from* the default branch | Not fixed. A known gap in [spec 0003](../specs/0003-run-by-itself.md), because how GitHub behaves here was not checked |
+| Steward may count its own running job when the pull request comes *from* the default branch | Not fixed. A known gap in [spec 0003](specs/0003-run-by-itself.md), because how GitHub behaves here was not checked |
 
 ## Check it yourself
 

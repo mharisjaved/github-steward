@@ -78,7 +78,7 @@ On 2026-12-26, compared by hand with what GitHub shows for the same pull request
 | The same way, after rule 5 was changed | `cli/cli` 15453, where nothing had reported | `cannot tell`; it was `ready` before |
 | The same way, after the last fixes | 19, each from another project, the two renamed ones under their new names | 8 `ready`, 10 `not ready`, 1 `cannot tell` (nothing had reported); all agree with GitHub's own summary |
 | Found on the way | `Kludex/starlette` 3842 | `cannot tell`, wrongly: a passed check ended one second before it started. In about 70 pull requests, 5 had such a check that was not skipped, always by exactly one second. Now accepted up to one second |
-| The version before and after the change for workflows without checks | 8 open ones, each from another project | 4 answers changed, listed in [the finding](../findings/0001-first-self-check.md); the other 4 stayed the same |
+| The version before and after the change for workflows without checks | 8 open ones, each from another project | 4 answers changed, listed in [the finding](../findings.md); the other 4 stayed the same |
 
 ## Known gaps
 

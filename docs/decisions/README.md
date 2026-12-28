@@ -4,7 +4,7 @@ One page per decision that would be expensive to change. A decision is not edite
 a new one replaces it and both link to each other.
 
 Numbers 1 to 6 were made while the first eight steps were built, in 2026. They were
-written down here on 2026-12-26 from the design notes in `.afef` and from the code. The
+written down here on 2026-12-26 from the design notes of that time and from the code. The
 alternatives are listed to explain the choice; not all of them were compared in writing
 at the time.
 

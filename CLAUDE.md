@@ -1,9 +1,9 @@
 # GitHub Steward
 
 Checks whether a pull request is ready for a person to review. Reads GitHub, never writes.
-Start with `docs/README.md`. The feature you are changing has a spec in `docs/specs`, and the
-work itself has a card in `docs/cards`. No code before the owner has agreed to the card, except
-for a small fix without a choice in it.
+Start with `README.md` and `docs/architecture.md`. The feature you are changing has a spec in
+`docs/specs`. The work itself has a card, which the owner keeps outside this repository. No code
+before the owner has agreed to the card, except for a small fix without a choice in it.
 
 ## Commands
 
@@ -40,7 +40,9 @@ All of them must pass before a merge into `dev`. Show the output, not only "it p
 - An LLM may explain an answer, never make one.
 - Work on a branch in this folder, no extra worktrees. Merge into `dev`. `main` and anything
   else public only on the owner's explicit go.
-- Say what was run and what was only read. The supervising session writes
-  `docs/implementation-log.md` when a card reaches `dev`.
+- Say what was run and what was only read.
 - A security fault goes to the owner first. Nothing public names it before it is repaired.
-- `.afef` is history. Do not add to it.
+- Before a merge into `dev`, someone who did not write the change reviews it, or an agent with a
+  clean context.
+- Keep documents few. In `docs`: architecture, security, findings, decisions and specs. Plans,
+  cards and logs do not belong in this repository.
