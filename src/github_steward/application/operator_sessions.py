@@ -249,8 +249,10 @@ class OperatorSessionAuthenticator:
     def authenticate(
         self, presented_session_token: BrowserSecret
     ) -> AuthenticatedOperatorSession | None:
+        """None means signed out. A failed reading is an error, never a sign-out."""
+
+        digest = browser_secret_digest(presented_session_token)
         try:
-            digest = browser_secret_digest(presented_session_token)
             with self._factory() as unit:
                 session = unit.operator_sessions.get_by_token_digest(digest)
                 authorization = (
@@ -263,7 +265,8 @@ class OperatorSessionAuthenticator:
                 assert session is not None
                 return _authenticated(session)
         except Exception:
-            return None
+            pass
+        raise OperatorSessionError(OperatorSessionFailure.PERSISTENCE_FAILED)
 
 
 class OperatorSessionMaintenanceService:
@@ -283,6 +286,8 @@ class OperatorSessionMaintenanceService:
     def maintain(
         self, authenticated: AuthenticatedOperatorSession
     ) -> AuthenticatedOperatorSession | None:
+        """None means signed out. A failed update is an error, never a sign-out."""
+
         try:
             with self._factory() as unit:
                 session = unit.operator_sessions.get(
@@ -330,7 +335,8 @@ class OperatorSessionMaintenanceService:
                     )
                 )
         except Exception:
-            return None
+            pass
+        raise OperatorSessionError(OperatorSessionFailure.PERSISTENCE_FAILED)
 
     def cleanup(self) -> int:
         try:

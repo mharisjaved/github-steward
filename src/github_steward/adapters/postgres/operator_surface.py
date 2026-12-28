@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import cast
 
 import sqlalchemy as sa
@@ -182,7 +182,7 @@ class PostgresOperatorSurfaceReader:
             owner=str(row["route_owner"]),
             name=str(row["route_repository"]),
             authorization_version=int(row["authorization_version"]),
-            authorization_updated_at=cast(datetime, row["updated_at"]),
+            authorization_updated_at=_as_utc(row["updated_at"]),
             last_reconciliation_at=last_success,
             known_pull_request_count=count,
             refresh=refresh,
@@ -261,8 +261,8 @@ class PostgresOperatorSurfaceReader:
             profile_digest=str(row["profile_digest_value"]),
             analysis_view_id=str(row["analysis_view_id"]),
             analysis_view_digest=str(row["analysis_view_digest_value"]),
-            evidence_sealed_at=cast(datetime, row["evidence_sealed_at"]),
-            evaluated_at=cast(datetime, row["evaluated_at"]),
+            evidence_sealed_at=_as_utc(row["evidence_sealed_at"]),
+            evaluated_at=_as_utc(row["evaluated_at"]),
             head_sha=str(row["head_sha"]),
             facet_summaries=summaries,
         )
@@ -315,8 +315,13 @@ class PostgresOperatorSurfaceReader:
                 settled_generation=int(row["settled_generation"]),
                 processing=processing,
             ),
-            cast(datetime | None, row["last_success_at"]),
+            None if row["last_success_at"] is None else _as_utc(row["last_success_at"]),
         )
+
+
+def _as_utc(value: datetime) -> datetime:
+    # The driver answers in the time zone of the database server.
+    return value.astimezone(UTC)
 
 
 def _mapping(value: object, label: str) -> Mapping[str, object]:
