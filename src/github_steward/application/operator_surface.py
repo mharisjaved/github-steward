@@ -22,6 +22,7 @@ class RefreshState(StrEnum):
     REFRESH_NONE = "REFRESH_NONE"
     REFRESH_PENDING = "REFRESH_PENDING"
     REFRESH_PROCESSING = "REFRESH_PROCESSING"
+    REFRESH_FAILED = "REFRESH_FAILED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +30,8 @@ class RefreshProgress:
     requested_generation: int = 0
     settled_generation: int = 0
     processing: bool = False
+    # The newest settled refresh ended in a failure that is not tried again.
+    failed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +150,8 @@ def project_refresh(progress: RefreshProgress) -> RefreshState:
         return RefreshState.REFRESH_PROCESSING
     if progress.requested_generation > progress.settled_generation:
         return RefreshState.REFRESH_PENDING
+    if progress.failed:
+        return RefreshState.REFRESH_FAILED
     return RefreshState.REFRESH_NONE
 
 

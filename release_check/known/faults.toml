@@ -1,0 +1,178 @@
+# Known faults of this project, for scoring a reviewer. One version is the state after a
+# feature and before its repairs. `start` is where the feature began, so the change to study
+# is start..before. `test` is the project's own test that fails before the repair (it is
+# taken from the commit in `fix`) and passes after it.
+#
+# Never give this file, or anything later than `before`, to the agent that is scored.
+
+[[version]]
+name = "foundation"
+start = "4f8ee32"
+before = "5ff1ffb"
+
+[[version.fault]]
+name = "saved-content-can-change"
+title = "The content of a saved record can be changed after its fingerprint was made"
+fix = "b9b9d84"
+test = "tests/unit/domain/test_canonical_contracts.py::test_envelope_copies_and_deeply_freezes_caller_owned_payload"
+
+[[version.fault]]
+name = "link-table-unprotected"
+title = "One of the tables that must never be edited has no protection"
+fix = "c956a91"
+test = "tests/integration/postgres/test_migrations.py::test_transactional_downgrade_and_reupgrade"
+
+[[version]]
+name = "local-processing"
+start = "c956a91"
+before = "9e8d981"
+
+[[version.fault]]
+name = "conflict-swallowed"
+title = "Any unique conflict is taken for a repeated message, so a real error disappears"
+fix = "e43dee2"
+test = "tests/integration/postgres/test_repositories.py::test_unrelated_delivery_unique_conflict_is_not_swallowed"
+
+[[version]]
+name = "public-reading"
+start = "8120a41"
+before = "3c44429"
+
+[[version.fault]]
+name = "not-anonymous"
+title = "Settings of the HTTP client can add a sign-in or follow a redirect"
+fix = "1ff2ba1"
+test = "tests/unit/adapters/test_public_github.py::test_client_defaults_cannot_break_anonymity_or_follow_redirects"
+
+[[version.fault]]
+name = "odd-entries-accepted"
+title = "Entries of the wrong shape in GitHub's lists are not refused"
+fix = "1ff2ba1"
+test = "tests/unit/application/test_public_acquisition.py::test_required_collection_item_fields_and_types[files-items0]"
+
+[[version]]
+name = "token-broker"
+start = "d0956b5"
+before = "0535fe2"
+
+[[version.fault]]
+name = "expiry-lost"
+title = "The end time of a token is not passed on or checked"
+fix = "578cdd7"
+test = "tests/unit/infrastructure/test_unix_broker.py::test_client_rejects_missing_malformed_or_non_utc_expiry[expires_at0]"
+
+[[version]]
+name = "worker"
+start = "14f95d6"
+before = "5925531"
+
+[[version.fault]]
+name = "wrong-wait"
+title = "The wait after GitHub's request limit is wrong in some cases"
+fix = "04c7551"
+test = "tests/unit/domain/test_runtime.py::test_primary_secondary_and_fallback_rate_limit_delays"
+
+[[version]]
+name = "web-pages"
+start = "d04a2f4"
+before = "a0d6ec2"
+
+[[version.fault]]
+name = "own-forms-refused"
+title = "Browsers cannot submit the sign-out and refresh forms: 403"
+fix = "a3ccf3d"
+test = "tests/integration/web/test_protected_posts.py::test_forms_are_accepted_with_the_origin_a_browser_derives_from_the_page"
+
+[[version.fault]]
+name = "long-number-crash"
+title = "A path number of more than 4,300 digits gives a 500 before login"
+fix = "5ec786b"
+test = "tests/integration/web/test_operator_auth.py::test_overlong_path_numbers_are_not_found_without_login[/repositories/{}-4301]"
+
+[[version.fault]]
+name = "page-stays-after-sign-out"
+title = "After sign-out the browser keeps showing the signed-in page"
+fix = "b3f43d4"
+test = "tests/integration/web/test_protected_posts.py::test_valid_logout_and_cookie_clearing[origin]"
+
+[[version.fault]]
+name = "logins-hold-up-webhooks"
+title = "Slow logins can hold up webhook deliveries"
+fix = "f206390"
+test = "tests/integration/web/test_operator_auth.py::test_webhook_is_accepted_while_logins_occupy_every_login_thread"
+
+[[version.fault]]
+name = "abandoned-logins-block"
+title = "Anyone can fill the limit of pending logins and lock everybody out"
+fix = "4234ef8"
+test = "tests/unit/application/test_oauth_login.py::test_full_capacity_drops_the_oldest_pending_login_and_admits_the_new_one"
+
+[[version.fault]]
+name = "audit-can-be-emptied"
+title = "The protected audit table can be emptied with TRUNCATE"
+fix = "348dd03"
+test = "tests/integration/postgres/test_migrations.py::test_audit_history_cannot_be_truncated_and_guard_is_reversible"
+
+[[version]]
+name = "public-check"
+start = "348dd03"
+before = "cbe13fa"
+
+[[version.fault]]
+name = "silent-workflow"
+title = "ready, although the main tests never ran"
+fix = "dec956f"
+test = "tests/unit/test_first_self_check.py::test_1_a_workflow_without_checks_is_never_taken_for_a_pass[completed-startup_failure-not ready-codes0]"
+
+[[version.fault]]
+name = "newer-commit-not-named"
+title = "A commit pushed while Steward reads gives cannot tell without the reason"
+fix = "dec956f"
+test = "tests/unit/test_first_self_check.py::test_3_a_commit_pushed_while_reading_is_named_and_not_judged[True]"
+
+[[version.fault]]
+name = "retry-time-missing"
+title = "With GitHub's short limit the time to try again is missing or too late"
+fix = "dec956f"
+test = "tests/unit/test_first_self_check.py::test_4_a_short_limit_says_when_to_try_again[False-403]"
+
+[[version.fault]]
+name = "requirement-named-twice"
+title = "The same requirement given twice ends in an error after 17 requests"
+fix = "dec956f"
+test = "tests/unit/test_first_self_check.py::test_5_naming_a_requirement_twice_is_the_same_as_once[extra0]"
+
+[[version.fault]]
+name = "pull-zero-exit-code"
+title = "--pull 0 gives the wrong exit code"
+fix = "dec956f"
+test = "tests/unit/test_first_self_check.py::test_5_pull_request_zero_is_a_wrong_argument"
+
+[[version.fault]]
+name = "missing-tables-late"
+title = "Missing tables are noticed only after all requests"
+fix = "dec956f"
+test = "tests/integration/postgres/test_check_public_pr.py::test_a_database_without_tables_costs_no_request"
+
+[[version]]
+name = "first-repair"
+start = "cbe13fa"
+before = "dec956f"
+
+[[version.fault]]
+name = "between-two-jobs"
+title = "A workflow between two jobs looks finished"
+fix = "38c06fb"
+test = "tests/unit/test_first_self_check.py::test_1_a_workflow_between_two_jobs_is_not_a_pass"
+
+[[version.fault]]
+name = "old-record-blocks"
+title = "A pull request judged by the old version is stuck on cannot tell"
+fix = "38c06fb"
+test = "tests/integration/postgres/test_check_public_pr.py::test_a_record_from_before_workflows_were_read_does_not_block"
+
+[[version.fault]]
+name = "hidden-behind-a-pass"
+title = "One passed check hides a workflow that did not pass"
+fix = "528597e"
+test = "tests/unit/test_first_self_check.py::test_1_one_passed_check_cannot_hide_a_workflow_that_did_not_pass[action_required-not ready]"

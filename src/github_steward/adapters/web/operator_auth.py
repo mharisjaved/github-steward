@@ -118,6 +118,8 @@ class OperatorBrowserRoutes:
             )
         except (ValueError, MalformedCookies):
             authenticated = None
+        except OperatorSessionError:
+            return secure_response(Response(status_code=503))
         target = "/repositories" if authenticated is not None else "/login"
         return secure_response(RedirectResponse(target, status_code=303))
 

@@ -63,7 +63,7 @@ class VerifiedGitHubUserIdentity:
             not isinstance(self.login_snapshot, str)
             or not 1 <= len(self.login_snapshot) <= 39
             or not self.login_snapshot.isascii()
-            or any(not (c.isalnum() or c == "-") for c in self.login_snapshot)
+            or any(not (c.isalnum() or c in "-_") for c in self.login_snapshot)
         ):
             raise ValueError("GitHub login snapshot is invalid")
 

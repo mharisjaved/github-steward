@@ -343,6 +343,29 @@ def test_structural_authentication_is_write_free_and_maintenance_is_bounded() ->
     assert "session_touch" not in unit.calls
 
 
+def test_a_failed_reading_is_an_error_without_its_details_and_no_sign_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unit = MemoryIdentityUnit()
+    unit.authorizations[42] = authorization()
+    login, authenticator, maintenance, _ = services(unit)
+    created = login.login(VerifiedGitHubUserIdentity(42, "synthetic-login"))
+    authenticated = authenticator.authenticate(created.session_token)
+    assert authenticated is not None
+
+    def fail(self: MemoryIdentityUnit) -> MemoryIdentityUnit:
+        raise RuntimeError("synthetic-secret")
+
+    monkeypatch.setattr(MemoryIdentityUnit, "__enter__", fail)
+    with pytest.raises(OperatorSessionError) as reading:
+        authenticator.authenticate(created.session_token)
+    with pytest.raises(OperatorSessionError) as updating:
+        maintenance.maintain(authenticated)
+    for error in (reading.value, updating.value):
+        assert "synthetic-secret" not in str(error)
+        assert error.__context__ is None and error.__cause__ is None
+
+
 def test_successful_reauthentication_revokes_only_valid_presented_session() -> None:
     unit = MemoryIdentityUnit()
     unit.authorizations[42] = authorization()

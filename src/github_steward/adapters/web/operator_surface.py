@@ -25,6 +25,7 @@ from github_steward.adapters.web.protected_forms import (
 from github_steward.application.operator_sessions import (
     AuthenticatedOperatorSession,
     OperatorSessionAuthenticator,
+    OperatorSessionError,
     OperatorSessionMaintenanceService,
 )
 from github_steward.application.operator_surface import OperatorSurfaceService
@@ -45,9 +46,10 @@ class _PathNumberConvertor(IntegerConvertor):
 
     Starlette's own ``int`` is unbounded, and Python refuses to parse more than
     4,300 digits, which turned such a path into a 500 before any login check.
+    Zero does not match either: GitHub counts from one.
     """
 
-    regex = "[0-9]{1,18}"
+    regex = "(?=0*[1-9])[0-9]{1,18}"
 
 
 register_url_convertor("path_number", _PathNumberConvertor())
@@ -134,8 +136,6 @@ class OperatorSurfaceRoutes:
                 repository=repository,
                 pull_page=None,
             )
-        except (ValueError, RuntimeError):
-            return self._not_found()
         except Exception:
             return secure_response(Response(status_code=503))
 
@@ -146,6 +146,9 @@ class OperatorSurfaceRoutes:
         _, csrf = protected
         try:
             page, page_size = _pagination(request)
+        except ValueError:
+            return secure_response(Response(status_code=400))
+        try:
             repository_id = int(request.path_params["repository_id"])
             pull_page = await to_thread(
                 self._service.pulls,
@@ -161,10 +164,6 @@ class OperatorSurfaceRoutes:
                 repository=pull_page.repository,
                 pull_page=pull_page,
             )
-        except ValueError:
-            return secure_response(Response(status_code=400))
-        except RuntimeError:
-            return self._not_found()
         except Exception:
             return secure_response(Response(status_code=503))
 
@@ -186,12 +185,18 @@ class OperatorSurfaceRoutes:
                 repository=repository,
                 pull=pull,
             )
-        except (ValueError, RuntimeError):
-            return self._not_found()
         except Exception:
             return secure_response(Response(status_code=503))
 
     async def _protected(
+        self, request: Request
+    ) -> tuple[AuthenticatedOperatorSession, CsrfFormView] | Response:
+        try:
+            return await self._session(request)
+        except OperatorSessionError:
+            return secure_response(Response(status_code=503))
+
+    async def _session(
         self, request: Request
     ) -> tuple[AuthenticatedOperatorSession, CsrfFormView] | Response:
         try:
