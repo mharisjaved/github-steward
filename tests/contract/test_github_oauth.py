@@ -219,6 +219,18 @@ def test_user_validation(patch: dict[str, object]) -> None:
         adapter.exchange_and_resolve(code=CODE, verifier=VERIFIER)
 
 
+def test_an_enterprise_managed_user_can_sign_in() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        user = USER | {"login": "mona_company"}
+        return response(TOKEN if str(request.url) == TOKEN_ENDPOINT else user)
+
+    adapter = GitHubOAuthHttpAdapter(
+        CONFIG, transport_factory=lambda: httpx.MockTransport(handle)
+    )
+    identity = adapter.exchange_and_resolve(code=CODE, verifier=VERIFIER)
+    assert identity.github_user_id == 42
+
+
 @pytest.mark.parametrize(
     "endpoint,limit", [(TOKEN_ENDPOINT, 65536), (IDENTITY_ENDPOINT, 262144)]
 )

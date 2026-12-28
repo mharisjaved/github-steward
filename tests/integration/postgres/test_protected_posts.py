@@ -1824,7 +1824,7 @@ def test_browser_failure_surfaces_discard_synthetic_credentials(
         response = web_client(setup.app).get(
             "/repositories", headers=browser_headers(cookies)
         )
-        assert response.status_code == 303 and response.headers["location"] == "/login"
+        assert response.status_code == 503 and "location" not in response.headers
     elif phase == "csrf":
         response = web_client(setup.app).post(
             setup.path(False),

@@ -25,6 +25,7 @@ from github_steward.adapters.web.protected_forms import (
 from github_steward.application.operator_sessions import (
     AuthenticatedOperatorSession,
     OperatorSessionAuthenticator,
+    OperatorSessionError,
     OperatorSessionMaintenanceService,
 )
 from github_steward.application.operator_surface import OperatorSurfaceService
@@ -192,6 +193,14 @@ class OperatorSurfaceRoutes:
             return secure_response(Response(status_code=503))
 
     async def _protected(
+        self, request: Request
+    ) -> tuple[AuthenticatedOperatorSession, CsrfFormView] | Response:
+        try:
+            return await self._session(request)
+        except OperatorSessionError:
+            return secure_response(Response(status_code=503))
+
+    async def _session(
         self, request: Request
     ) -> tuple[AuthenticatedOperatorSession, CsrfFormView] | Response:
         try:
