@@ -1,7 +1,7 @@
 # 10. AI agents find faults, and only a proven one counts
 
-Status: Proposed, 2026-12-28. Adds to [decision 8](0008-llm-explains-never-decides.md), which
-stays. The design is a draft in [spec 0004](../specs/0004-check-a-release.md).
+Status: Accepted, 2026-12-28. Adds to [decision 8](0008-llm-explains-never-decides.md), which
+stays. The design is in [spec 0004](../specs/0004-check-a-release.md).
 
 ## Situation
 

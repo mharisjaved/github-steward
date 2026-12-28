@@ -1,6 +1,6 @@
 # 0004: Check a release with three agents
 
-Status: Draft. Nothing is built. It was tried once by hand
+Status: Agreed, 2026-12-28. Nothing is built yet. It was tried once by hand
 ([findings 0001](../findings/0001-first-self-check.md)).
 
 ## Why
@@ -133,7 +133,3 @@ If step B does not beat the plain prompt, the prompt stays and the agents go.
 - On the owner's computer rule 14 is an instruction, not a lock: the owner's own GitHub login is
   there too.
 - Steward's output does not name the `main` commit yet. Rule 1 needs it.
-
-## Open questions
-
-None. The status becomes Agreed when the owner agrees to the whole page.
