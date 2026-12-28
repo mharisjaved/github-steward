@@ -296,24 +296,30 @@ class PostgresOperatorSurfaceReader:
         )
         if row is None:
             return RefreshProgress(), None
-        processing = bool(
-            connection.scalar(
-                sa.select(
-                    sa.exists().where(
-                        work_record.c.scheduled_refresh_id
-                        == row["scheduled_refresh_id"],
-                        work_record.c.state == "PROCESSING",
-                        work_record.c.refresh_generation
-                        > int(row["settled_generation"]),
+        settled = int(row["settled_generation"])
+
+        def has_work(state: str, generation: sa.ColumnElement[bool]) -> bool:
+            return bool(
+                connection.scalar(
+                    sa.select(
+                        sa.exists().where(
+                            work_record.c.scheduled_refresh_id
+                            == row["scheduled_refresh_id"],
+                            work_record.c.state == state,
+                            generation,
+                        )
                     )
                 )
             )
-        )
+
         return (
             RefreshProgress(
                 requested_generation=int(row["requested_generation"]),
-                settled_generation=int(row["settled_generation"]),
-                processing=processing,
+                settled_generation=settled,
+                processing=has_work(
+                    "PROCESSING", work_record.c.refresh_generation > settled
+                ),
+                failed=has_work("FAILED", work_record.c.refresh_generation == settled),
             ),
             None if row["last_success_at"] is None else _as_utc(row["last_success_at"]),
         )

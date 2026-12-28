@@ -40,6 +40,14 @@ from github_steward.domain.operator_identity import OperatorAuthorizationV1, pos
 from github_steward.domain.preparedness import RequiredCheck, RequiredStatus
 from github_steward.infrastructure.clock import SystemClock
 
+# Driver and configuration exceptions may contain credentials or bind values, so this is
+# said instead. A missing driver, as with `postgresql://`, is an ImportError.
+_DATABASE_ERRORS = (RuntimeError, ImportError, sa.exc.SQLAlchemyError)
+_DATABASE_ADVICE = (
+    "the database could not be used; check GITHUB_STEWARD_DATABASE_URL "
+    "and run 'alembic upgrade head'"
+)
+
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="github-steward")
@@ -224,14 +232,9 @@ def _main_check(arguments: argparse.Namespace) -> int:
         print('{"outcome":"INVALID_REQUEST"}')
         print(str(exc), file=sys.stderr)
         return 1
-    except (RuntimeError, sa.exc.SQLAlchemyError):
-        # Driver/configuration exceptions may contain credentials or bind values.
+    except _DATABASE_ERRORS:
         print('{"outcome":"PERSISTENCE_FAILURE"}')
-        print(
-            "the database could not be used; check GITHUB_STEWARD_DATABASE_URL "
-            "and run 'alembic upgrade head'",
-            file=sys.stderr,
-        )
+        print(_DATABASE_ADVICE, file=sys.stderr)
         return 1
     print(json.dumps(result.as_mapping(), separators=(",", ":"), sort_keys=True))
     if arguments.report is not None:
@@ -253,10 +256,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             output = _run_operator(
                 arguments.operator_command, getattr(arguments, "github_user_id", None)
             )
-        except (RuntimeError, ValueError, sa.exc.SQLAlchemyError):
-            # Driver/configuration exceptions may contain credentials or bind values.
+        except (ValueError, *_DATABASE_ERRORS):
             print('{"outcome":"PERSISTENCE_FAILURE"}')
-            print("operator command failed", file=sys.stderr)
+            print(_DATABASE_ADVICE, file=sys.stderr)
             return 1
         print(json.dumps(output, separators=(",", ":"), sort_keys=True))
         return 0

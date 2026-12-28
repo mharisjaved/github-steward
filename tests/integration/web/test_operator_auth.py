@@ -895,6 +895,37 @@ def test_operator_surface_idor_targets_share_404(target: str) -> None:
     assert response.text == "Not found"
 
 
+@pytest.mark.parametrize("error", [ValueError, RuntimeError, KeyError])
+@pytest.mark.parametrize(
+    ("target", "reading"),
+    [
+        ("/repositories", "list_repositories"),
+        ("/repositories/101", "get_repository"),
+        ("/repositories/101/pulls", "list_pull_requests"),
+        ("/repositories/101/pulls/2", "get_pull_request"),
+    ],
+)
+def test_unreadable_data_is_an_error_and_not_missing(
+    monkeypatch: pytest.MonkeyPatch, target: str, reading: str, error: type[Exception]
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise error("synthetic-detail")
+
+    monkeypatch.setattr(FakeSurfaceReader, reading, fail)
+    application, _, _ = app(surface_reader=FakeSurfaceReader())
+    response = web_client(application).get(target, headers=_operator_cookie())
+    assert response.status_code == 503 and response.content == b""
+
+
+@pytest.mark.parametrize(
+    "target", ["/repositories/0", "/repositories/00/pulls", "/repositories/101/pulls/0"]
+)
+def test_number_zero_is_not_found(target: str) -> None:
+    application, _, _ = app(surface_reader=FakeSurfaceReader())
+    response = web_client(application).get(target, headers=_operator_cookie())
+    assert response.status_code == 404
+
+
 @pytest.mark.parametrize("digits", [19, 4_300, 4_301, 20_000])
 @pytest.mark.parametrize(
     "target",
