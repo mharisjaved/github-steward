@@ -1,7 +1,7 @@
 # 0004: Check a release with three agents
 
-Status: Agreed, 2026-12-28. Step A is being built in `release_check/`: the known
-faults, the proof check and a first score. No agent of the design exists yet. It was tried once
+Status: Agreed, 2026-12-28. Step A is built in `release_check/`: the known faults, the
+proof check and a score for all eight versions. No agent of the design exists yet. It was tried once
 by hand ([the findings](../findings.md)).
 
 ## Why
@@ -117,26 +117,44 @@ The set has 22 known faults in 8 versions (`release_check/known/faults.toml`). E
 the state after a feature and before its fixes. On 2026-12-28 the project's own test of every
 fault failed before its fix and passed after it. `python -m release_check check` repeats this.
 
-First score, one run of the plain prompt on the version `web-pages`, which has 6 known faults:
+The score to beat is **11 of 22**: one plain prompt (`release_check/prompts/plain.md`), one run
+for each version, on 2026-12-28 and 29, with the model Claude Opus 5.6 at high effort.
 
-| | Number |
-| --- | --- |
-| Reported, the most that was allowed | 10 |
-| Test fails as claimed | 10 |
-| Also names a written rule, so it counts | 8 |
-| Of these, gone after the fix of a known fault | 4 of 6 known |
-| Not found | 2: logins hold up webhooks, the audit table can be emptied |
+| Version | Known faults | Found | Reported | Tokens | Tokens for each fault found | Minutes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `foundation` | 2 | 1 | 7 | 138,144 | 138,144 | 2.4 |
+| `local-processing` | 1 | 0 | 6 | 186,821 | none found | 3.5 |
+| `public-reading` | 2 | 0 | 10 | 155,518 | none found | 4.3 |
+| `token-broker` | 1 | 0 | 10 | 239,506 | none found | 4.8 |
+| `worker` | 1 | 0 | 10 | 290,792 | none found | 6.2 |
+| `web-pages` | 6 | 4 | 10 | 269,414 | 67,354 | 14.1 |
+| `public-check` | 6 | 5 | 10 | 302,545 | 60,509 | 7.0 |
+| `first-repair` | 3 | 1 | 5 | 220,942 | 220,942 | 3.1 |
+| **All** | **22** | **11** | **68** | **1,803,682** | **163,971** | **45.4** |
 
-The owner has not confirmed the 4 matches yet. One run says little, because the next one can
-differ. The other 6 findings match no known fix. All 6 were real: nobody had noticed them, and
-they are repaired. A database outside UTC made pull requests "not found", a database outage looked
-like a sign-out, company accounts could not sign in, a failed refresh was not shown, damaged data
-was "not found", and the operator command did not name a missing setting.
+- The owner confirmed these 11 and refused five more that the program proposed. They are other
+  faults, repaired in the same change as a known one.
+- In `first-repair` the prompt also described a second known fault. Its test was too narrow and
+  still failed after the repair, so by the rule above it does not count.
+- It is one run for each version, and the next run can find others. All faults come from this
+  project only, so the number says nothing about other projects.
+- Ten reports were the most allowed. Five versions reached that and had more to say.
+- Tokens are the number Claude Code gives for a run: the length of the conversation at its end.
+
+The tests of all 68 reports failed as claimed, and 66 also name a written rule. 57 reports are not
+a counted match. Tried on `dev` on 2026-12-29, 39 of them are still there, 17 are gone and 1 is not
+a fault but a decision. Some of the 39 describe the same weakness in two places. They are not
+described here before they are repaired.
+
+The 6 on `web-pages` were real, and are repaired: nobody had noticed them. A database outside UTC
+made pull requests "not found", a database outage looked like a sign-out, company accounts could not
+sign in, a failed refresh was not shown, damaged data was "not found", and the operator command did
+not name a missing setting.
 
 | Rules | Check | Pass mark |
 | --- | --- | --- |
 | 1, 2, 5 to 13 | Tests without any agent, with made-up findings | All pass |
-| 3 to 5 | Known faults found, three runs each, against the plain prompt | Proposed: at least 3 more. Decided when all eight versions have a score |
+| 3 to 5 | Known faults found, three runs of each side, against the plain prompt | On average at least 5 more of the 22 (owner, 2026-12-29) |
 | 5 | "Proven" faults that the owner rejects | Proposed: at most 1 in 5 |
 | All together | One real release of this project | Written down here, also what was missed |
 
