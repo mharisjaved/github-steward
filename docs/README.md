@@ -10,6 +10,8 @@ Read in this order. The first two take about ten minutes.
    (0001 was written together with it).
 5. [Security](security.md): what is protected, from whom, and what is still open.
 6. [Process](process.md): how a change goes from an idea to `main`.
+7. [Findings](findings/README.md): faults that AI agents found in this project, how they
+   were proven, and what is still open.
 
 Each fact lives in one place. If a document and the code disagree, the code is what
 runs and the document has a bug: fix it in the same change.
