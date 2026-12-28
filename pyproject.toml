@@ -77,6 +77,8 @@ explicit_package_bases = true
 mypy_path = "src"
 
 [tool.pytest.ini_options]
+# `release_check` is not part of the installed program.
+pythonpath = ["."]
 addopts = "--strict-config --strict-markers"
 testpaths = ["tests"]
 

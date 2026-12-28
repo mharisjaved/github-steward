@@ -128,8 +128,10 @@ First score, one run of the plain prompt on the version `web-pages`, which has 6
 | Not found | 2: logins hold up webhooks, the audit table can be emptied |
 
 The owner has not confirmed the 4 matches yet. One run says little, because the next one can
-differ. The other 6 findings match no known fix, and their tests still fail on `dev`. Whether
-each is a fault or only the agent's opinion is not decided.
+differ. The other 6 findings match no known fix. 3 of them were real faults that nobody had
+noticed, and are repaired: pull requests not found with a database outside UTC, a database outage
+that looked like a sign-out, and company accounts that could not sign in. Whether the other 3 are
+faults or only the agent's opinion is not decided.
 
 | Rules | Check | Pass mark |
 | --- | --- | --- |
