@@ -138,13 +138,19 @@ for each version, on 2026-12-28 and 29, with the model Claude Opus 5.6 at high e
   still failed after the repair, so by the rule above it does not count.
 - It is one run for each version, and the next run can find others. All faults come from this
   project only, so the number says nothing about other projects.
+- The run on `web-pages` came first and also had old work notes in its folder, among them a
+  specification. The other seven did not. The 4 faults it found break rules that all runs had.
+- For five reports, on `foundation` and `public-reading`, the program could not try the repair,
+  because their control tests do not run on the repaired version. By what they describe, none is a
+  known fault.
 - Ten reports were the most allowed. Five versions reached that and had more to say.
 - Tokens are the number Claude Code gives for a run: the length of the conversation at its end.
 
 The tests of all 68 reports failed as claimed, and 66 also name a written rule. 57 reports are not
 a counted match. Tried on `dev` on 2026-12-29, 39 of them are still there, 17 are gone and 1 is not
-a fault but a decision. Some of the 39 describe the same weakness in two places. They are not
-described here before they are repaired.
+a fault but a decision. The 17 include the one with the test that is too narrow. For 7 of the 39 the
+set-up of the test was first adapted to today's code. Some of the 39 describe the same weakness in
+two places. They are not described here before they are repaired.
 
 The 6 on `web-pages` were real, and are repaired: nobody had noticed them. A database outside UTC
 made pull requests "not found", a database outage looked like a sign-out, company accounts could not
