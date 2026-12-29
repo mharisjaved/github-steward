@@ -22,8 +22,8 @@ the commit that was judged, and whether it was saved.
 2. All facts are read twice. If the readings differ, everything is read once more from the
    start. If they still differ, the answer is `cannot tell`. A pull request with more than
    3,000 files or 250 commits gets `cannot tell` after one request: GitHub lists no more.
-   A list counts only when all of it was read. If GitHub names a later page but gives no
-   link to it, or lists one commit status twice, a part may be missing: `cannot tell`.
+   A list counts only when all of it was read. If GitHub names a later page that was not
+   read, or lists one commit status twice, a part may be missing: `cannot tell`.
 3. Doubt wins over a blocker: if any fact is doubtful, the answer is `cannot tell`, even
    when a check has failed. So a draft without any checks also gets `cannot tell`.
 4. Blockers are: closed, draft, changes requested on the current commit, or a check or

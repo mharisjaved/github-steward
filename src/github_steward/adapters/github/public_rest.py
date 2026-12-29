@@ -452,16 +452,18 @@ def _next_link(
     value: str | None,
     origin: _CanonicalEndpoint,
     repository_id: int | None = None,
-) -> _CanonicalEndpoint | None:
+) -> tuple[_CanonicalEndpoint | None, int]:
+    """Give the next page, and the highest page that the header names."""
+
     if value is None:
-        return None
+        return None, 0
     if origin.kind is _EndpointKind.CHECK_SUITES and not origin.paginatable:
         # Without a page size only total_count is read, so no page is missing.
-        return None
+        return None, 0
     if not origin.paginatable:
         _reject_policy("non-paginatable endpoint returned a Link header")
     matches: list[_CanonicalEndpoint] = []
-    names_later_page = False
+    last_page = 0
     for part in value.split(","):
         sections = [item.strip() for item in part.split(";")]
         if (
@@ -490,7 +492,7 @@ def _next_link(
         )
         if endpoint.pagination_identity != origin.pagination_identity:
             _reject_policy("pagination link changed immutable endpoint identity")
-        names_later_page = names_later_page or endpoint.page > origin.page
+        last_page = max(last_page, endpoint.page)
         if "next" in relations:
             if relations != ("next",):
                 _reject_policy("pagination next relation was ambiguous")
@@ -503,9 +505,9 @@ def _next_link(
             matches.append(endpoint)
     if len(matches) > 1:
         _reject_policy("multiple next pagination links")
-    if names_later_page and not matches:
+    if last_page > origin.page and not matches:
         _reject_policy("pagination named a later page without a next link")
-    return matches[0] if matches else None
+    return (matches[0] if matches else None), last_page
 
 
 def _validate_final_request(request: httpx.Request, token: str | None) -> None:
@@ -637,7 +639,7 @@ class PublicGitHubRestClient:
                         self._raise_status(response, classification)
                     try:
                         parsed = parse_strict_json(raw)
-                        next_endpoint = _next_link(
+                        next_endpoint, last_page = _next_link(
                             response.headers.get("Link"),
                             endpoint,
                             self._repository_ids.get(
@@ -659,6 +661,7 @@ class PublicGitHubRestClient:
                         ),
                         path=endpoint.raw_target.decode("ascii"),
                         response_bytes=len(raw),
+                        last_page=last_page,
                     )
                 finally:
                     response.close()

@@ -145,12 +145,20 @@ class PublicGitHubEvidenceAdapter:
     ) -> tuple[list[object], tuple[RecordedGitHubResponse, ...]]:
         values: list[object] = []
         raw: list[RecordedGitHubResponse] = []
+        last_page = 0
         current: str | None = path
         while current is not None:
             response = self._client.get(current)
             values.extend(items(response.value))
             raw.append(_recorded(response))
+            last_page = max(last_page, response.last_page)
             current = response.next_url
+        if last_page > len(raw):
+            # The list got shorter meanwhile, or a page is missing.
+            raise AcquisitionError(
+                AcquisitionOutcome.CONCURRENT_CHANGE,
+                "a page that GitHub named was not read",
+            )
         return values, tuple(raw)
 
 

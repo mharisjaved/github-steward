@@ -631,6 +631,94 @@ def test_a_list_that_names_a_page_without_a_link_to_it_cannot_be_told(
         assert _codes(output) == ["EVIDENCE_MALFORMED_RESPONSE"]
 
 
+def _with_all_page_links(
+    github: FakeGitHub, change: Callable[[int, dict[str, int]], None]
+) -> None:
+    """Name the pages of the statuses as GitHub does. `change` can spoil one answer."""
+
+    answer = github._answer
+
+    def linked(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        if not request.url.path.endswith("/statuses"):
+            return response
+        page = int(request.url.params.get("page", "1"))
+        last = -(-len(github.statuses) // 100)
+        links = {"prev": page - 1, "next": page + 1, "last": last, "first": 1}
+        if page == 1:
+            del links["prev"], links["first"]
+        if page == last:
+            del links["next"], links["last"]
+        change(page, links)
+        response.headers.pop("Link", None)
+        if links:
+            url = str(request.url).split("&page=")[0]
+            response.headers["Link"] = ", ".join(
+                f'<{url}&page={number}>; rel="{name}"' for name, number in links.items()
+            )
+        return response
+
+    github._answer = linked  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("kept", [(), ("prev", "first")])
+def test_a_page_that_was_named_but_never_read_cannot_be_told(
+    run: Run, github: FakeGitHub, kept: tuple[str, ...]
+) -> None:
+    # Page 1 names page 3 as the last. Page 2 does not lead there, and page 3 blocks.
+    github.statuses = [
+        commit_status(number, f"job {number}", "failure" if number == 1 else "success")
+        for number in range(201, 0, -1)
+    ]
+    damaged = True
+
+    def damage(page: int, links: dict[str, int]) -> None:
+        if damaged and page == 2:
+            for name in links.keys() - set(kept):
+                del links[name]
+
+    _with_all_page_links(github, damage)
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    damaged = False
+    assert _codes(run()[1]) == ["REQUIRED_STATUS_FAILURE"]
+
+
+@pytest.mark.parametrize("length", [1, 100, 101, 200, 201, 350])
+def test_a_list_of_any_length_is_read_to_its_end(
+    run: Run, github: FakeGitHub, length: int
+) -> None:
+    github.statuses = [
+        commit_status(number, f"job {number}", "success")
+        for number in range(length, 0, -1)
+    ]
+    _with_all_page_links(github, lambda page, links: None)
+    code, output, _ = run()
+    assert (code, output["answer"]) == (0, "ready")
+    statuses = output["statuses"]
+    assert isinstance(statuses, list)
+    assert len(statuses) == length
+
+
+def test_a_list_that_gets_shorter_while_it_is_read_gets_a_second_try(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.statuses = [
+        commit_status(number, f"job {number}", "success")
+        for number in range(201, 0, -1)
+    ]
+
+    def shorten(page: int, links: dict[str, int]) -> None:
+        # The one entry of page 3 is gone before page 2 is asked for.
+        if page == 1 and len(github.statuses) == 201:
+            github.statuses.pop()
+
+    _with_all_page_links(github, shorten)
+    code, output, _ = run()
+    assert (code, output["answer"]) == (0, "ready")
+
+
 @pytest.mark.parametrize("name", ["check-suites", "check-runs"])
 def test_a_list_shorter_than_its_own_total_cannot_be_told(
     run: Run, github: FakeGitHub, name: str
