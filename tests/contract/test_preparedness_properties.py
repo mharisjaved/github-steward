@@ -587,6 +587,68 @@ def test_same_check_run_remote_start_is_stable_once_present() -> None:
     )
 
 
+def _at(status: str, seconds: int | None, check_run_id: int = 1) -> NormalizedCheckRun:
+    """A check in one state, with its start this many seconds after NOW."""
+
+    done = status == "completed"
+    return _check(
+        check_run_id,
+        status=status,
+        conclusion="success" if done else None,
+        started_at=None if seconds is None else NOW + timedelta(seconds=seconds),
+        completed_at=NOW + timedelta(minutes=5) if done else None,
+    )
+
+
+@pytest.mark.parametrize("started", ["in_progress", "completed"])
+def test_a_waiting_check_gets_its_real_start_time_when_it_starts(started: str) -> None:
+    waiting = _view(check_runs=(_at("queued", 0),))
+    later = _view(check_runs=(_at(started, 30),))
+    assert compare_source_order(waiting, later) is SourceOrderRelation.PROGRESSION
+    # The way back stays closed, so an older look never replaces a newer one.
+    assert compare_source_order(later, waiting) is SourceOrderRelation.INCOMPARABLE
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        # The start moved, but the check did not: nothing shows which look is newer.
+        (_at("queued", 0), _at("queued", 30)),
+        (_at("in_progress", 0), _at("in_progress", 30)),
+        (_at("completed", 0), _at("completed", 30)),
+        # A check that runs has its real start time, so another one is a contradiction.
+        (_at("in_progress", 0), _at("completed", 30)),
+        # Nothing starts before it was seen waiting.
+        (_at("queued", 0), _at("in_progress", -1)),
+        (_at("queued", 0), _at("completed", -1)),
+        (_at("queued", 0), _at("in_progress", None)),
+    ],
+)
+def test_any_other_change_of_the_start_time_stays_refused(
+    before: NormalizedCheckRun, after: NormalizedCheckRun
+) -> None:
+    current, candidate = _view(check_runs=(before,)), _view(check_runs=(after,))
+    assert compare_source_order(current, candidate) is SourceOrderRelation.INCOMPARABLE
+
+
+def test_a_start_time_that_moves_cannot_hide_a_check_that_disappeared() -> None:
+    # Both checks have one name. The newer one is gone, and the older one now looks
+    # newer than it only because it started meanwhile.
+    current = _view(check_runs=(_at("queued", 0, 1), _at("completed", 10, 2)))
+    alone = _view(check_runs=(_at("completed", 30, 1),))
+    both = _view(check_runs=(_at("completed", 30, 1), _at("completed", 10, 2)))
+    assert compare_source_order(current, alone) is SourceOrderRelation.INCOMPARABLE
+    assert compare_source_order(current, both) is SourceOrderRelation.PROGRESSION
+    # A new check with another name says nothing about the one that is gone.
+    other = _check(3, check_name="docs", started_at=NOW + timedelta(seconds=20))
+    unrelated = _view(check_runs=(_at("completed", 30, 1), other))
+    assert compare_source_order(current, unrelated) is SourceOrderRelation.INCOMPARABLE
+    # A run again replaces a check by a new one, so there nothing disappeared.
+    again = _view(check_runs=(_at("completed", 30, 1), _at("completed", 20, 3)))
+    assert compare_source_order(current, again) is SourceOrderRelation.PROGRESSION
+    assert compare_source_order(again, current) is SourceOrderRelation.INCOMPARABLE
+
+
 def test_unprovable_check_generation_order_is_incomparable() -> None:
     current = _view(
         check_runs=(

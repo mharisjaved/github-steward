@@ -275,6 +275,73 @@ def test_4_control_the_hourly_limit_says_when_to_try_again(
     assert run()[1]["retry_at"] == "2026-12-26T13:31:23+00:00"
 
 
+@pytest.mark.parametrize("status", [403, 429])
+@pytest.mark.parametrize(
+    ("remaining", "retry_at"),
+    [
+        # Requests are left, so the end of the hour says nothing about the short limit,
+        # and it could be only seconds away.
+        ("41", None),
+        (None, None),
+        ("0", "2026-12-26T13:31:23+00:00"),
+    ],
+)
+def test_4_no_time_is_told_when_github_names_none(
+    run: Run,
+    github: FakeGitHub,
+    status: int,
+    remaining: str | None,
+    retry_at: str | None,
+) -> None:
+    headers = {"X-RateLimit-Reset": "1798291883"}
+    if remaining is not None:
+        headers["X-RateLimit-Remaining"] = remaining
+    message = {"message": "You have exceeded a secondary rate limit."}
+    _replace(github, lambda _: httpx.Response(status, json=message, headers=headers))
+    _, output = run()
+    assert _codes(output) == ["EVIDENCE_RATE_LIMITED"]
+    assert output.get("retry_at") == retry_at
+
+
+@pytest.mark.parametrize(
+    ("wait", "reset_in", "expected"),
+    [(1800, 60, 1800), (60, 1800, 1800)],
+    ids=["the named wait is longer", "the hour is longer"],
+)
+def test_4_when_both_limits_are_reached_the_later_time_is_told(
+    run: Run, github: FakeGitHub, wait: int, reset_in: int, expected: int
+) -> None:
+    before = datetime.now(UTC)
+    reset = int((before + timedelta(seconds=reset_in)).timestamp())
+    _limited(
+        github,
+        403,
+        {
+            "Retry-After": str(wait),
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": str(reset),
+        },
+    )
+    told = datetime.fromisoformat(str(run()[1]["retry_at"])) - before
+    assert timedelta(seconds=expected - 1) <= told <= timedelta(seconds=expected + 30)
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Retry-After": "9" * 30, "X-RateLimit-Reset": "1798291883"},
+        {"Retry-After": "60", "X-RateLimit-Reset": "9" * 30},
+    ],
+)
+def test_4_an_impossible_time_is_not_replaced_by_an_earlier_one(
+    run: Run, github: FakeGitHub, headers: dict[str, str]
+) -> None:
+    _limited(github, 403, headers | {"X-RateLimit-Remaining": "0"})
+    _, output = run()
+    assert _codes(output) == ["EVIDENCE_RATE_LIMITED"]
+    assert "retry_at" not in output
+
+
 # 5. Wrong arguments
 
 

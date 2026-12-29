@@ -40,15 +40,22 @@ the commit that was judged, and whether it was saved.
    many stay on every commit forever.
    If nothing is named and nothing reported, the answer is `cannot tell`: no failure is
    not the same as a pass.
-6. A dismissed review no longer counts for its reviewer.
+6. A dismissed review no longer counts for its reviewer. When a reviewer's last review was
+   dismissed, that reviewer no longer counts at all, also when an older request for changes
+   was never dismissed. GitHub does the same: in 12 public pull requests looked at on
+   2026-12-29 it left such a reviewer out every time.
 7. An answer is saved together with the facts and rules it came from. A failed reading is
    not saved.
+   Only facts that are certainly newer take the place of saved ones; if the order is not
+   clear, the answer is `cannot tell`. A waiting check that starts and gets its real start
+   time from GitHub is newer.
 8. Exit code 0 means an answer was reached and saved, 2 means wrong arguments, and 1 is any
    other failure. The same requirement given twice counts once.
 9. When a request limit of GitHub is reached, the output says when to try again: after the
-   wait that GitHub names, or when the hourly limit starts anew.
-10. The database and its tables are looked at before the first GitHub request, so a wrong
-    setting does not use up requests.
+   wait that GitHub names, or when the hourly limit starts anew. If both are reached, the
+   later time counts. If GitHub only says that its short limit is reached, no time is told.
+10. The database, its tables and the report file are tried before the first GitHub request,
+    so a wrong setting does not use up requests.
 
 ## Not included
 
