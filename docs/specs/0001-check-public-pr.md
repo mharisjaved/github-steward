@@ -62,8 +62,8 @@ the commit that was judged, and whether it was saved.
    later time counts. If GitHub only says that its short limit is reached, no time is told.
    The wait is also told when the rest of that answer is damaged.
 10. The database, its tables and the report file are tried before the first GitHub request,
-    so a wrong setting does not use up requests. If there is nothing to report, a report
-    file that was made for this check is taken away again.
+    so a wrong setting does not use up requests. If the check stops without an
+    answer, the report says so.
 
 ## Not included
 

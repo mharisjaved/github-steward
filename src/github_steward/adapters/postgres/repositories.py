@@ -973,18 +973,16 @@ class PostgresPreparednessProfileRepository:
             digest_value=profile.digest.value,
         )
         saved = self._connection.execute(
-            statement.on_conflict_do_nothing(
-                index_elements=[
-                    preparedness_profile.c.profile_id,
-                    preparedness_profile.c.profile_version,
-                ]
-            ).returning(preparedness_profile.c.profile_id)
+            # No constraint is named: in a tie, any of the unique ones can be hit first.
+            statement.on_conflict_do_nothing().returning(
+                preparedness_profile.c.profile_id
+            )
         ).scalar_one_or_none()
         if saved is None:
             # Two first checks can save equal rules at the same moment.
             existing = self.get(profile_id=profile.profile_id, version=profile.version)
             if existing is None or existing.digest != profile.digest:
-                self._connection.execute(statement)  # Refused by the primary key.
+                self._connection.execute(statement)  # Different rules are refused.
 
 
 class PostgresPreparednessAssessmentRepository:

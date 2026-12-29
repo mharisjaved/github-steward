@@ -237,7 +237,6 @@ def _main_check(arguments: argparse.Namespace) -> int:
     try:
         # Opened first and only once: a wrong path must not cost GitHub requests.
         path = os.devnull if arguments.report is None else arguments.report
-        is_new = not os.path.lexists(path)
         report = open(path, "a", encoding="utf-8")  # noqa: SIM115
     except OSError:
         print('{"outcome":"INVALID_REQUEST"}')
@@ -246,10 +245,12 @@ def _main_check(arguments: argparse.Namespace) -> int:
     result = _print_answer(target, arguments.require_check, arguments.require_status)
     try:
         with report:
-            if result is not None:
-                report.write(markdown_report(result))
-        if result is None and is_new and os.path.getsize(path) == 0:
-            os.unlink(path)  # Made above, and there is nothing to report.
+            report.write(
+                f"## Pull request {target.pull_number}: no answer\n\n"
+                "- the check stopped before it had one, so nothing was judged\n\n"
+                if result is None
+                else markdown_report(result)
+            )
     except OSError:
         print(_REPORT_FAILED, file=sys.stderr)
         return 1

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 from pathlib import Path
-from threading import Event, Thread, current_thread
+from threading import Barrier, Event, Thread, current_thread
 from typing import Any
 
 import httpx
@@ -794,6 +794,31 @@ def test_two_checks_at_the_same_moment_both_keep_their_answer(
     assert (codes, saved) == ([0, 0], earlier + 2)
 
 
+def test_two_checks_that_save_the_same_rules_in_a_tie_both_keep_their_answer(
+    run: Run, github: FakeGitHub
+) -> None:
+    # Both wait right before they save, so neither can see the other one's rules. Who
+    # comes first is luck: a wrong version lost about six of ten ties.
+    command = ["check-public-pr", "--owner", "example", "--repo", "project"]
+    both = Barrier(2)
+
+    def before(_: Connection, __: object, statement: str, *___: object) -> None:
+        if statement.startswith("INSERT INTO preparedness_profile"):
+            both.wait(20)
+
+    codes: list[int] = []
+    sa.event.listen(Engine, "before_cursor_execute", before)
+    try:
+        for _ in range(12):
+            repository_id = next(REPOSITORY_IDS)
+            github.pull["base"]["repo"]["id"] = repository_id  # type: ignore[index]
+            with ThreadPoolExecutor(2) as pool:
+                codes += pool.map(cli.main, [[*command, "--pull", "7"]] * 2)
+    finally:
+        sa.event.remove(Engine, "before_cursor_execute", before)
+    assert codes == [0] * 24
+
+
 @pytest.mark.parametrize("position", [0, 1])
 @pytest.mark.parametrize("name", [".", ".."])
 def test_a_name_that_is_only_a_path_step_is_a_wrong_argument(
@@ -863,22 +888,20 @@ def test_a_report_that_cannot_be_written_costs_no_request(
     assert github.requests == []
 
 
-def test_a_failed_check_leaves_no_empty_report_behind(
+def test_a_failed_check_says_so_in_its_report(
     run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(
         "GITHUB_STEWARD_DATABASE_URL", "postgresql+psycopg://x@127.0.0.1:1/none"
     )
-    new, empty, full = (tmp_path / name for name in ("new.md", "empty.md", "full.md"))
-    empty.touch()
+    new, full = tmp_path / "new.md", tmp_path / "full.md"
     full.write_text("before\n", encoding="utf-8")
-    for report in (new, empty, full):
+    for report in (new, full):
         code, output, _ = run("--report", str(report))
         assert (code, output) == (1, {"outcome": "PERSISTENCE_FAILURE"})
-    # Only a file that this check itself made is taken away again.
-    assert not new.exists()
-    assert empty.read_text(encoding="utf-8") == ""
-    assert full.read_text(encoding="utf-8") == "before\n"
+    shown = new.read_text(encoding="utf-8")
+    assert shown.startswith("## Pull request 7: no answer\n")
+    assert full.read_text(encoding="utf-8") == "before\n" + shown
 
 
 def test_trying_the_report_file_first_keeps_what_is_in_it(
