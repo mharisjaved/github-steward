@@ -392,7 +392,7 @@ class NormalizedCheckRun:
             self.started_at is not None
             and self.completed_at is not None
             # Some services round the two times differently, by up to one second.
-            and self.completed_at < self.started_at - timedelta(seconds=1)
+            and self.started_at - self.completed_at > timedelta(seconds=1)
             # A skipped check never ran, and GitHub may end it before its start.
             and self.conclusion != "skipped"
         ):
@@ -1265,13 +1265,16 @@ def _compare_same_check_run(
     before_rank = _CHECK_LIFECYCLE[before.status]
     after_rank = _CHECK_LIFECYCLE[after.status]
     if (
-        before.started_at is not None
-        and before.started_at.year < 1970
-        and after.started_at is not None
+        any(
+            time is not None and time.year < 1970
+            for time in (before.started_at, before.completed_at)
+        )
+        and before != after
         and after_rank >= before_rank
     ):
-        # Versions before 0.1.0 saved this empty time. Any real one is newer.
-        return _FacetOrder.EQUAL if before == after else _FacetOrder.ADVANCE
+        # Versions before 0.1.0 saved an empty time. It is no longer accepted from
+        # GitHub, so a look without it is newer.
+        return _FacetOrder.ADVANCE
     if before.started_at is not None and after.started_at is not None:
         # A waiting check has a provisional time. GitHub writes the real one when it
         # starts. No other change of the start shows which look is the newer one.

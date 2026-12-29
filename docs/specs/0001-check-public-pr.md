@@ -27,8 +27,8 @@ the commit that was judged, and whether it was saved.
    Files, commits, checks and workflows have a total that must fit. Reviews and statuses
    have none. So when their last page is full (100 entries), the page after it is asked for
    as well, once in each reading. A page of theirs that is not full although another one
-   follows misses an entry: `cannot tell`. On 2026-12-30, 33 real pages with a next one
-   were all full.
+   follows, or that GitHub named but is empty, misses an entry: `cannot tell`. On
+   2026-12-30, 33 real pages with a next one were all full.
    A time before 1970 is no real time, and neither is one with digits of another script:
    `cannot tell`. The same goes for a name with the character NUL, which cannot be saved.
 3. Doubt wins over a blocker: if any fact is doubtful, the answer is `cannot tell`, even
@@ -54,16 +54,19 @@ the commit that was judged, and whether it was saved.
    was never dismissed. GitHub does the same: in 12 public pull requests looked at on
    2026-12-29 it left such a reviewer out every time.
    GitHub's times show whole seconds. If the last thing a reviewer sent is an objection and
-   another opinion in the same second, their order is not known: `cannot tell`.
+   an approval or a dismissed review in the same second, their order is not known:
+   `cannot tell`.
 7. An answer is saved together with the facts and rules it came from. A failed reading is
    not saved.
    Only facts that are certainly newer take the place of saved ones; if the order is not
    clear, the answer is `cannot tell`. A waiting check that starts and gets its real start
    time from GitHub is newer. So is a reading that shows one more review, also when that
-   review was sent in the same second as a saved one.
+   review was sent in the same second as a saved one, and a real time in place of a time
+   before 1970 that an older version saved.
    With a token, GitHub also shows the review that its owner has not sent yet. It does not
-   count, even without a commit, and starting, changing or deleting it does not change the answer. Once sent, it
-   counts like any other. Checks that run at the same moment each keep their answer.
+   count, even without a commit, and starting, changing or deleting it does not change the
+   answer. Once sent, it counts like any other. Checks that run at the same moment each
+   keep their answer.
 8. Exit code 0 means an answer was reached and saved, 2 means wrong arguments, and 1 is any
    other failure. The same requirement given twice counts once. `.` and `..` are not names
    of an owner or a repository, so they are wrong arguments.

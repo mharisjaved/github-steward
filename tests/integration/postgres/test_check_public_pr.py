@@ -326,6 +326,18 @@ def test_a_reviewer_whose_last_review_was_dismissed_no_longer_counts(
     assert _codes(run()[1]) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
 
 
+def test_an_older_review_does_not_hide_two_opinions_in_one_second(
+    run: Run, github: FakeGitHub
+) -> None:
+    # The older one has the highest number, so it is looked at last.
+    github.reviews = [
+        review(5, 8, "CHANGES_REQUESTED", minute=1),
+        review(6, 8, "APPROVED", minute=1),
+        review(9, 8, "APPROVED"),
+    ]
+    assert _codes(run()[1]) == ["REVIEW_AMBIGUITY"]
+
+
 def test_an_added_review_older_than_the_newest_saved_one_cannot_be_ordered(
     run: Run, github: FakeGitHub
 ) -> None:
@@ -754,6 +766,36 @@ def test_a_saved_empty_time_gives_way_to_a_real_one_in_the_same_state(
         assert run()[1]["answer"] == "not ready"
 
 
+@pytest.mark.parametrize("empty", ["started_at", "completed_at"])
+def test_a_finished_check_saved_with_an_empty_time_blocks_no_later_check(
+    run: Run,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    postgres_engine: Engine,
+    empty: str,
+) -> None:
+    check = check_run(1, "lint", conclusion="skipped")
+    github.set_runs(check)
+    assert run()[1]["saved"] is True
+    # As a version of 2026-12-26 saved it: without the three zeros of the year.
+    saved = {"started_at": "2026-12-26T10:00:00", "completed_at": "2026-12-26T10:01:00"}
+    with postgres_engine.begin() as connection:
+        changed = connection.execute(
+            sa.text(
+                "UPDATE current_observation_pointer SET ordering_key = replace("
+                "ordering_key::text, :old, :new)::jsonb WHERE entity_id LIKE :entity"
+            ),
+            {
+                "old": f'"{empty}": "{saved[empty]}.000000Z"',
+                "new": f'"{empty}": "1-01-01T00:00:00.000000Z"',
+                "entity": f"%{github.link_repository_id}%",
+            },
+        )
+    assert changed.rowcount == 1
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+
+
 def test_a_new_check_takes_the_place_of_a_saved_one_with_an_empty_time(
     run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1004,6 +1046,32 @@ def test_a_short_page_before_the_last_one_misses_an_entry(
         assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
         assert _codes(output) == ["EVIDENCE_UNSTABLE"]
         assert damaged == 2
+    else:
+        assert (code, output["answer"]) == (0, "not ready")
+
+
+@pytest.mark.parametrize("name", ["reviews", "statuses"])
+@pytest.mark.parametrize("always", [True, False])
+def test_a_named_page_that_comes_back_empty_misses_its_entries(
+    run: Run, github: FakeGitHub, name: str, always: bool
+) -> None:
+    _lengthen(github, name, 101)
+    answer = github._answer
+    damaged = 0
+
+    def empty(request: httpx.Request) -> httpx.Response:
+        nonlocal damaged
+        second_page = f"/{name}?" in str(request.url) and "page=2" in str(request.url)
+        if not second_page or (damaged and not always):
+            return answer(request)
+        damaged += 1
+        return httpx.Response(200, json=[])
+
+    github._answer = empty  # type: ignore[method-assign]
+    code, output, _ = run()
+    if always:
+        assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+        assert _codes(output) == ["EVIDENCE_UNSTABLE"]
     else:
         assert (code, output["answer"]) == (0, "not ready")
 

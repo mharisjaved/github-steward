@@ -167,6 +167,7 @@ class PublicGitHubEvidenceAdapter:
         values: list[object] = []
         raw: list[RecordedGitHubResponse] = []
         last_page = 0
+        named = False
         current: str | None = path
         while current is not None:
             response = self._client.get(current)
@@ -181,10 +182,17 @@ class PublicGitHubEvidenceAdapter:
                     AcquisitionOutcome.CONCURRENT_CHANGE,
                     "a page before the last one was not full",
                 )
+            if named and not page and not has_total:
+                # Only a page that nobody named may be empty.
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE,
+                    "a page that GitHub named was empty",
+                )
             values.extend(page)
             raw.append(_recorded(response))
             last_page = max(last_page, response.last_page)
             current = response.next_url
+            named = current is not None
             if (
                 current is None
                 and last_page <= len(raw)
