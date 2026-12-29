@@ -1270,10 +1270,13 @@ def _compare_same_check_run(
             for time in (before.started_at, before.completed_at)
         )
         and before != after
-        and after_rank >= before_rank
+        and (
+            after_rank > before_rank
+            or (after_rank == before_rank and after.conclusion == before.conclusion)
+        )
     ):
         # Versions before 0.1.0 saved an empty time. It is no longer accepted from
-        # GitHub, so a look without it is newer.
+        # GitHub, so a look without it is newer. It never excuses another result.
         return _FacetOrder.ADVANCE
     if before.started_at is not None and after.started_at is not None:
         # A waiting check has a provisional time. GitHub writes the real one when it
