@@ -306,13 +306,15 @@ def _retry_at(exc: CoherentAcquisitionFailure, now: datetime) -> datetime | None
         return None
     try:
         # GitHub's short limit names a wait; only the hourly one is over at the reset.
-        if limits.retry_after_seconds is not None and limits.remaining != 0:
-            return now + timedelta(seconds=limits.retry_after_seconds)
-        if limits.reset_epoch is not None:
-            return datetime.fromtimestamp(limits.reset_epoch, UTC)
+        # Both can be reached at once, and then the later time counts.
+        times = []
+        if limits.retry_after_seconds is not None:
+            times.append(now + timedelta(seconds=limits.retry_after_seconds))
+        if limits.reset_epoch is not None and (limits.remaining == 0 or not times):
+            times.append(datetime.fromtimestamp(limits.reset_epoch, UTC))
+        return max(times, default=None)
     except (OverflowError, ValueError, OSError):
-        pass
-    return None
+        return None
 
 
 def _outcomes(value: object, name: str) -> list[dict[str, object]]:
