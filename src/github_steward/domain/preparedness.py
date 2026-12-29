@@ -1253,6 +1253,24 @@ def _reduce_reviews(
         else:
             ambiguous = True
 
+    # GitHub's times show whole seconds, and a review gets its number when it is started.
+    # So an objection and another opinion of the same person in the same second have no
+    # known order. Only the last second of each reviewer matters.
+    last: dict[int, list[ReviewEvidence]] = {}
+    for review in ordered_events:
+        latest = last.setdefault(review.reviewer_id, [])
+        if latest and latest[0].submitted_at != review.submitted_at:
+            if cast(datetime, review.submitted_at) < cast(
+                datetime, latest[0].submitted_at
+            ):
+                continue
+            latest.clear()
+        latest.append(review)
+    for latest in last.values():
+        states = {item.state for item in latest if item.dismisses_review_id is None}
+        if "CHANGES_REQUESTED" in states and len(states) > 1:
+            ambiguous = True
+
     active: dict[int, ReviewEvidence] = {}
     opinions_by_id: dict[int, ReviewEvidence] = {}
     for review in sorted(

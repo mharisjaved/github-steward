@@ -326,6 +326,33 @@ def test_a_reviewer_whose_last_review_was_dismissed_no_longer_counts(
     assert _codes(run()[1]) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
 
 
+@pytest.mark.parametrize("state", ["CHANGES_REQUESTED", "DISMISSED"])
+@pytest.mark.parametrize("seen_before", [False, True])
+def test_two_opinions_of_one_reviewer_in_one_second_cannot_be_told(
+    run: Run, github: FakeGitHub, state: str, seen_before: bool
+) -> None:
+    # The review with the lower number may have been sent last.
+    other = "APPROVED" if state == "CHANGES_REQUESTED" else "CHANGES_REQUESTED"
+    first, second = review(6, 8, state), review(5, 8, other)
+    if seen_before:
+        github.reviews = [first]
+        run()
+    github.reviews = [second, first]
+    for _ in range(2):
+        assert _codes(run()[1]) == ["REVIEW_AMBIGUITY"]
+    # What the reviewer says later is clear again.
+    github.reviews.append(review(7, 8, "APPROVED", minute=1))
+    assert run()[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize("state", ["APPROVED", "DISMISSED"])
+def test_two_opinions_in_one_second_without_an_objection_are_clear(
+    run: Run, github: FakeGitHub, state: str
+) -> None:
+    github.reviews = [review(5, 8, "APPROVED"), review(6, 8, state)]
+    assert run()[1]["answer"] == "ready"
+
+
 def _with_an_unsent_review(
     github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, object]:

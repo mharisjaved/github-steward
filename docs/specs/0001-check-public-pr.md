@@ -51,6 +51,8 @@ the commit that was judged, and whether it was saved.
    dismissed, that reviewer no longer counts at all, also when an older request for changes
    was never dismissed. GitHub does the same: in 12 public pull requests looked at on
    2026-12-29 it left such a reviewer out every time.
+   GitHub's times show whole seconds. If the last thing a reviewer sent is an objection and
+   another opinion in the same second, their order is not known: `cannot tell`.
 7. An answer is saved together with the facts and rules it came from. A failed reading is
    not saved.
    Only facts that are certainly newer take the place of saved ones; if the order is not
