@@ -245,8 +245,12 @@ def _main_check(arguments: argparse.Namespace) -> int:
     result = _print_answer(target, arguments.require_check, arguments.require_status)
     try:
         with report:
-            if result is not None:
-                report.write(markdown_report(result))
+            report.write(
+                f"## Pull request {target.pull_number}: no answer\n\n"
+                "- the check stopped before it had one, so nothing was judged\n\n"
+                if result is None
+                else markdown_report(result)
+            )
     except OSError:
         print(_REPORT_FAILED, file=sys.stderr)
         return 1

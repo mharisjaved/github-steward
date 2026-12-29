@@ -59,11 +59,19 @@ def test_exact_github_acquisition_configuration_ceiling() -> None:
     ) == ("2026-03-10", 100, 100, 8_388_608, 3_000, 250, 1_000, 1_000, 2)
 
 
+@pytest.mark.parametrize("name", [".github", "a..b", "...", "..a", "a."])
+def test_repository_target_accepts_names_with_dots(name: str) -> None:
+    assert RepositoryTarget("owner", name, 1).full_name == f"owner/{name}"
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
         ("", "repo", 1),
         ("owner", "bad/repo", 1),
+        ("owner", ".", 1),
+        ("owner", "..", 1),
+        ("..", "repo", 1),
         ("owner", "repo", 0),
         ("owner", "repo", True),
     ],

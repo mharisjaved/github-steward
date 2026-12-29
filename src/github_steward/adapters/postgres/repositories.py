@@ -952,30 +952,37 @@ class PostgresPreparednessProfileRepository:
                     "profile successor cannot retroactively invalidate an assessment"
                 )
 
-        self._connection.execute(
-            preparedness_profile.insert().values(
-                profile_id=_uuid(profile.profile_id),
-                profile_version=profile.version,
-                repository_id=profile.repository_id,
-                effective_from=profile.effective_from,
-                predecessor_profile_id=(
-                    _uuid(predecessor_id) if predecessor_id is not None else None
-                ),
-                predecessor_profile_version=predecessor_version,
-                predecessor_digest_format=(
-                    predecessor_digest.format
-                    if predecessor_digest is not None
-                    else None
-                ),
-                predecessor_digest_value=(
-                    predecessor_digest.value if predecessor_digest is not None else None
-                ),
-                schema_id="github-steward/preparedness-profile/v1",
-                canonical_payload=to_json_compatible(profile.payload),
-                digest_format=profile.digest.format,
-                digest_value=profile.digest.value,
-            )
+        statement = pg_insert(preparedness_profile).values(
+            profile_id=_uuid(profile.profile_id),
+            profile_version=profile.version,
+            repository_id=profile.repository_id,
+            effective_from=profile.effective_from,
+            predecessor_profile_id=(
+                _uuid(predecessor_id) if predecessor_id is not None else None
+            ),
+            predecessor_profile_version=predecessor_version,
+            predecessor_digest_format=(
+                predecessor_digest.format if predecessor_digest is not None else None
+            ),
+            predecessor_digest_value=(
+                predecessor_digest.value if predecessor_digest is not None else None
+            ),
+            schema_id="github-steward/preparedness-profile/v1",
+            canonical_payload=to_json_compatible(profile.payload),
+            digest_format=profile.digest.format,
+            digest_value=profile.digest.value,
         )
+        saved = self._connection.execute(
+            # No constraint is named: in a tie, any of the unique ones can be hit first.
+            statement.on_conflict_do_nothing().returning(
+                preparedness_profile.c.profile_id
+            )
+        ).scalar_one_or_none()
+        if saved is None:
+            # Two first checks can save equal rules at the same moment.
+            existing = self.get(profile_id=profile.profile_id, version=profile.version)
+            if existing is None or existing.digest != profile.digest:
+                self._connection.execute(statement)  # Different rules are refused.
 
 
 class PostgresPreparednessAssessmentRepository:

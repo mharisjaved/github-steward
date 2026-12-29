@@ -1110,12 +1110,13 @@ def test_review_facet_unorderable_or_malformed_append_is_incomparable() -> None:
         SourceOrderRelation.INCOMPARABLE
     )
 
+    # An unsent review is not an append: only its writer can see it.
     assert (
         compare_source_order(
             _view(reviews=()),
             _view(reviews=(_review(1, "PENDING", submitted_at=None),)),
         )
-        is SourceOrderRelation.INCOMPARABLE
+        is SourceOrderRelation.REPLAY
     )
 
     unorderable = _view(reviews=(_review(1, "CHANGES_REQUESTED", submitted_at=None),))

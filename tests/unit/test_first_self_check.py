@@ -342,6 +342,35 @@ def test_4_an_impossible_time_is_not_replaced_by_an_earlier_one(
     assert "retry_at" not in output
 
 
+@pytest.mark.parametrize("status", [403, 429])
+def test_4_a_limit_with_a_damaged_answer_still_says_when_to_try_again(
+    run: Run, github: FakeGitHub, status: int
+) -> None:
+    headers = {"Retry-After": "60", "Content-Encoding": "gzip"}
+    _replace(
+        github,
+        lambda _: httpx.Response(
+            status, headers=headers, stream=httpx.ByteStream(b"not gzip")
+        ),
+    )
+    _, output = run()
+    assert _codes(output) == ["EVIDENCE_RATE_LIMITED"]
+    assert "retry_at" in output
+
+
+def test_4_control_a_damaged_answer_without_a_limit_is_only_damaged(
+    run: Run, github: FakeGitHub
+) -> None:
+    headers = {"Content-Encoding": "gzip", "X-RateLimit-Remaining": "0"}
+    _replace(
+        github,
+        lambda _: httpx.Response(
+            200, headers=headers, stream=httpx.ByteStream(b"not gzip")
+        ),
+    )
+    assert _codes(run()[1]) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
 # 5. Wrong arguments
 
 

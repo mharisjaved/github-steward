@@ -528,7 +528,7 @@ class PreparednessProfileRepository(Protocol):
         """Load the unique successor of one explicit predecessor identity."""
 
     def insert(self, profile: PreparednessProfileRecord) -> None:
-        """Insert a root or exact linear successor profile."""
+        """Insert a root or exact linear successor; an equal one may exist already."""
 
 
 class PreparednessAssessmentRepository(Protocol):

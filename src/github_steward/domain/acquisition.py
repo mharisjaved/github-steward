@@ -27,7 +27,8 @@ COHERENT_ATTEMPTS: Final = 2
 GITHUB_PROVIDER: Final = "github"
 GITHUB_REFRESH_WORK_TYPE: Final = "REFRESH_GITHUB_PULL_REQUEST"
 GITHUB_WORK_IDENTITY_NAMESPACE: Final = UUID("15200e7d-6747-5b89-bf26-870ce9894353")
-_NAME: Final = re.compile(r"^[A-Za-z0-9_.-]+$")
+# "." and ".." would be steps in the address of a request, not names.
+_NAME: Final = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_.-]+$")
 _SHA: Final = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -1314,6 +1315,10 @@ def _compare_reviews(
     current_values: Sequence[NormalizedReview],
     candidate_values: Sequence[NormalizedReview],
 ) -> _FacetOrder:
+    # GitHub shows an unsent review only to its writer. It is no opinion yet and can be
+    # changed or deleted without a trace, so it says nothing about which look is newer.
+    current_values = [item for item in current_values if item.state != "PENDING"]
+    candidate_values = [item for item in candidate_values if item.state != "PENDING"]
     if not _review_history_is_orderable(
         current_values
     ) or not _review_history_is_orderable(candidate_values):
