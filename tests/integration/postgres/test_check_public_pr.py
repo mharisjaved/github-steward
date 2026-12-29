@@ -326,6 +326,19 @@ def test_a_reviewer_whose_last_review_was_dismissed_no_longer_counts(
     assert _codes(run()[1]) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
 
 
+def test_an_added_review_older_than_the_newest_saved_one_cannot_be_ordered(
+    run: Run, github: FakeGitHub
+) -> None:
+    saved: list[object] = [
+        review(1, 8, "COMMENTED"),
+        review(3, 8, "COMMENTED", minute=2),
+    ]
+    github.reviews = saved
+    assert run()[1]["answer"] == "ready"
+    github.reviews = [*saved, review(2, 9, "COMMENTED", minute=1)]
+    assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
+
+
 @pytest.mark.parametrize("state", ["CHANGES_REQUESTED", "DISMISSED"])
 @pytest.mark.parametrize("seen_before", [False, True])
 def test_two_opinions_of_one_reviewer_in_one_second_cannot_be_told(
@@ -723,6 +736,24 @@ def test_an_empty_time_that_an_older_version_saved_blocks_no_later_check(
         assert (code, output["answer"]) == (0, "ready")
 
 
+@pytest.mark.parametrize("status", ["queued", "in_progress"])
+def test_a_saved_empty_time_gives_way_to_a_real_one_in_the_same_state(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    def as_before(value: str, _: str) -> datetime:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+    check = check_run(1, "lint", status=status, conclusion=None)
+    real, check["started_at"] = check["started_at"], "0001-01-01T00:00:00Z"
+    github.set_runs(check)
+    with monkeypatch.context() as older:
+        older.setattr(preparedness, "_github_timestamp", as_before)
+        assert run()[1]["saved"] is True
+    check["started_at"] = real
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+
+
 def test_a_new_check_takes_the_place_of_a_saved_one_with_an_empty_time(
     run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -940,6 +971,20 @@ def test_a_full_page_without_any_link_is_not_taken_for_the_last_one(
     _without_links(github, name)
     code, output, _ = run()
     assert (code, output["answer"]) == (0, "not ready")
+
+
+def test_a_full_page_that_comes_again_and_again_is_not_read_to_the_limit(
+    run: Run, github: FakeGitHub
+) -> None:
+    _lengthen(github, "reviews", 100)
+    answer = github._answer
+
+    def same(request: httpx.Request) -> httpx.Response:
+        return answer(httpx.Request("GET", str(request.url).split("&page=")[0]))
+
+    github._answer = same  # type: ignore[method-assign]
+    assert _codes(run()[1]) == ["EVIDENCE_UNSTABLE"]
+    assert len(github.requests) < 17
 
 
 @pytest.mark.parametrize("name", ["files", "commits", "check-runs", "check-suites"])
@@ -1330,6 +1375,26 @@ def test_a_check_that_is_told_to_end_says_so_in_its_report(
     finally:
         signal.signal(signal.SIGTERM, before)
     assert report.read_text("utf-8").startswith("## Pull request 7: no answer\n")
+
+
+def test_what_a_caller_set_for_the_end_signal_stays(
+    run: Run, github: FakeGitHub
+) -> None:
+    answer = github._answer
+    seen: list[object] = []
+
+    def look(request: httpx.Request) -> httpx.Response:
+        seen.append(signal.getsignal(signal.SIGTERM))
+        return answer(request)
+
+    github._answer = look  # type: ignore[method-assign]
+    before = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    try:
+        assert run()[1]["answer"] == "ready"
+        assert set(seen) == {signal.SIG_IGN}
+        assert signal.getsignal(signal.SIGTERM) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 def test_a_failed_check_says_so_in_its_report(

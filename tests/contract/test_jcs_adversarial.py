@@ -134,6 +134,8 @@ def test_exact_digest_timestamp_policy_accepts(value: str) -> None:
         "2026-02-29T12:34:56.000000Z",
         # The year with full-width digits.
         "\uff12\uff10\uff12\uff16-07-30T12:34:56.000000Z",
+        "2026-07-30T\uff11\uff12:34:56.000000Z",
+        "2026-07-30T12:34:56.00000\uff10Z",
     ],
 )
 def test_exact_digest_timestamp_policy_rejects(value: str) -> None:

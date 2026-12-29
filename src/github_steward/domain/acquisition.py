@@ -991,10 +991,7 @@ def reduce_current_head_reviews(
     current = [
         review for review in normalize_reviews(reviews) if review.commit_id == head_sha
     ]
-    if any(
-        review.commit_id is None and review.state != "PENDING"
-        for review in normalize_reviews(reviews)
-    ):
+    if any(review.commit_id is None for review in normalize_reviews(reviews)):
         raise EvidenceNormalizationError(
             "review without commit_id could hide a blocker"
         )
@@ -1267,12 +1264,19 @@ def _compare_same_check_run(
         return _FacetOrder.INCOMPARABLE
     before_rank = _CHECK_LIFECYCLE[before.status]
     after_rank = _CHECK_LIFECYCLE[after.status]
+    if (
+        before.started_at is not None
+        and before.started_at.year < 1970
+        and after.started_at is not None
+        and after_rank >= before_rank
+    ):
+        # Versions before 0.1.0 saved this empty time. Any real one is newer.
+        return _FacetOrder.EQUAL if before == after else _FacetOrder.ADVANCE
     if before.started_at is not None and after.started_at is not None:
         # A waiting check has a provisional time. GitHub writes the real one when it
         # starts. No other change of the start shows which look is the newer one.
-        # A time before 1970 is none at all; versions before 0.1.0 saved it.
         if before.started_at != after.started_at and not (
-            (before.status == "queued" or before.started_at.year < 1970)
+            before.status == "queued"
             and after_rank > before_rank
             and after.started_at > before.started_at
         ):

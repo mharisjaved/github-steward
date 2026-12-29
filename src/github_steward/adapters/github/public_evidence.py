@@ -171,6 +171,10 @@ class PublicGitHubEvidenceAdapter:
         while current is not None:
             response = self._client.get(current)
             page = items(response.value)
+            if page and raw and raw[-1].raw_sha256 == response.raw_sha256:
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE, "a page came twice"
+                )
             values.extend(page)
             raw.append(_recorded(response))
             last_page = max(last_page, response.last_page)
