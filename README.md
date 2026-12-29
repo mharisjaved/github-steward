@@ -21,39 +21,42 @@ them, and a person decides.
 | --- | --- |
 | Check a public pull request with one command ([spec](docs/specs/0001-check-public-pr.md)) | In version 0.1.0 |
 | Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | In version 0.1.0 |
-| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Done once by hand, for version 0.1.0: one prompt searches, plain code proves, the owner decides. The prompt finds about half: 11 of 22 known faults |
+| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Done by hand for each version: one prompt searches, plain code proves, the owner decides. The prompt finds about half: 11 of 22 known faults |
 | Explain an answer in plain language with an LLM (Release 2, [spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
 
 A first trial of the idea found a wrong `ready` in Steward itself. [How that went](docs/findings.md).
 
-[Version 0.1.0](docs/releases/0.1.0.md): what was checked before it, and how many known faults are open.
+[Version 0.1.1](docs/releases/0.1.1.md): what is repaired, what was checked before it, and how many known
+faults are open. Before it: [0.1.0](docs/releases/0.1.0.md).
 
 ## Try it
 
 You need [uv](https://docs.astral.sh/uv/) and Docker. Docker Desktop needs its host
 networking setting on.
 
-Each version has a tag. This gets exactly version 0.1.0:
+Each version has a tag. This gets exactly version 0.1.1:
 
 ```bash
-git clone --branch v0.1.0 https://github.com/mharisjaved/github-steward.git
+git clone --branch v0.1.1 https://github.com/mharisjaved/github-steward.git
 cd github-steward
 ```
 
-Without `--branch v0.1.0` you get the newest state of `main`. Then:
+Without `--branch v0.1.1` you get the newest state of `main`. Then:
 
 ```bash
 uv sync --frozen
 docker compose up --detach --wait
 export GITHUB_STEWARD_DATABASE_URL=postgresql+psycopg://steward@127.0.0.1:55432/steward
-uv run alembic upgrade head      # again after every update
+uv run alembic upgrade head
 uv run github-steward check-public-pr --owner OWNER --repo REPOSITORY --pull NUMBER
 ```
+
+Run `uv run alembic upgrade head` again after every update of Steward.
 
 The answer is one line of JSON with the reasons, the checks that were counted and
 the exact commit that was judged. It is also saved in the database. The command
 exits with 0 when it reached an answer and saved it, with 2 for wrong arguments, and
-with 1 for any other failure.
+with 1 for any other failure. When the signal SIGTERM stops it, the code is 143.
 
 By default, everything that reported on the current commit must have passed. Neutral and
 skipped checks count as passed. To
@@ -98,7 +101,7 @@ jobs:
 ```
 
 It can only read. It never downloads or runs code from the pull request. To pin it, replace
-`main` with a version such as `v0.1.0`, or with a commit id, which nobody can move. What it does exactly, and what it misses, is in
+`main` with a version such as `v0.1.1`, or with a commit id, which nobody can move. What it does exactly, and what it misses, is in
 [the spec](docs/specs/0003-run-by-itself.md).
 
 More depth: the [architecture](docs/architecture.md), the

@@ -1,7 +1,8 @@
 # 0004: Check a release
 
-Status: Done once by hand, on 2026-12-30, for [version 0.1.0](../releases/0.1.0.md)
-([the result](#the-first-real-release)). `release_check/` holds the prompt, the known faults, the proof
+Status: Done by hand on 2026-12-30 for versions [0.1.0](../releases/0.1.0.md) and
+[0.1.1](../releases/0.1.1.md) ([the results](#the-first-real-release)).
+`release_check/` holds the prompt, the known faults, the proof
 check and the score. Everything else is done by a person and an AI session that follow the order below.
 No program gives the answer for a release yet, and no agent repairs by itself. The plan was three
 agents. Two were tried and taken out, because one plain prompt did as well
@@ -242,6 +243,19 @@ the exam, one run, about six minutes.
 - The review also found a mistake in one of the repairs, which is repaired.
 - 45 proven faults are open and were set aside by the owner, in four groups with a reason for each
   ([the page](../releases/0.1.0.md)).
+
+### The second release
+
+Version 0.1.1, from `main` at `5062ac0` to `3aa6403`, on 2026-12-30. The same prompt, model and effort, one run,
+about eleven minutes.
+
+| | Number |
+| --- | --- |
+| Reported | 2, and it had no more |
+| Proven by plain code, with a written rule | 2, both new |
+| Can give a wrong `ready` | 0 |
+
+It read every changed program file whole, and seven changed test files only as a change.
 
 ### Pass marks
 

@@ -1,6 +1,6 @@
 # 0001: Check a public pull request
 
-Status: Released in 0.1.0. Written on 2026-12-26, together with the code and not before
+Status: Released in 0.1.0, repaired in 0.1.1. Written on 2026-12-26, together with the code and not before
 it. Later specs come first.
 
 ## Why
@@ -63,14 +63,14 @@ the commit that was judged, and whether it was saved.
    Only facts that are certainly newer take the place of saved ones; if the order is not
    clear, the answer is `cannot tell`. A waiting check that starts and gets its real start
    time from GitHub is newer. So is a reading that shows one more review, also when that
-   review was sent in the same second as a saved one, and a real time in place of a time
-   before 1970 that an older version saved.
+   review was sent in the same second as a saved one, and a check with a real time in place
+   of a time before 1970 that an older version saved.
    With a token, GitHub also shows the review that its owner has not sent yet. It does not
    count, even without a commit, and starting, changing or deleting it does not change the
    answer. Once sent, it counts like any other. Checks that run at the same moment each
    keep their answer.
 8. Exit code 0 means an answer was reached and saved, 2 means wrong arguments, and 1 is any
-   other failure. The same requirement given twice counts once. `.` and `..` are not names
+   other failure. The signal SIGTERM ends it with 143. The same requirement given twice counts once. `.` and `..` are not names
    of an owner or a repository, so they are wrong arguments.
 9. When a request limit of GitHub is reached, the output says when to try again: after the
    wait that GitHub names, or when the hourly limit starts anew. If both are reached, the
