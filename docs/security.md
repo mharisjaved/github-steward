@@ -32,7 +32,8 @@ starts Steward, that is the key of the run: it can only read, and ends with the 
 - A limit per visitor in front of the login. Without it a flood can push out logins in
   progress.
 - Access logs must leave out the login return address: it carries a one-time code.
-- Emptying a whole table (`TRUNCATE`) is blocked only for the login audit table.
+- The saved history cannot be changed, deleted or emptied by accident, but the owner of the
+  database can switch these guards off.
 - Never tried: the live GitHub login, Firefox, Safari, a server behind a proxy.
 - For Release 2: instructions hidden in pull request text and aimed at the LLM.
 

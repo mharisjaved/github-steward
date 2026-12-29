@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from sqlalchemy import text
 from sqlalchemy.engine import URL, Connection, Engine, make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
@@ -18,6 +19,23 @@ def operator_audit_truncate_allowed(connection: Connection) -> Iterator[None]:
     connection.exec_driver_sql(statement.format("DISABLE"))
     yield
     connection.exec_driver_sql(statement.format("ENABLE"))
+
+
+@contextmanager
+def truncate_allowed(connection: Connection) -> Iterator[None]:
+    """Lift every TRUNCATE guard for harness cleanup in this transaction only."""
+
+    tables = connection.execute(
+        text(
+            "SELECT tgrelid::regclass::text, tgname FROM pg_trigger "
+            "WHERE tgname LIKE 'trg_%_reject_truncate'"
+        )
+    ).all()
+    for table, trigger in tables:
+        connection.exec_driver_sql(f"ALTER TABLE {table} DISABLE TRIGGER {trigger}")
+    yield
+    for table, trigger in tables:
+        connection.exec_driver_sql(f"ALTER TABLE {table} ENABLE TRIGGER {trigger}")
 
 
 class LocalTestDatabaseUnavailable(RuntimeError):
