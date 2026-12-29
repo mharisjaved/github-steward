@@ -590,7 +590,9 @@ def test_a_malformed_token_is_a_failure_without_an_answer(
     assert "two words" not in error
 
 
-def test_a_report_that_cannot_be_written_is_a_failure(run: Run, tmp_path: Path) -> None:
+def test_a_report_that_cannot_be_written_costs_no_request(
+    run: Run, github: FakeGitHub, tmp_path: Path
+) -> None:
     code, output, error = run("--report", str(tmp_path / "missing" / "report.md"))
     assert (code, output["saved"]) == (1, True)
     assert "report" in error

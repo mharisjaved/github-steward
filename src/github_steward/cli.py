@@ -44,6 +44,7 @@ _DATABASE_ADVICE = (
     "the database could not be used; check GITHUB_STEWARD_DATABASE_URL "
     "and run 'alembic upgrade head'"
 )
+_REPORT_FAILED = "the report file could not be written"
 
 
 def _database() -> sa.Engine:
@@ -233,6 +234,15 @@ def _main_check(arguments: argparse.Namespace) -> int:
         print('{"outcome":"INVALID_REQUEST"}')
         print(str(exc), file=sys.stderr)
         return 2
+    if arguments.report is not None:
+        try:
+            # Notice a wrong path before spending GitHub requests.
+            with open(arguments.report, "a", encoding="utf-8"):
+                pass
+        except OSError:
+            print('{"outcome":"INVALID_REQUEST"}')
+            print(_REPORT_FAILED, file=sys.stderr)
+            return 1
     try:
         result = _check(target, arguments.require_check, arguments.require_status)
     except DomainValidationError as exc:
@@ -250,7 +260,7 @@ def _main_check(arguments: argparse.Namespace) -> int:
             with open(arguments.report, "a", encoding="utf-8") as report:
                 report.write(markdown_report(result))
         except OSError:
-            print("the report file could not be written", file=sys.stderr)
+            print(_REPORT_FAILED, file=sys.stderr)
             return 1
     return 0 if result.assessment is not None else 1
 
