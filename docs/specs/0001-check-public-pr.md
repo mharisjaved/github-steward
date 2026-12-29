@@ -26,7 +26,9 @@ the commit that was judged, and whether it was saved.
    read, or lists one entry twice, a part may be missing: `cannot tell`.
    Files, commits, checks and workflows have a total that must fit. Reviews and statuses
    have none. So when their last page is full (100 entries), the page after it is asked for
-   as well, once in each reading.
+   as well, once in each reading. A page of theirs that is not full although another one
+   follows misses an entry: `cannot tell`. On 2026-12-30, 33 real pages with a next one
+   were all full.
    A time before 1970 is no real time, and neither is one with digits of another script:
    `cannot tell`. The same goes for a name with the character NUL, which cannot be saved.
 3. Doubt wins over a blocker: if any fact is doubtful, the answer is `cannot tell`, even

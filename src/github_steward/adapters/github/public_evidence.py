@@ -175,6 +175,12 @@ class PublicGitHubEvidenceAdapter:
                 raise AcquisitionError(
                     AcquisitionOutcome.CONCURRENT_CHANGE, "a page came twice"
                 )
+            if response.next_url and len(page) < PER_PAGE and not has_total:
+                # GitHub fills every page before the last one.
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE,
+                    "a page before the last one was not full",
+                )
             values.extend(page)
             raw.append(_recorded(response))
             last_page = max(last_page, response.last_page)

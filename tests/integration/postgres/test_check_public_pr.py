@@ -872,7 +872,7 @@ def _with_all_page_links(
         if page == last:
             del links["next"], links["last"]
         if page > last:
-            links.clear()  # GitHub sends an empty page without links past the end.
+            del links["next"]  # Seen on GitHub: an empty page that leads back.
         change(page, links)
         response.headers.pop("Link", None)
         if links:
@@ -971,6 +971,41 @@ def test_a_full_page_without_any_link_is_not_taken_for_the_last_one(
     _without_links(github, name)
     code, output, _ = run()
     assert (code, output["answer"]) == (0, "not ready")
+
+
+@pytest.mark.parametrize("name", ["reviews", "statuses"])
+@pytest.mark.parametrize("always", [True, False])
+def test_a_short_page_before_the_last_one_misses_an_entry(
+    run: Run, github: FakeGitHub, name: str, always: bool
+) -> None:
+    # On 2026-12-30, 33 real pages that name a next one had exactly 100 entries each.
+    entries = _lengthen(github, name, 101)
+    entries.insert(0, entries.pop())
+    answer = github._answer
+    damaged = 0
+
+    def short(request: httpx.Request) -> httpx.Response:
+        nonlocal damaged
+        response = answer(request)
+        first_page = (
+            request.url.path.endswith(f"/{name}") and "Link" in response.headers
+        )
+        if not first_page or (damaged and not always):
+            return response
+        damaged += 1
+        body = response.json()[1:]
+        return httpx.Response(
+            200, json=body, headers={"Link": response.headers["Link"]}
+        )
+
+    github._answer = short  # type: ignore[method-assign]
+    code, output, _ = run()
+    if always:
+        assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+        assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+        assert damaged == 2
+    else:
+        assert (code, output["answer"]) == (0, "not ready")
 
 
 def test_a_full_page_that_comes_again_and_again_is_not_read_to_the_limit(
