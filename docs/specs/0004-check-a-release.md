@@ -1,10 +1,12 @@
-# 0004: Check a release with three agents
+# 0004: Check a release
 
-Status: Agreed, 2026-12-28. Step A is built in `release_check/`: the known faults, the
-proof check and a score for all eight versions. Step B was built and tried on 2026-12-29. The
-reviewer and the prover found 10 known faults, one plain prompt 11, at 5.6 times the tokens. So they
-were taken out again and the prompt stays ([the result](#the-reviewer-and-the-prover)). Step C is
-not started. The idea was first tried by hand ([the findings](../findings.md)).
+Status: Done once by hand, on 2026-12-30, for [version 0.1.0](../releases/0.1.0.md)
+([the result](#the-first-real-release)). `release_check/` holds the prompt, the known faults, the proof
+check and the score. Everything else is done by a person and an AI session that follow the order below.
+No program gives the answer for a release yet, and no agent repairs by itself. The plan was three
+agents. Two were tried and taken out, because one plain prompt did as well
+([the comparison](#the-reviewer-and-the-prover)). The idea was first tried by hand
+([the findings](../findings.md)).
 
 ## Why
 
@@ -16,8 +18,10 @@ reads the code. A fault that no test covers passes straight through.
 
 ## What the user sees
 
-One answer for everything on `dev` that is not on `main`. The faults are those of the first
-self-check, the layout is made up:
+Today: one page for each version, such as [0.1.0](../releases/0.1.0.md).
+
+Planned, not built: one answer for everything on `dev` that is not on `main`. The faults are those of the
+first self-check, the layout is made up:
 
 > **Release `cbe13fa`: not ready**
 > - 3 proven faults are open
@@ -40,51 +44,66 @@ And one card for each repair:
 >
 > Approve, or refuse with a reason.
 
+## The order
+
+1. One prompt searches the change from `main` to one exact commit.
+2. Plain code proves or refuses each finding.
+3. New proven faults in the command in use are repaired, each with a test that fails first. An agent that
+   did not write the repairs reviews them.
+4. The owner decides about every open fault, in groups: repair, or set aside with a reason.
+5. All tests run, and the page for the version is written.
+6. The pull request to `main` is opened. Steward's own answer for it must be `ready`.
+7. The owner gives the go for `main` and the version.
+
+The pull request comes last, because it also carries the repairs and the page.
+
 ## Rules
 
-**Before any agent starts**
+Rules 7, 10 and 12 describe the planned program, and so does the word "program" in the others. By hand,
+the owner decides where the program would answer.
 
-1. One exact commit of `dev` is judged against one exact commit of `main`, through an open pull
-   request that a person asked for. If `main` moves, or `dev` moves by anything but an approved
-   repair, the check starts again.
-2. Steward's own answer for that pull request comes first. If it is not `ready`, it is the
-   answer. Then the existing tests run in a fresh copy, with the database. If they do not pass
-   there, the answer is `cannot tell`.
+**Before the search starts**
 
-**The agents**
+1. One exact commit is judged against one exact commit of `main`. If `main` moves, or the change moves by
+   anything but an approved repair or a document, the check starts again.
+2. The existing tests run with the database. If they do not pass, the answer is `cannot tell`. The same
+   holds if Steward's own answer for the pull request is not `ready`.
 
-3. The **reviewer** reads the change and the code that uses it. It returns the changed files it
-   read, at most ten suspicions, and whether it had more. A suspicion has a place, what goes
-   wrong, and the written rule it breaks.
-4. The **prover** gets one suspicion at a time. It writes a test that fails because of the
-   fault, and a control test that passes. If the fault is a crash, the test catches it and
-   compares.
+**The search**
+
+3. The **prompt** reads the change and the code that uses it. It returns the changed files it read, at
+   most ten findings, and whether it had more. A finding has a place, what goes wrong, and the written
+   rule it breaks.
+4. For each finding it writes a test that fails because of the fault, and a control test that passes. If
+   the fault is a crash, the test catches it and compares.
 5. A fault is **proven** when plain code has run both tests twice in a fresh copy and each time
    the first failed at its comparison and the control passed. It must name a sentence that
    stands in a spec, a decision or the README.
 6. "Could not be shown" and "no written rule" are listed and never counted. In the second case
    the owner decides what is right.
 7. The **fixer** makes the smallest change for one proven fault, on its own branch. Plain code
-   refuses it if it changes or removes an existing test case, the prover's two tests, a spec, a
+   refuses it if it changes or removes an existing test case, the two tests of the finding, a spec, a
    decision, a workflow file or the release check. A change to how Steward judges, or to
    sign-in, is marked "read slowly".
 
-**The answer**, given by plain code. Proven faults are listed under every answer.
+**The answer**. Proven faults are listed under every answer.
 
 8. `cannot tell`: a step did not finish, also after a second try. That includes a changed file
-   nobody read, more than ten suspicions, a control that does not pass, an agent that stopped
+   nobody read, more than ten findings, a control that does not pass, an agent that stopped
    early, and findings that are missing, damaged or about other commits.
 9. `not ready`: every step finished, and a proven fault is open.
-10. `ready`: every step finished, and none is open. It says how many suspicions were studied,
+10. `ready`: every step finished, and none is open. It says how many findings were studied,
     and that no proven fault does not mean no fault.
 11. A fault is open until both its tests pass twice on `dev`, or the owner sets it aside with a
-    reason, which stays visible. It makes no difference whether the fault is new or already on
+    reason. The public page gives the number and the reason, and says what the fault is only once it is
+    repaired. It makes no difference whether the fault is new or already on
     `main` (owner, 2026-12-28): the first self-check found a wrong `ready` that was on both. Proofs and reasons are kept in a folder that Git ignores. They
-    survive a new start, and the reviewer gets the list so that it does not report them again.
+    survive a new start. The prompt does not get the list; plain comparison afterwards sorts out what was
+    already known.
 
 **The owner decides**
 
-12. Plain code fills in Before, After, Proof and Touches. The example is the prover's test. The
+12. Plain code fills in Before, After, Proof and Touches. The example is the test of the finding. The
     agent writes only the title, "Should do" and "Not checked". At most three cards at a time.
 13. The owner approves each repair before `dev`, and the release before `main`. After a repair,
     rule 2 and all proofs run again, and a new reviewer reads only the repair. After two such
@@ -97,7 +116,7 @@ And one card for each repair:
 Starting by itself, writing to GitHub, ideas for design or research, learning from refused
 cards, and other projects. The first two need a login of the agents' own.
 
-## In what order
+## How it was built
 
 Each step is useful alone, so work can stop after any of them. The first version is started
 by hand on the owner's computer.
@@ -105,14 +124,14 @@ by hand on the owner's computer.
 | Step | What | Done when |
 | --- | --- | --- |
 | A | Known faults, rule 5 as code, and a score | One plain prompt, which also has to deliver both tests, has a score |
-| B | Reviewer, prover and the answer. Reports only | It does better than the plain prompt |
-| C | Fixer and cards | The owner can decide on a small repair in about a minute |
+| B | Reviewer, prover and the answer. Reports only | It does better than the plain prompt. It did not, so it was taken out |
+| C | Fixer and cards | Not started. The owner can decide on a small repair in about a minute |
 
 ## How we know it works
 
 The known faults are this project's own past fixes. The agents get the version before a fix,
 without history, and the broken rule if no document had it yet. A fault counts as found when the
-prover's test fails before the fix and passes after it, and a person confirms once that it is
+test of the finding fails before the fix and passes after it, and a person confirms once that it is
 the same fault.
 
 The set has 22 known faults in 8 versions (`release_check/known/faults.toml`). Each version is
@@ -202,6 +221,28 @@ model, or other projects.
 
 The code and the two instructions are in the Git history, in `ca311d0` and `b8e397b`.
 
+### The first real release
+
+Version 0.1.0, from `main` at `07b98ce` to `342f235`, on 2026-12-30. The same prompt, model and effort as in
+the exam, one run, about six minutes.
+
+| | Number |
+| --- | --- |
+| Reported | 10 |
+| Proven by plain code, with a written rule | 10 |
+| Already on our list | 3 |
+| New, in the command in use | 5, all repaired |
+| New, in parts that no command reaches | 2, set aside |
+
+- **By rule 8 the answer of a program would be `cannot tell`.** The prompt had more than ten to report, and
+  it saw two changed files only as a change, not whole. The owner knew this and decided by hand. In the
+  exam too, most versions reached ten.
+- What it missed: the review of the repairs found three more faults in the command in use. They are older
+  than the repairs, and the search had not reported them.
+- The review also found a mistake in one of the repairs, which is repaired.
+- 45 proven faults are open and were set aside by the owner, in four groups with a reason for each
+  ([the page](../releases/0.1.0.md)).
+
 ### Pass marks
 
 | Rules | Check | Pass mark |
@@ -209,7 +250,7 @@ The code and the two instructions are in the Git history, in `ca311d0` and `b8e3
 | 1, 2, 5 to 13 | Tests without any agent, with made-up findings | All pass |
 | 3 to 5 | Known faults found, three runs of each side, against the plain prompt | On average at least 5 more of the 22 (owner, 2026-12-29). Not reached: stopped after one run |
 | 5 | "Proven" faults that the owner rejects | Proposed: at most 1 in 5 |
-| All together | One real release of this project | Written down here, also what was missed |
+| All together | One real release of this project | Written down above, also what was missed |
 
 If step B does not beat the plain prompt, the prompt stays and the agents go. That is what happened.
 

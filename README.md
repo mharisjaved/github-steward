@@ -19,17 +19,28 @@ them, and a person decides.
 
 | Part | State |
 | --- | --- |
-| Check a public pull request with one command (Release 1, [spec](docs/specs/0001-check-public-pr.md)) | Built, not released |
-| Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | Built and tried, not released |
-| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Started: known faults and a proof check are built. One plain prompt found 11 of 22 known faults. Two agents found 10, at 5.6 times the tokens, so the prompt stays |
+| Check a public pull request with one command ([spec](docs/specs/0001-check-public-pr.md)) | In version 0.1.0 |
+| Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | In version 0.1.0 |
+| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Done once by hand, for version 0.1.0: one prompt searches, plain code proves, the owner decides. The prompt finds about half: 11 of 22 known faults |
 | Explain an answer in plain language with an LLM (Release 2, [spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
 
 A first trial of the idea found a wrong `ready` in Steward itself. [How that went](docs/findings.md).
+
+[Version 0.1.0](docs/releases/0.1.0.md): what was checked before it, and how many known faults are open.
 
 ## Try it
 
 You need [uv](https://docs.astral.sh/uv/) and Docker. Docker Desktop needs its host
 networking setting on.
+
+Each version has a tag. This gets exactly version 0.1.0:
+
+```bash
+git clone --branch v0.1.0 https://github.com/mharisjaved/github-steward.git
+cd github-steward
+```
+
+Without `--branch v0.1.0` you get the newest state of `main`. Then:
 
 ```bash
 uv sync --frozen
@@ -87,7 +98,7 @@ jobs:
 ```
 
 It can only read. It never downloads or runs code from the pull request. To pin it, replace
-`main` with a commit id. What it does exactly, and what it misses, is in
+`main` with a version such as `v0.1.0`, or with a commit id, which nobody can move. What it does exactly, and what it misses, is in
 [the spec](docs/specs/0003-run-by-itself.md).
 
 More depth: the [architecture](docs/architecture.md), the

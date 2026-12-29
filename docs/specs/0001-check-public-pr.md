@@ -1,6 +1,6 @@
 # 0001: Check a public pull request
 
-Status: Built, not released. Written on 2026-12-26, together with the code and not before
+Status: Released in 0.1.0. Written on 2026-12-26, together with the code and not before
 it. Later specs come first.
 
 ## Why
