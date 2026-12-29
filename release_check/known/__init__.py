@@ -92,7 +92,13 @@ cd "$(dirname "$0")/code" || exit 1
 """
 
 
-def hand_out(repository: Path, version: KnownVersion, folder: Path) -> Sequence[str]:
+def hand_out(
+    repository: Path,
+    version: KnownVersion,
+    folder: Path,
+    task: str = "plain.md",
+    database: str | None = None,
+) -> Sequence[str]:
     """Prepare a folder for the agent, with nothing in it that tells the known faults."""
 
     code = fresh_copy(repository, version.before, folder / "code")
@@ -101,10 +107,10 @@ def hand_out(repository: Path, version: KnownVersion, folder: Path) -> Sequence[
     change = change_between(repository, version.start, version.before)
     (folder / "CHANGE.diff").write_bytes(change)
     shutil.copy(RULES, folder)
-    shutil.copy(PROMPTS / "plain.md", folder / "TASK.md")
+    shutil.copy(PROMPTS / task, folder / "TASK.md")
     (folder / "answer").mkdir()
     script = folder / "run-tests"
-    database = os.environ.get(DATABASE_SETTING)
+    database = database or os.environ.get(DATABASE_SETTING)
     setting = f"{DATABASE_SETTING}={shlex.quote(database)} " if database else ""
     script.write_text(RUN_TESTS.replace("{setting}", setting))
     script.chmod(0o755)
