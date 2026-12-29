@@ -1224,6 +1224,8 @@ def _reduce_reviews(
 
     current: dict[int, ReviewEvidence] = {}
     for review in unique.values():
+        if review.state == "PENDING" and review.commit_id is None:
+            continue  # Not sent yet, so it cannot hide an opinion.
         if review.commit_id is None or _SHA.fullmatch(review.commit_id) is None:
             ambiguous = True
             continue

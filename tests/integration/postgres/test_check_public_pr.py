@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
 from threading import Barrier, Event, Thread, current_thread
@@ -351,6 +353,39 @@ def test_an_unsent_review_does_not_change_a_repeated_answer(
     assert run()[1]["answer"] == "ready"
 
 
+def test_an_unsent_review_without_a_commit_does_not_count(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unsent = _with_an_unsent_review(github, monkeypatch)
+    unsent["commit_id"] = None
+    assert run()[1]["answer"] == "ready"
+    github.reviews.remove(unsent)
+    assert run()[1]["answer"] == "ready"
+    github.reviews.append(unsent)
+    assert run()[1]["answer"] == "ready"
+    # A review that was sent, but names no commit, can still hide an objection.
+    github.reviews.append(review(6, 7, "CHANGES_REQUESTED") | {"commit_id": None})
+    assert _codes(run()[1])[-1:] == ["REVIEW_AMBIGUITY"]
+
+
+@pytest.mark.parametrize(
+    ("state", "answer"), [("COMMENTED", "ready"), ("CHANGES_REQUESTED", "not ready")]
+)
+def test_a_review_sent_in_the_same_second_as_a_saved_one_is_newer(
+    run: Run, github: FakeGitHub, state: str, answer: str
+) -> None:
+    # A review gets its number when it is started, so the later one can be lower.
+    first = review(6, 8, "COMMENTED")
+    github.reviews = [first]
+    assert run()[1]["answer"] == "ready"
+    github.reviews = [review(5, 9, state), first]
+    for _ in range(2):
+        assert run()[1]["answer"] == answer
+    # An older look, from before the second one, must not take its place.
+    github.reviews = [first]
+    assert run()[1]["answer"] == "cannot tell"
+
+
 @pytest.mark.parametrize(
     ("state", "answer"),
     [
@@ -642,6 +677,75 @@ def test_an_empty_time_cannot_be_told_and_blocks_no_later_check(
     assert run()[1]["answer"] == ("ready" if status == "completed" else "not ready")
 
 
+@pytest.mark.parametrize("status", ["queued", "in_progress"])
+def test_an_empty_time_that_an_older_version_saved_blocks_no_later_check(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    def as_before(value: str, _: str) -> datetime:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+    check = check_run(1, "lint", status=status, conclusion=None)
+    check["started_at"] = "0001-01-01T00:00:00Z"
+    github.set_runs(check)
+    with monkeypatch.context() as older:
+        older.setattr(preparedness, "_github_timestamp", as_before)
+        assert run()[1]["saved"] is True
+    github.set_runs(check_run(1, "lint"))
+    for _ in range(2):
+        code, output, _ = run()
+        assert (code, output["answer"]) == (0, "ready")
+
+
+def test_a_new_check_takes_the_place_of_a_saved_one_with_an_empty_time(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def as_before(value: str, _: str) -> datetime:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+    check = check_run(1, "lint", status="queued", conclusion=None)
+    check["started_at"] = "0001-01-01T00:00:00Z"
+    github.set_runs(check)
+    with monkeypatch.context() as older:
+        older.setattr(preparedness, "_github_timestamp", as_before)
+        assert run()[1]["saved"] is True
+    github.set_runs(check_run(2, "lint"))
+    assert run()[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize("place", ["check", "status", "file"])
+def test_a_name_with_a_sign_that_cannot_be_saved_cannot_be_told(
+    run: Run, github: FakeGitHub, place: str
+) -> None:
+    # PostgreSQL has no room for the sign NUL.
+    if place == "check":
+        github.set_runs(check_run(1, "li\0nt"))
+    elif place == "status":
+        github.statuses = [commit_status(1, "do\0cs", "success")]
+    else:
+        github.files[0]["filename"] = "a\0b"  # type: ignore[index]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
+@pytest.mark.parametrize("place", ["pull request", "check", "status", "review"])
+def test_a_time_with_digits_of_another_script_cannot_be_told(
+    run: Run, github: FakeGitHub, place: str
+) -> None:
+    time = "\uff12\uff10\uff12\uff16-12-26T10:00:00Z"
+    if place == "pull request":
+        github.pull["updated_at"] = time
+    elif place == "check":
+        github.set_runs(check_run(1, "lint") | {"started_at": time})
+    elif place == "status":
+        github.statuses = [commit_status(1, "docs", "success") | {"updated_at": time}]
+    else:
+        github.reviews = [review(1, 8, "COMMENTED") | {"submitted_at": time}]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
 @pytest.mark.parametrize("identifier", [None, "500", True])
 def test_a_status_without_a_number_cannot_be_told(
     run: Run, github: FakeGitHub, identifier: object
@@ -709,6 +813,8 @@ def _with_all_page_links(
             del links["prev"], links["first"]
         if page == last:
             del links["next"], links["last"]
+        if page > last:
+            links.clear()  # GitHub sends an empty page without links past the end.
         change(page, links)
         response.headers.pop("Link", None)
         if links:
@@ -743,6 +849,107 @@ def test_a_page_that_was_named_but_never_read_cannot_be_told(
     assert _codes(output) == ["EVIDENCE_UNSTABLE"]
     damaged = False
     assert _codes(run()[1]) == ["REQUIRED_STATUS_FAILURE"]
+
+
+def _lengthen(github: FakeGitHub, name: str, length: int) -> list[object]:
+    """Fill one list. Its last entry is the one that blocks, where one can."""
+
+    if name == "files":
+        github.set_files(length)
+        return github.files
+    if name == "commits":
+        github.commits[:0] = [
+            {"sha": f"{number:040x}", "commit": {"message": "x"}}
+            for number in range(1, length)
+        ]
+        github.pull["commits"] = length
+        return github.commits
+    if name == "reviews":
+        github.reviews = [
+            review(number, number, "COMMENTED") for number in range(1, length)
+        ]
+        github.reviews.append(review(length, length, "CHANGES_REQUESTED", minute=5))
+        return github.reviews
+    if name == "statuses":
+        github.statuses = [
+            commit_status(number, f"job {number}", "success")
+            for number in range(1, length)
+        ]
+        github.statuses.append(commit_status(length, "last job", "failure"))
+        return github.statuses
+    if name == "check-runs":
+        github.runs = [
+            check_run(number, f"job {number}") for number in range(1, length)
+        ]
+        github.runs.append(check_run(length, "last job", conclusion="failure"))
+        return github.runs
+    github.suites = [
+        check_suite(number, "completed", "success", runs=1)
+        for number in range(1, length)
+    ]
+    github.suites.append(check_suite(length, "completed", "startup_failure"))
+    return github.suites
+
+
+def _without_links(github: FakeGitHub, name: str) -> None:
+    answer = github._answer
+
+    def damaged(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        if request.url.path.endswith(f"/{name}"):
+            response.headers.pop("Link", None)
+        return response
+
+    github._answer = damaged  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("length", [101, 201])
+@pytest.mark.parametrize("name", ["reviews", "statuses"])
+def test_a_full_page_without_any_link_is_not_taken_for_the_last_one(
+    run: Run, github: FakeGitHub, name: str, length: int
+) -> None:
+    # These two lists have no total, so nothing else shows that a page is missing.
+    _lengthen(github, name, length)
+    _without_links(github, name)
+    code, output, _ = run()
+    assert (code, output["answer"]) == (0, "not ready")
+
+
+@pytest.mark.parametrize("name", ["files", "commits", "check-runs", "check-suites"])
+def test_a_list_with_a_total_shows_by_itself_that_a_page_is_missing(
+    run: Run, github: FakeGitHub, name: str
+) -> None:
+    _lengthen(github, name, 101)
+    _without_links(github, name)
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert not any("page=2" in request for request in github.requests)
+
+
+@pytest.mark.parametrize(
+    ("name", "length", "pages"),
+    [
+        ("reviews", 0, 1),
+        ("reviews", 99, 1),
+        ("reviews", 100, 2),
+        ("reviews", 101, 2),
+        ("reviews", 200, 3),
+        ("statuses", 99, 1),
+        ("statuses", 100, 2),
+        ("files", 100, 1),
+        ("commits", 100, 1),
+        ("check-runs", 100, 1),
+        ("check-suites", 100, 1),
+    ],
+)
+def test_only_a_full_list_without_a_total_costs_one_more_request(
+    run: Run, github: FakeGitHub, name: str, length: int, pages: int
+) -> None:
+    if length:
+        _lengthen(github, name, length)
+    assert run()[1]["saved"] is True
+    # Every list is read twice, and the pull request itself three times.
+    assert len(github.requests) == 17 + 2 * (pages - 1)
 
 
 @pytest.mark.parametrize("length", [1, 100, 101, 200, 201, 350])
@@ -1046,6 +1253,55 @@ def test_a_check_that_is_stopped_by_hand_says_so_in_its_report(
     report = tmp_path / "report.md"
     with pytest.raises(KeyboardInterrupt):
         run("--report", str(report))
+    assert report.read_text("utf-8").startswith("## Pull request 7: no answer\n")
+
+
+@pytest.mark.parametrize("when", ["the answer is printed", "the database is closed"])
+def test_a_check_that_is_stopped_after_saving_does_not_deny_its_answer(
+    run: Run,
+    postgres_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    when: str,
+) -> None:
+    def stop(*_: object, **__: object) -> None:
+        raise KeyboardInterrupt
+
+    if when == "the answer is printed":
+        monkeypatch.setattr("builtins.print", stop)
+    else:
+        monkeypatch.setattr(Engine, "dispose", stop)
+    before = _count(postgres_engine, preparedness_assessment)
+    report = tmp_path / "report.md"
+    with pytest.raises(KeyboardInterrupt):
+        run("--report", str(report))
+    monkeypatch.undo()
+    assert _count(postgres_engine, preparedness_assessment) == before + 1
+    shown = report.read_text("utf-8")
+    assert shown.startswith("## Pull request 7: ")
+    assert "nothing was judged" not in shown
+    if when == "the answer is printed":
+        assert shown.startswith("## Pull request 7: ready\n")
+
+
+def test_a_check_that_is_told_to_end_says_so_in_its_report(
+    run: Run, github: FakeGitHub, tmp_path: Path
+) -> None:
+    # What `timeout`, a service manager or a cancelled run sends.
+    def end(_: httpx.Request) -> httpx.Response:
+        signal.raise_signal(signal.SIGTERM)
+        raise AssertionError("the signal was not handled")
+
+    github._answer = end  # type: ignore[method-assign, assignment]
+    report = tmp_path / "report.md"
+    before = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    try:
+        with pytest.raises(SystemExit) as stopped:
+            run("--report", str(report))
+        assert stopped.value.code == 128 + signal.SIGTERM
+        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, before)
     assert report.read_text("utf-8").startswith("## Pull request 7: no answer\n")
 
 

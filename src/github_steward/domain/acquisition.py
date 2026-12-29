@@ -991,7 +991,10 @@ def reduce_current_head_reviews(
     current = [
         review for review in normalize_reviews(reviews) if review.commit_id == head_sha
     ]
-    if any(review.commit_id is None for review in normalize_reviews(reviews)):
+    if any(
+        review.commit_id is None and review.state != "PENDING"
+        for review in normalize_reviews(reviews)
+    ):
         raise EvidenceNormalizationError(
             "review without commit_id could hide a blocker"
         )
@@ -1267,8 +1270,9 @@ def _compare_same_check_run(
     if before.started_at is not None and after.started_at is not None:
         # A waiting check has a provisional time. GitHub writes the real one when it
         # starts. No other change of the start shows which look is the newer one.
+        # A time before 1970 is none at all; versions before 0.1.0 saved it.
         if before.started_at != after.started_at and not (
-            before.status == "queued"
+            (before.status == "queued" or before.started_at.year < 1970)
             and after_rank > before_rank
             and after.started_at > before.started_at
         ):
@@ -1338,12 +1342,12 @@ def _compare_reviews(
     if not added:
         return _FacetOrder.ADVANCE if changed else _FacetOrder.EQUAL
     additions = [candidate[item] for item in added]
-    current_keys = [
-        (cast(datetime, item.submitted_at), item.review_id) for item in current.values()
-    ]
-    if current_keys and min(
-        (cast(datetime, item.submitted_at), item.review_id) for item in additions
-    ) <= max(current_keys):
+    # Within one second the numbers prove nothing: a review gets its number when it is
+    # started. Nothing disappeared, so the look that shows more reviews is the newer one.
+    current_times = [cast(datetime, item.submitted_at) for item in current.values()]
+    if current_times and min(
+        cast(datetime, item.submitted_at) for item in additions
+    ) < max(current_times):
         return _FacetOrder.INCOMPARABLE
     return _FacetOrder.ADVANCE
 
@@ -1547,7 +1551,8 @@ def _optional_timestamp(value: datetime | None) -> str | None:
 
 
 def _parse_timestamp(value: object, label: str) -> datetime:
-    text = _text(value, label)
+    # The year 1 was once saved as "1", without its three zeros.
+    text = _text(value, label).zfill(len("2026-01-01T00:00:00.000000Z"))
     try:
         parsed = datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
     except ValueError as exc:

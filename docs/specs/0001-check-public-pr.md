@@ -23,8 +23,12 @@ the commit that was judged, and whether it was saved.
    start. If they still differ, the answer is `cannot tell`. A pull request with more than
    3,000 files or 250 commits gets `cannot tell` after one request: GitHub lists no more.
    A list counts only when all of it was read. If GitHub names a later page that was not
-   read, or lists one entry twice, a part may be missing: `cannot tell`. A time before
-   1970 is no real time: `cannot tell`.
+   read, or lists one entry twice, a part may be missing: `cannot tell`.
+   Files, commits, checks and workflows have a total that must fit. Reviews and statuses
+   have none. So when their last page is full (100 entries), the page after it is asked for
+   as well, once in each reading. This is the only case that needs more requests.
+   A time before 1970 is no real time, and neither is one with digits of another script:
+   `cannot tell`. The same goes for a name with the character NUL, which cannot be saved.
 3. Doubt wins over a blocker: if any fact is doubtful, the answer is `cannot tell`, even
    when a check has failed. So a draft without any checks also gets `cannot tell`.
 4. Blockers are: closed, draft, changes requested on the current commit, or a check or
@@ -51,9 +55,10 @@ the commit that was judged, and whether it was saved.
    not saved.
    Only facts that are certainly newer take the place of saved ones; if the order is not
    clear, the answer is `cannot tell`. A waiting check that starts and gets its real start
-   time from GitHub is newer.
+   time from GitHub is newer. So is a reading that shows one more review, also when that
+   review was sent in the same second as a saved one.
    With a token, GitHub also shows the review that its owner has not sent yet. It does not
-   count, and starting, changing or deleting it does not change the answer. Once sent, it
+   count, even without a commit, and starting, changing or deleting it does not change the answer. Once sent, it
    counts like any other. Checks that run at the same moment each keep their answer.
 8. Exit code 0 means an answer was reached and saved, 2 means wrong arguments, and 1 is any
    other failure. The same requirement given twice counts once. `.` and `..` are not names
@@ -64,7 +69,7 @@ the commit that was judged, and whether it was saved.
    The wait is also told when the rest of that answer is damaged or cut off.
 10. The database, its tables and the report file are tried before the first GitHub request,
     so a wrong setting does not use up requests. If the check stops without an
-    answer, also by hand, the report says so.
+    answer, by hand or by the signal SIGTERM, the report says so.
 
 ## Not included
 

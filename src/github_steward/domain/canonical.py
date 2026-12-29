@@ -19,8 +19,8 @@ MIN_SAFE_INTEGER: Final = -(2**53) + 1
 MAX_SAFE_INTEGER: Final = (2**53) - 1
 _DIGEST_PATTERN: Final = re.compile(r"^[0-9a-f]{64}$")
 _TIMESTAMP_PATTERN: Final = re.compile(
-    r"^(?P<date>\d{4}-\d{2}-\d{2})T"
-    r"(?P<time>\d{2}:\d{2}:\d{2})\.(?P<fraction>\d{6})Z$"
+    r"^(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})T"
+    r"(?P<time>[0-9]{2}:[0-9]{2}:[0-9]{2})\.(?P<fraction>[0-9]{6})Z$"
 )
 
 type CanonicalScalar = bool | int | str | None
@@ -35,6 +35,8 @@ type JsonCanonicalValue = (
 def _validate_string(value: str) -> str:
     if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
         raise CanonicalizationError("strings must contain valid Unicode scalars")
+    if "\0" in value:
+        raise CanonicalizationError("PostgreSQL cannot save the character NUL")
     return value
 
 

@@ -5,8 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from threading import current_thread, main_thread
+from typing import NoReturn
 
 import sqlalchemy as sa
 
@@ -245,16 +249,18 @@ def _main_check(arguments: argparse.Namespace) -> int:
     result = None
     written = True
     try:
-        result = _print_answer(
-            target, arguments.require_check, arguments.require_status
-        )
+        result = _answer(target, arguments.require_check, arguments.require_status)
+        if result is not None:
+            print(
+                json.dumps(result.as_mapping(), separators=(",", ":"), sort_keys=True)
+            )
     finally:
         # Also when the check is stopped by hand.
         try:
             with report:
                 report.write(
                     f"## Pull request {target.pull_number}: no answer\n\n"
-                    "- the check stopped before it had one, so nothing was judged\n\n"
+                    "- the check stopped before it could give one\n\n"
                     if result is None
                     else markdown_report(result)
                 )
@@ -266,15 +272,15 @@ def _main_check(arguments: argparse.Namespace) -> int:
     return 0 if result is not None and result.assessment is not None else 1
 
 
-def _print_answer(
+def _answer(
     target: RepositoryTarget,
     checks: Sequence[RequiredCheck],
     statuses: Sequence[RequiredStatus],
 ) -> PublicAssessmentResult | None:
-    """Print one JSON value: the answer, or why there is none."""
+    """Give the answer, or print one JSON value that says why there is none."""
 
     try:
-        result = _check(target, checks, statuses)
+        return _check(target, checks, statuses)
     except DomainValidationError as exc:
         print('{"outcome":"INVALID_REQUEST"}')
         print(str(exc), file=sys.stderr)
@@ -284,8 +290,27 @@ def _print_answer(
         print('{"outcome":"PERSISTENCE_FAILURE"}')
         print(_DATABASE_ADVICE, file=sys.stderr)
         return None
-    print(json.dumps(result.as_mapping(), separators=(",", ":"), sort_keys=True))
-    return result
+
+
+@contextmanager
+def _end_like_by_hand() -> Iterator[None]:
+    """Let SIGTERM stop the check as Ctrl+C does, so that the report is written."""
+
+    def stop(number: int, _: object) -> NoReturn:
+        raise SystemExit(128 + number)
+
+    # Python allows this only in the main thread. A caller's own choice stays.
+    replace = (
+        current_thread() is main_thread()
+        and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    )
+    if replace:
+        signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        if replace:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -305,7 +330,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(output, separators=(",", ":"), sort_keys=True))
         return 0
     if arguments.command == "check-public-pr":
-        return _main_check(arguments)
+        with _end_like_by_hand():
+            return _main_check(arguments)
     try:
         target = RepositoryTarget(arguments.owner, arguments.repo, arguments.pull)
         result = _run(target)
