@@ -1,8 +1,10 @@
 # 0004: Check a release with three agents
 
 Status: Agreed, 2026-12-28. Step A is built in `release_check/`: the known faults, the
-proof check and a score for all eight versions. No agent of the design exists yet. It was tried once
-by hand ([the findings](../findings.md)).
+proof check and a score for all eight versions. Step B was built and tried on 2026-12-29. The
+reviewer and the prover found 10 known faults, one plain prompt 11, at 5.6 times the tokens. So they
+were taken out again and the prompt stays ([the result](#the-reviewer-and-the-prover)). Step C is
+not started. The idea was first tried by hand ([the findings](../findings.md)).
 
 ## Why
 
@@ -159,14 +161,57 @@ made pull requests "not found", a database outage looked like a sign-out, compan
 sign in, a failed refresh was not shown, damaged data was "not found", and the operator command did
 not name a missing setting.
 
+### The reviewer and the prover
+
+One run for each version on 2026-12-29, with the same model and effort as the prompt. The instructions
+were written before their author opened the known faults, and were not changed after that. "Shown" are
+the suspicions whose test failed as claimed. The prompt's column "Reported" is the nearest to it.
+
+| Version | Known faults | Found | Suspicions | Shown | Tokens | Tokens for each fault found | Minutes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `foundation` | 2 | 1 | 9 | 6 | 935,930 | 935,930 | 6.9 |
+| `local-processing` | 1 | 0 | 10 | 8 | 1,170,923 | none found | 12.9 |
+| `public-reading` | 2 | 0 | 10 | 9 | 1,111,284 | none found | 12.4 |
+| `token-broker` | 1 | 0 | 10 | 10 | 1,399,198 | none found | 19.1 |
+| `worker` | 1 | 0 | 10 | 10 | 1,706,345 | none found | 43.7 |
+| `web-pages` | 6 | 3 | 10 | 10 | 1,370,280 | 456,760 | 14.6 |
+| `public-check` | 6 | 5 | 10 | 10 | 1,366,484 | 273,297 | 16.0 |
+| `first-repair` | 3 | 1 | 8 | 8 | 1,096,303 | 1,096,303 | 12.5 |
+| **All** | **22** | **10** | **77** | **71** | **10,156,747** | **1,015,675** | **138.1** |
+
+- **10 of 22, one fewer than the prompt.** Below 14 the owner had agreed to stop, because an average
+  of 16 was then very unlikely. So there were no more runs, and the agents go (owner, 2026-12-29).
+- Tokens and minutes add up the reviewer and all its provers. The provers of a version worked side by
+  side: from the start of the reviewer to the last prover it took 2.4 to 16.0 minutes for a version.
+- The owner decided on each match. A report that describes a known fault, but whose test does not pass
+  after the repair, does not count, as with the prompt. A report on `worker` that the prompt also had
+  was judged the same way for both: another fault, repaired in the same change.
+- One known fault was suspected and then lost, because the prover could not show it.
+- By rule 8 all eight versions would get `cannot tell`: each had a changed file that nobody read or
+  more than ten suspicions.
+- For 11 of the 71 the program could not try the repair, because their control tests do not pass on the
+  repaired version.
+- Of the 71 shown, 65 also name a written rule. On `dev` 36 of the 71 still fail and 35 no longer do.
+  Eleven of the 36 were not on our list before. For 5 of the 36 and 4 of the 35 that comes from the
+  earlier try of the same fault, not from the new test. They are not described here before they are
+  repaired.
+
+What this run cannot say: whether the agents are better or worse than the prompt. It is one run of
+each side, and the next can find others. It also says nothing about other instructions, another
+model, or other projects.
+
+The code and the two instructions are in the Git history, in `ca311d0` and `b8e397b`.
+
+### Pass marks
+
 | Rules | Check | Pass mark |
 | --- | --- | --- |
 | 1, 2, 5 to 13 | Tests without any agent, with made-up findings | All pass |
-| 3 to 5 | Known faults found, three runs of each side, against the plain prompt | On average at least 5 more of the 22 (owner, 2026-12-29) |
+| 3 to 5 | Known faults found, three runs of each side, against the plain prompt | On average at least 5 more of the 22 (owner, 2026-12-29). Not reached: stopped after one run |
 | 5 | "Proven" faults that the owner rejects | Proposed: at most 1 in 5 |
 | All together | One real release of this project | Written down here, also what was missed |
 
-If step B does not beat the plain prompt, the prompt stays and the agents go.
+If step B does not beat the plain prompt, the prompt stays and the agents go. That is what happened.
 
 ## Known limits
 
