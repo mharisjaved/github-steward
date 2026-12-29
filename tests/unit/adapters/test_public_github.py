@@ -5,7 +5,7 @@ from __future__ import annotations
 import gzip
 import inspect
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, cast
 
 import httpx
@@ -596,6 +596,52 @@ def test_a_limit_with_a_damaged_body_is_recorded_as_a_limit() -> None:
     assert raised.value.rate_limits is not None
     assert raised.value.rate_limits.retry_after_seconds == 60
     assert [item.classification for item in github.audit] == ["RATE_LIMITED"]
+
+
+class _CutOff(httpx.SyncByteStream):
+    """The connection ends in the middle of the body."""
+
+    def __init__(self, error: httpx.TransportError) -> None:
+        self._error = error
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield b'{"message": "You have exc'
+        raise self._error
+
+
+@pytest.mark.parametrize(
+    "error", [httpx.RemoteProtocolError("closed"), httpx.ReadTimeout("slow")]
+)
+@pytest.mark.parametrize("status", [429, 403])
+def test_a_limit_with_a_cut_off_body_is_recorded_as_a_limit(
+    error: httpx.TransportError, status: int
+) -> None:
+    github = _client(
+        lambda _: httpx.Response(
+            status, headers={"Retry-After": "60"}, stream=_CutOff(error)
+        )
+    )
+    try:
+        with pytest.raises(AcquisitionError) as raised:
+            github.get(PULL_URL)
+    finally:
+        github.close()
+    assert raised.value.outcome is AcquisitionOutcome.RATE_LIMITED
+    assert raised.value.rate_limits is not None
+    assert raised.value.rate_limits.retry_after_seconds == 60
+    assert [item.classification for item in github.audit] == ["RATE_LIMITED"]
+
+
+def test_another_answer_with_a_cut_off_body_is_asked_for_again() -> None:
+    bodies: list[httpx.SyncByteStream] = [
+        _CutOff(httpx.RemoteProtocolError("closed")),
+        httpx.ByteStream(b"{}"),
+    ]
+    github = _client(lambda _: httpx.Response(200, stream=bodies.pop(0)))
+    try:
+        assert github.get(PULL_URL).value == {}
+    finally:
+        github.close()
 
 
 def _hostile_next_target(origin: str, other_kind: str, case: str) -> str:

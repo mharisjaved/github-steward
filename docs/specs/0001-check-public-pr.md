@@ -23,7 +23,8 @@ the commit that was judged, and whether it was saved.
    start. If they still differ, the answer is `cannot tell`. A pull request with more than
    3,000 files or 250 commits gets `cannot tell` after one request: GitHub lists no more.
    A list counts only when all of it was read. If GitHub names a later page that was not
-   read, or lists one commit status twice, a part may be missing: `cannot tell`.
+   read, or lists one entry twice, a part may be missing: `cannot tell`. A time before
+   1970 is no real time: `cannot tell`.
 3. Doubt wins over a blocker: if any fact is doubtful, the answer is `cannot tell`, even
    when a check has failed. So a draft without any checks also gets `cannot tell`.
 4. Blockers are: closed, draft, changes requested on the current commit, or a check or
@@ -60,10 +61,10 @@ the commit that was judged, and whether it was saved.
 9. When a request limit of GitHub is reached, the output says when to try again: after the
    wait that GitHub names, or when the hourly limit starts anew. If both are reached, the
    later time counts. If GitHub only says that its short limit is reached, no time is told.
-   The wait is also told when the rest of that answer is damaged.
+   The wait is also told when the rest of that answer is damaged or cut off.
 10. The database, its tables and the report file are tried before the first GitHub request,
     so a wrong setting does not use up requests. If the check stops without an
-    answer, the report says so.
+    answer, also by hand, the report says so.
 
 ## Not included
 

@@ -626,7 +626,15 @@ class PublicGitHubRestClient:
                     follow_redirects=False,
                 )
                 try:
-                    raw = self._bounded_body(response.iter_bytes())
+                    try:
+                        raw = self._bounded_body(response.iter_bytes())
+                    except (httpx.DecodingError, httpx.TransportError):
+                        limited = AcquisitionOutcome.RATE_LIMITED.value
+                        if self._classification(response, b"") == limited:
+                            # Only the body is damaged. The headers still name the wait.
+                            self._record(endpoint, limited, None, None)
+                            self._raise_status(response, limited)
+                        raise
                     classification = self._classification(response, raw)
                     if (
                         response.status_code >= 500
@@ -671,11 +679,6 @@ class PublicGitHubRestClient:
                 if attempt + 1 == self._maximum_attempts:
                     break
             except httpx.DecodingError as exc:
-                limited = AcquisitionOutcome.RATE_LIMITED.value
-                if self._classification(response, b"") == limited:
-                    # Only the body is damaged. The headers still name the wait.
-                    self._record(endpoint, limited, None, None)
-                    self._raise_status(response, limited)
                 outcome = AcquisitionOutcome.MALFORMED_RESPONSE
                 self._record(endpoint, outcome.value, None, None)
                 raise AcquisitionError(
