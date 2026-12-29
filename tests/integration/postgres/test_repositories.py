@@ -754,6 +754,7 @@ def test_profile_and_assessment_are_immutable_and_explicitly_linked(
         assert unit.profiles.get_successor(profile_id=profile_id, version=1) is None
         unit.profiles.insert(root)
         assert unit.profiles.get(profile_id=profile_id, version=1) == root
+        unit.profiles.insert(root)  # Equal rules can be saved by two checks.
         unit.profiles.insert(successor)
         assert (
             unit.profiles.get_successor(profile_id=profile_id, version=1) == successor

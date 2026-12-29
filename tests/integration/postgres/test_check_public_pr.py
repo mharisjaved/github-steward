@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 from pathlib import Path
+from threading import Event, Thread, current_thread
 from typing import Any
 
 import httpx
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from tests.github_wire import (
     HEAD,
     FakeGitHub,
@@ -322,6 +324,59 @@ def test_a_reviewer_whose_last_review_was_dismissed_no_longer_counts(
     assert _codes(run()[1]) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
 
 
+def _with_an_unsent_review(
+    github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, object]:
+    """GitHub shows an unsent review only to the person who writes it."""
+
+    monkeypatch.setenv("GITHUB_STEWARD_TOKEN", "made-up-token")
+    github.token = "made-up-token"
+    unsent = review(5, 9, "PENDING")
+    del unsent["submitted_at"]
+    github.reviews = [review(1, 8, "APPROVED"), unsent]
+    return unsent
+
+
+def test_an_unsent_review_does_not_change_a_repeated_answer(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unsent = _with_an_unsent_review(github, monkeypatch)
+    assert run()[1]["answer"] == "ready"
+    assert run()[1]["answer"] == "ready"
+    unsent["body"] = "changed"
+    assert run()[1]["answer"] == "ready"
+    github.reviews.remove(unsent)
+    assert run()[1]["answer"] == "ready"
+    github.reviews.append(unsent)
+    assert run()[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("state", "answer"),
+    [
+        ("COMMENTED", "ready"),
+        ("APPROVED", "ready"),
+        ("CHANGES_REQUESTED", "not ready"),
+    ],
+)
+def test_an_unsent_review_counts_from_the_moment_it_is_sent(
+    run: Run,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    answer: str,
+) -> None:
+    unsent = _with_an_unsent_review(github, monkeypatch)
+    assert run()[1]["answer"] == "ready"
+    before = github.reviews
+    github.reviews = [before[0], review(5, 9, state, minute=3)]
+    assert run()[1]["answer"] == answer
+    assert run()[1]["answer"] == answer
+    # An older look, from before it was sent, must not take the place of the newer one.
+    github.reviews = [before[0], unsent]
+    assert run()[1]["answer"] == "cannot tell"
+
+
 def test_nothing_reported_cannot_be_told(run: Run, github: FakeGitHub) -> None:
     # Seen on cli/cli on 2026-12-26: no failure is not the same as a pass.
     github.set_runs()
@@ -485,6 +540,97 @@ def test_a_list_with_one_check_twice_and_one_missing_cannot_be_told(
     assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
 
 
+def test_a_list_with_one_status_twice_and_one_missing_cannot_be_told(
+    run: Run, github: FakeGitHub
+) -> None:
+    # This list has no total, so the repeated entry is the only sign that it moved.
+    first_page = [
+        commit_status(number, f"job {number}", "success") for number in range(1, 101)
+    ]
+    github.statuses = [*first_page, first_page[-1]]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    github.statuses = [*first_page, commit_status(101, "job 101", "failure")]
+    assert _codes(run()[1]) == ["REQUIRED_STATUS_FAILURE"]
+
+
+def test_a_status_that_moves_to_the_next_page_gets_a_second_try(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.statuses = [
+        commit_status(number, f"job {number}", "success")
+        for number in range(101, 0, -1)
+    ]
+    answer = github._answer
+    moved = False
+
+    def moving(request: httpx.Request) -> httpx.Response:
+        nonlocal moved
+        response = answer(request)
+        second_page = "/statuses" in str(request.url) and "page=2" in str(request.url)
+        if second_page and not moved:
+            # A new status came in, so the last one of page 1 is now on page 2.
+            moved = True
+            github.statuses.insert(0, commit_status(102, "job 102", "success"))
+            return answer(request)
+        return response
+
+    github._answer = moving  # type: ignore[method-assign]
+    code, output, _ = run()
+    assert moved
+    assert (code, output["answer"]) == (0, "ready")
+
+
+@pytest.mark.parametrize("identifier", [None, "500", True])
+def test_a_status_without_a_number_cannot_be_told(
+    run: Run, github: FakeGitHub, identifier: object
+) -> None:
+    nameless = commit_status(500, "other", "success")
+    nameless["id"] = identifier
+    github.statuses.append(nameless)
+    assert _codes(run()[1]) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
+@pytest.mark.parametrize("name", ["statuses", "reviews"])
+@pytest.mark.parametrize("with_next", [False, True])
+def test_a_list_that_names_a_page_without_a_link_to_it_cannot_be_told(
+    run: Run, github: FakeGitHub, name: str, with_next: bool
+) -> None:
+    # The one entry on page 2 is the one that blocks.
+    if name == "statuses":
+        github.statuses = [
+            commit_status(
+                number, f"job {number}", "failure" if number == 1 else "success"
+            )
+            for number in range(101, 0, -1)
+        ]
+    else:
+        github.reviews = [
+            review(
+                number, number, "CHANGES_REQUESTED" if number == 101 else "COMMENTED"
+            )
+            for number in range(1, 102)
+        ]
+    answer = github._answer
+
+    def named(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        following = response.headers.get("Link")
+        if request.url.path.endswith(name) and following is not None:
+            last = following.replace('rel="next"', 'rel="last"')
+            response.headers["Link"] = f"{following}, {last}" if with_next else last
+        return response
+
+    github._answer = named  # type: ignore[method-assign]
+    code, output, _ = run()
+    if with_next:
+        assert (code, output["answer"]) == (0, "not ready")
+    else:
+        assert (code, output["answer"]) == (1, "cannot tell")
+        assert _codes(output) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
 @pytest.mark.parametrize("name", ["check-suites", "check-runs"])
 def test_a_list_shorter_than_its_own_total_cannot_be_told(
     run: Run, github: FakeGitHub, name: str
@@ -594,6 +740,78 @@ def test_a_database_without_tables_costs_no_request(
     assert github.requests == []
 
 
+def _wait_until_blocked(engine: Engine, other: Thread) -> None:
+    waiting = sa.text(
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    deadline = time.monotonic() + 20
+    while other.is_alive() and time.monotonic() < deadline:
+        with engine.connect() as connection:
+            if connection.scalar(waiting):
+                return
+        time.sleep(0.02)
+
+
+@pytest.mark.parametrize("earlier", [0, 1])
+def test_two_checks_at_the_same_moment_both_keep_their_answer(
+    run: Run, github: FakeGitHub, postgres_engine: Engine, earlier: int
+) -> None:
+    # Without an earlier check, both want to save the same rules for the first time.
+    for _ in range(earlier):
+        assert run()[0] == 0
+    codes: list[int] = []
+    command = ["check-public-pr", "--owner", "example", "--repo", "project"]
+    threads = [
+        Thread(target=lambda: codes.append(cli.main([*command, "--pull", "7"])))
+        for _ in range(2)
+    ]
+    about_to_commit, go_on = Event(), Event()
+
+    def before_commit(_: Connection) -> None:
+        if current_thread() is threads[0]:
+            about_to_commit.set()
+            go_on.wait(40)
+
+    sa.event.listen(Engine, "commit", before_commit)
+    try:
+        threads[0].start()
+        assert about_to_commit.wait(20)
+        threads[1].start()
+        _wait_until_blocked(postgres_engine, threads[1])
+    finally:
+        go_on.set()
+        for thread in threads:
+            if thread.ident is not None:
+                thread.join(40)
+        sa.event.remove(Engine, "commit", before_commit)
+    with postgres_engine.connect() as connection:
+        saved = connection.scalar(
+            sa.select(sa.func.count())
+            .select_from(preparedness_assessment)
+            .where(preparedness_assessment.c.repository_id == github.link_repository_id)
+        )
+    assert (codes, saved) == ([0, 0], earlier + 2)
+
+
+@pytest.mark.parametrize("position", [0, 1])
+@pytest.mark.parametrize("name", [".", ".."])
+def test_a_name_that_is_only_a_path_step_is_a_wrong_argument(
+    run: Run,
+    github: FakeGitHub,
+    capsys: pytest.CaptureFixture[str],
+    position: int,
+    name: str,
+) -> None:
+    names = ["example", "project"]
+    names[position] = name
+    code = cli.main(
+        ["check-public-pr", "--owner", names[0], "--repo", names[1], "--pull", "7"]
+    )
+    assert json.loads(capsys.readouterr().out) == {"outcome": "INVALID_REQUEST"}
+    assert (code, github.requests) == (2, [])
+
+
 def test_every_reason_has_a_plain_meaning() -> None:
     assert set(REASON_MEANINGS) == set(PreparednessReasonCode)
 
@@ -643,6 +861,24 @@ def test_a_report_that_cannot_be_written_costs_no_request(
     assert (code, output) == (1, {"outcome": "INVALID_REQUEST"})
     assert "report" in error
     assert github.requests == []
+
+
+def test_a_failed_check_leaves_no_empty_report_behind(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(
+        "GITHUB_STEWARD_DATABASE_URL", "postgresql+psycopg://x@127.0.0.1:1/none"
+    )
+    new, empty, full = (tmp_path / name for name in ("new.md", "empty.md", "full.md"))
+    empty.touch()
+    full.write_text("before\n", encoding="utf-8")
+    for report in (new, empty, full):
+        code, output, _ = run("--report", str(report))
+        assert (code, output) == (1, {"outcome": "PERSISTENCE_FAILURE"})
+    # Only a file that this check itself made is taken away again.
+    assert not new.exists()
+    assert empty.read_text(encoding="utf-8") == ""
+    assert full.read_text(encoding="utf-8") == "before\n"
 
 
 def test_trying_the_report_file_first_keeps_what_is_in_it(

@@ -64,6 +64,9 @@ def test_exact_github_acquisition_configuration_ceiling() -> None:
     [
         ("", "repo", 1),
         ("owner", "bad/repo", 1),
+        ("owner", ".", 1),
+        ("owner", "..", 1),
+        ("..", "repo", 1),
         ("owner", "repo", 0),
         ("owner", "repo", True),
     ],

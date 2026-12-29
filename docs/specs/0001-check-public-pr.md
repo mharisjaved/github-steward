@@ -22,6 +22,8 @@ the commit that was judged, and whether it was saved.
 2. All facts are read twice. If the readings differ, everything is read once more from the
    start. If they still differ, the answer is `cannot tell`. A pull request with more than
    3,000 files or 250 commits gets `cannot tell` after one request: GitHub lists no more.
+   A list counts only when all of it was read. If GitHub names a later page but gives no
+   link to it, or lists one commit status twice, a part may be missing: `cannot tell`.
 3. Doubt wins over a blocker: if any fact is doubtful, the answer is `cannot tell`, even
    when a check has failed. So a draft without any checks also gets `cannot tell`.
 4. Blockers are: closed, draft, changes requested on the current commit, or a check or
@@ -49,13 +51,19 @@ the commit that was judged, and whether it was saved.
    Only facts that are certainly newer take the place of saved ones; if the order is not
    clear, the answer is `cannot tell`. A waiting check that starts and gets its real start
    time from GitHub is newer.
+   With a token, GitHub also shows the review that its owner has not sent yet. It does not
+   count, and starting, changing or deleting it does not change the answer. Once sent, it
+   counts like any other. Checks that run at the same moment each keep their answer.
 8. Exit code 0 means an answer was reached and saved, 2 means wrong arguments, and 1 is any
-   other failure. The same requirement given twice counts once.
+   other failure. The same requirement given twice counts once. `.` and `..` are not names
+   of an owner or a repository, so they are wrong arguments.
 9. When a request limit of GitHub is reached, the output says when to try again: after the
    wait that GitHub names, or when the hourly limit starts anew. If both are reached, the
    later time counts. If GitHub only says that its short limit is reached, no time is told.
+   The wait is also told when the rest of that answer is damaged.
 10. The database, its tables and the report file are tried before the first GitHub request,
-    so a wrong setting does not use up requests.
+    so a wrong setting does not use up requests. If there is nothing to report, a report
+    file that was made for this check is taken away again.
 
 ## Not included
 

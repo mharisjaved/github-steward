@@ -76,6 +76,12 @@ class PublicGitHubEvidenceAdapter:
                 f"{commit}/statuses?per_page=100",
                 lambda value: _array(value, facet.value),
             )
+            # This list has no total: only a repeated entry shows that it moved.
+            if len(_different(values, "commit status")) != len(values):
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE,
+                    "a commit status was listed twice",
+                )
             return RecordedFacet(status_items(values, head_sha=head_sha), raw)
         if facet is EvidenceFacet.CHECK_RUNS:
             return RecordedFacet(
@@ -88,10 +94,7 @@ class PublicGitHubEvidenceAdapter:
                 f"{commit}/check-suites?per_page=100", "check_suites"
             )
             # The same entry on two pages would hide that another one is missing.
-            different = {
-                _count(_object(suite, "check suite").get("id"), "check suite id")
-                for suite in suites
-            }
+            different = _different(suites, "check suite")
             if not len(suites) == len(different) == total:
                 raise AcquisitionError(
                     AcquisitionOutcome.CONCURRENT_CHANGE,
@@ -177,6 +180,10 @@ def _count(value: object, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         _reject(f"{label} was not a nonnegative integer")
     return value
+
+
+def _different(items: list[object], label: str) -> set[int]:
+    return {_count(_object(item, label).get("id"), f"{label} id") for item in items}
 
 
 def _reject(message: str) -> NoReturn:

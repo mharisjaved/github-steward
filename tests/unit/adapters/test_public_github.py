@@ -552,6 +552,34 @@ def test_rejects_bad_pagination_links(link: str) -> None:
     assert raised.value.outcome is AcquisitionOutcome.MALFORMED_RESPONSE
 
 
+@pytest.mark.parametrize(
+    ("page", "links", "accepted"),
+    [
+        (1, {"last": 2}, False),
+        (2, {"prev": 1, "first": 1, "last": 3}, False),
+        (2, {"prev": 1, "first": 1}, True),
+        (2, {"prev": 1, "first": 1, "last": 2}, True),
+        (1, {"first": 1, "last": 1}, True),
+    ],
+)
+def test_a_later_page_that_is_named_needs_a_next_link(
+    page: int, links: dict[str, int], accepted: bool
+) -> None:
+    link = ", ".join(
+        f'<{FILES_URL}&page={number}>; rel="{name}"' for name, number in links.items()
+    )
+    github = _client(lambda _: httpx.Response(200, json=[], headers={"Link": link}))
+    try:
+        if accepted:
+            assert github.get(f"{FILES_URL}&page={page}").next_url is None
+        else:
+            with pytest.raises(AcquisitionError) as raised:
+                github.get(f"{FILES_URL}&page={page}")
+            assert raised.value.outcome is AcquisitionOutcome.MALFORMED_RESPONSE
+    finally:
+        github.close()
+
+
 def _hostile_next_target(origin: str, other_kind: str, case: str) -> str:
     next_url = origin + "&page=2"
     changed_subject = (

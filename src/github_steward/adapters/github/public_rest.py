@@ -461,6 +461,7 @@ def _next_link(
     if not origin.paginatable:
         _reject_policy("non-paginatable endpoint returned a Link header")
     matches: list[_CanonicalEndpoint] = []
+    names_later_page = False
     for part in value.split(","):
         sections = [item.strip() for item in part.split(";")]
         if (
@@ -489,6 +490,7 @@ def _next_link(
         )
         if endpoint.pagination_identity != origin.pagination_identity:
             _reject_policy("pagination link changed immutable endpoint identity")
+        names_later_page = names_later_page or endpoint.page > origin.page
         if "next" in relations:
             if relations != ("next",):
                 _reject_policy("pagination next relation was ambiguous")
@@ -501,6 +503,8 @@ def _next_link(
             matches.append(endpoint)
     if len(matches) > 1:
         _reject_policy("multiple next pagination links")
+    if names_later_page and not matches:
+        _reject_policy("pagination named a later page without a next link")
     return matches[0] if matches else None
 
 
@@ -664,6 +668,11 @@ class PublicGitHubRestClient:
                 if attempt + 1 == self._maximum_attempts:
                     break
             except httpx.DecodingError as exc:
+                limited = AcquisitionOutcome.RATE_LIMITED.value
+                if self._classification(response, b"") == limited:
+                    # Only the body is damaged. The headers still name the wait.
+                    self._record(endpoint, limited, None, None)
+                    self._raise_status(response, limited)
                 outcome = AcquisitionOutcome.MALFORMED_RESPONSE
                 self._record(endpoint, outcome.value, None, None)
                 raise AcquisitionError(
