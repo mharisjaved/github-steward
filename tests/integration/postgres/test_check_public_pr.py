@@ -304,6 +304,21 @@ def test_a_dismissal_clears_only_its_own_reviewer(run: Run, github: FakeGitHub) 
     assert _codes(output) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
 
 
+def test_a_reviewer_whose_last_review_was_dismissed_no_longer_counts(
+    run: Run, github: FakeGitHub
+) -> None:
+    # The older objection was never dismissed. GitHub leaves this reviewer out too:
+    # seen in 12 public pull requests on 2026-12-29.
+    github.reviews = [
+        review(1, 5, "CHANGES_REQUESTED"),
+        review(2, 5, "DISMISSED", minute=1),
+    ]
+    assert run()[1]["answer"] == "ready"
+    # A new objection after the dismissal counts again.
+    github.reviews.append(review(3, 5, "CHANGES_REQUESTED", minute=2))
+    assert _codes(run()[1]) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
+
+
 def test_nothing_reported_cannot_be_told(run: Run, github: FakeGitHub) -> None:
     # Seen on cli/cli on 2026-12-26: no failure is not the same as a pass.
     github.set_runs()
@@ -444,21 +459,6 @@ def test_checks_that_change_between_pages_get_a_second_try(
         assert _codes(output) == ["EVIDENCE_UNSTABLE"]
 
 
-def test_a_renamed_repository_is_named_as_such(run: Run, github: FakeGitHub) -> None:
-    # Seen on encode/starlette, now Kludex/starlette, on 2026-12-26.
-    github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
-        301, headers={"Location": "https://api.github.com/repositories/1/pulls/7"}
-    )
-    code, output, _ = run()
-    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
-    assert _codes(output) == ["EVIDENCE_ROUTE_FAILURE"]
-    assert "renamed or moved" in str(output["detail"])
-
-
-def test_rate_limit_says_when_to_retry(run: Run, github: FakeGitHub) -> None:
-    github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
-        403, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798291883"}
-    )
 def test_a_list_with_one_workflow_twice_and_one_missing_cannot_be_told(
     run: Run, github: FakeGitHub
 ) -> None:
@@ -511,6 +511,21 @@ def test_a_workflow_entry_without_a_number_cannot_be_told(
     assert _codes(run()[1]) == ["EVIDENCE_MALFORMED_RESPONSE"]
 
 
+def test_a_renamed_repository_is_named_as_such(run: Run, github: FakeGitHub) -> None:
+    # Seen on encode/starlette, now Kludex/starlette, on 2026-12-26.
+    github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
+        301, headers={"Location": "https://api.github.com/repositories/1/pulls/7"}
+    )
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_ROUTE_FAILURE"]
+    assert "renamed or moved" in str(output["detail"])
+
+
+def test_rate_limit_says_when_to_retry(run: Run, github: FakeGitHub) -> None:
+    github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
+        403, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798291883"}
+    )
     code, output, _ = run()
     assert (code, output["answer"]) == (1, "cannot tell")
     assert _codes(output) == ["EVIDENCE_RATE_LIMITED"]
@@ -594,7 +609,25 @@ def test_a_report_that_cannot_be_written_costs_no_request(
     run: Run, github: FakeGitHub, tmp_path: Path
 ) -> None:
     code, output, error = run("--report", str(tmp_path / "missing" / "report.md"))
-    assert (code, output["saved"]) == (1, True)
+    assert (code, output) == (1, {"outcome": "INVALID_REQUEST"})
+    assert "report" in error
+    assert github.requests == []
+
+
+def test_trying_the_report_file_first_keeps_what_is_in_it(
+    run: Run, tmp_path: Path
+) -> None:
+    report = tmp_path / "report.md"
+    report.write_text("before\n", encoding="utf-8")
+    assert run("--report", str(report))[0] == 0
+    lines = report.read_text(encoding="utf-8").splitlines()
+    assert lines[:2] == ["before", "## Pull request 7: ready"]
+
+
+def test_a_report_that_fails_at_the_end_is_a_failure(run: Run) -> None:
+    # A full disk is noticed only while writing. The answer is saved and shown.
+    code, output, error = run("--report", "/dev/full")
+    assert (code, output["answer"], output["saved"]) == (1, "ready", True)
     assert "report" in error
 
 
