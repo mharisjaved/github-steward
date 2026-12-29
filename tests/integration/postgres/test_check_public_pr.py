@@ -611,14 +611,16 @@ def test_a_list_with_one_entry_twice_and_one_missing_cannot_be_told(
     assert _codes(run()[1]) == blocked
 
 
-def test_a_file_that_was_removed_and_added_again_is_not_a_repeated_entry(
-    run: Run, github: FakeGitHub
+@pytest.mark.parametrize("status", ["removed", "added"])
+def test_two_files_shown_under_one_name_are_not_a_repeated_entry(
+    run: Run, github: FakeGitHub, status: str
 ) -> None:
+    # Removed and added again, or two names with signs that cannot be shown.
     github.set_files(2)
     first, second = github.files
     assert isinstance(first, dict) and isinstance(second, dict)
     second["filename"] = first["filename"]
-    first["status"], second["status"] = "removed", "added"
+    first["status"], second["status"] = status, "added"
     assert run()[1]["answer"] == "ready"
 
 

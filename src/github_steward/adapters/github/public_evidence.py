@@ -25,7 +25,7 @@ from github_steward.ports.github import (
 
 # The path of each list, and what tells its entries apart.
 _PULL_LISTS = {
-    EvidenceFacet.FILES: ("files", ("filename", "status")),
+    EvidenceFacet.FILES: ("files", ("filename", "status", "sha")),
     EvidenceFacet.COMMITS: ("commits", ("sha",)),
     EvidenceFacet.REVIEWS: ("reviews", ("id",)),
 }
