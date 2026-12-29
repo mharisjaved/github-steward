@@ -21,7 +21,7 @@ them, and a person decides.
 | --- | --- |
 | Check a public pull request with one command (Release 1, [spec](docs/specs/0001-check-public-pr.md)) | Built, not released |
 | Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | Built and tried, not released |
-| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Started: known faults and a proof check are built, and one plain prompt found 11 of 22 known faults. No agents yet |
+| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Started: known faults and a proof check are built. One plain prompt found 11 of 22 known faults. Two agents found 10, at 5.6 times the tokens, so the prompt stays |
 | Explain an answer in plain language with an LLM (Release 2, [spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
 
 A first trial of the idea found a wrong `ready` in Steward itself. [How that went](docs/findings.md).
