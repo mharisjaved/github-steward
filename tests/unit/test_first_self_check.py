@@ -282,13 +282,20 @@ def test_4_control_the_hourly_limit_says_when_to_try_again(
         # Requests are left, so the end of the hour says nothing about the short limit,
         # and it could be only seconds away.
         ("41", None),
+        (None, None),
         ("0", "2026-12-26T13:31:23+00:00"),
     ],
 )
 def test_4_no_time_is_told_when_github_names_none(
-    run: Run, github: FakeGitHub, status: int, remaining: str, retry_at: str | None
+    run: Run,
+    github: FakeGitHub,
+    status: int,
+    remaining: str | None,
+    retry_at: str | None,
 ) -> None:
-    headers = {"X-RateLimit-Remaining": remaining, "X-RateLimit-Reset": "1798291883"}
+    headers = {"X-RateLimit-Reset": "1798291883"}
+    if remaining is not None:
+        headers["X-RateLimit-Remaining"] = remaining
     message = {"message": "You have exceeded a secondary rate limit."}
     _replace(github, lambda _: httpx.Response(status, json=message, headers=headers))
     _, output = run()
