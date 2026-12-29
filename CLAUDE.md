@@ -1,7 +1,9 @@
 # GitHub Steward
 
 Checks whether a pull request is ready for a person to review. Reads GitHub, never writes.
-Start with `docs/README.md`. The feature you are changing has a spec in `docs/specs`.
+Start with `README.md` and `docs/architecture.md`. The feature you are changing has a spec in
+`docs/specs`. The work itself has a card, which the owner keeps outside this repository. No code
+before the owner has agreed to the card, except for a small fix without a choice in it.
 
 ## Commands
 
@@ -30,6 +32,7 @@ All of them must pass before a merge into `dev`. Show the output, not only "it p
   also pins the allowed dependencies: change both on purpose.
 - Never edit a migration that is on `main`. Add a new one; there must be exactly one newest.
 - The live command has 60 GitHub requests an hour and uses at least 17 per check.
+- `GS-I1` to `GS-I8` in names and comments are the first eight build steps. They are only labels.
 
 ## Rules
 
@@ -39,4 +42,13 @@ All of them must pass before a merge into `dev`. Show the output, not only "it p
 - Work on a branch in this folder, no extra worktrees. Merge into `dev`. `main` and anything
   else public only on the owner's explicit go.
 - Say what was run and what was only read.
-- `.afef` is history. Do not add to it.
+- A security fault goes to the owner first. Nothing public names it before it is repaired.
+- A bug gets a test that fails first. A document that disagrees with the code is a bug too: fix it
+  in the same change.
+- Before a merge into `dev`, an agent with a clean context reviews the change, and the owner has
+  accepted the result. A session that builds a card does not push or merge.
+- For anything with an LLM: run the test set on every change to the prompt or model, and write
+  down score, cost and time.
+- Keep documents few. In `docs`: architecture, security, findings, decisions, specs and one page
+  for each release. Plans,
+  cards and logs do not belong in this repository.

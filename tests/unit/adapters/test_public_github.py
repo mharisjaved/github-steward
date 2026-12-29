@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import gzip
 import inspect
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, cast
 
 import httpx
@@ -551,6 +552,98 @@ def test_rejects_bad_pagination_links(link: str) -> None:
     assert raised.value.outcome is AcquisitionOutcome.MALFORMED_RESPONSE
 
 
+@pytest.mark.parametrize(
+    ("page", "links", "accepted"),
+    [
+        (1, {"last": 2}, False),
+        (2, {"prev": 1, "first": 1, "last": 3}, False),
+        (2, {"prev": 1, "first": 1}, True),
+        (2, {"prev": 1, "first": 1, "last": 2}, True),
+        (1, {"first": 1, "last": 1}, True),
+    ],
+)
+def test_a_later_page_that_is_named_needs_a_next_link(
+    page: int, links: dict[str, int], accepted: bool
+) -> None:
+    link = ", ".join(
+        f'<{FILES_URL}&page={number}>; rel="{name}"' for name, number in links.items()
+    )
+    github = _client(lambda _: httpx.Response(200, json=[], headers={"Link": link}))
+    try:
+        if accepted:
+            assert github.get(f"{FILES_URL}&page={page}").next_url is None
+        else:
+            with pytest.raises(AcquisitionError) as raised:
+                github.get(f"{FILES_URL}&page={page}")
+            assert raised.value.outcome is AcquisitionOutcome.MALFORMED_RESPONSE
+    finally:
+        github.close()
+
+
+def test_a_limit_with_a_damaged_body_is_recorded_as_a_limit() -> None:
+    headers = {"Retry-After": "60", "Content-Encoding": "gzip"}
+    github = _client(
+        lambda _: httpx.Response(
+            429, headers=headers, stream=httpx.ByteStream(b"not gzip")
+        )
+    )
+    try:
+        with pytest.raises(AcquisitionError) as raised:
+            github.get(PULL_URL)
+    finally:
+        github.close()
+    assert raised.value.outcome is AcquisitionOutcome.RATE_LIMITED
+    assert raised.value.rate_limits is not None
+    assert raised.value.rate_limits.retry_after_seconds == 60
+    assert [item.classification for item in github.audit] == ["RATE_LIMITED"]
+
+
+class _CutOff(httpx.SyncByteStream):
+    """The connection ends in the middle of the body."""
+
+    def __init__(self, error: httpx.TransportError) -> None:
+        self._error = error
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield b'{"message": "You have exc'
+        raise self._error
+
+
+@pytest.mark.parametrize(
+    "error", [httpx.RemoteProtocolError("closed"), httpx.ReadTimeout("slow")]
+)
+@pytest.mark.parametrize("status", [429, 403])
+def test_a_limit_with_a_cut_off_body_is_recorded_as_a_limit(
+    error: httpx.TransportError, status: int
+) -> None:
+    github = _client(
+        lambda _: httpx.Response(
+            status, headers={"Retry-After": "60"}, stream=_CutOff(error)
+        )
+    )
+    try:
+        with pytest.raises(AcquisitionError) as raised:
+            github.get(PULL_URL)
+    finally:
+        github.close()
+    assert raised.value.outcome is AcquisitionOutcome.RATE_LIMITED
+    assert raised.value.rate_limits is not None
+    assert raised.value.rate_limits.retry_after_seconds == 60
+    assert [item.classification for item in github.audit] == ["RATE_LIMITED"]
+
+
+def test_another_answer_with_a_cut_off_body_is_asked_for_again() -> None:
+    bodies: list[httpx.SyncByteStream] = [
+        _CutOff(httpx.RemoteProtocolError("closed")),
+        httpx.ByteStream(b"{}"),
+    ]
+    github = _client(lambda _: httpx.Response(200, stream=bodies.pop(0)))
+    try:
+        assert github.get(PULL_URL).value == {}
+    finally:
+        github.close()
+
+
 def _hostile_next_target(origin: str, other_kind: str, case: str) -> str:
     next_url = origin + "&page=2"
     changed_subject = (
@@ -924,6 +1017,69 @@ def test_classifies_http_failures(
         github.close()
     assert raised.value.outcome is outcome
     assert github.audit[-1].classification == outcome.value
+
+
+@pytest.mark.parametrize(
+    ("message", "outcome"),
+    [
+        (
+            "You have exceeded a secondary rate limit. Please wait a few minutes "
+            "before you try again.",
+            AcquisitionOutcome.RATE_LIMITED,
+        ),
+        ("Repository access blocked", AcquisitionOutcome.FORBIDDEN),
+        ("Resource not accessible by integration", AcquisitionOutcome.FORBIDDEN),
+    ],
+)
+def test_a_short_limit_that_comes_only_as_a_message_is_a_limit(
+    message: str, outcome: AcquisitionOutcome
+) -> None:
+    # Requests are left in this hour, and no header names a wait.
+    github = _client(
+        lambda _: httpx.Response(
+            403, json={"message": message}, headers={"X-RateLimit-Remaining": "41"}
+        )
+    )
+    try:
+        with pytest.raises(AcquisitionError) as raised:
+            github.get(PULL_URL)
+    finally:
+        github.close()
+    assert raised.value.outcome is outcome
+    assert [item.classification for item in github.audit] == [outcome.value]
+
+
+@pytest.mark.parametrize("status", [200, 403, 503])
+def test_an_answer_that_cannot_be_unpacked_is_classified(status: int) -> None:
+    def damaged(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status,
+            headers={"Content-Encoding": "gzip"},
+            stream=httpx.ByteStream(b"damaged on the way"),
+        )
+
+    github = _client(damaged)
+    try:
+        with pytest.raises(AcquisitionError, match="could not be unpacked") as raised:
+            github.get(PULL_URL)
+    finally:
+        github.close()
+    assert raised.value.outcome is AcquisitionOutcome.MALFORMED_RESPONSE
+    assert [item.classification for item in github.audit] == ["MALFORMED_RESPONSE"]
+
+
+def test_control_a_packed_answer_is_read() -> None:
+    github = _client(
+        lambda _: httpx.Response(
+            200,
+            headers={"Content-Encoding": "gzip"},
+            stream=httpx.ByteStream(gzip.compress(b'{"id":1}')),
+        )
+    )
+    try:
+        assert github.get(PULL_URL).value == {"id": 1}
+    finally:
+        github.close()
 
 
 def test_timeout_is_bounded_and_classified() -> None:

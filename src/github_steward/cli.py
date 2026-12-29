@@ -44,6 +44,7 @@ _DATABASE_ADVICE = (
     "the database could not be used; check GITHUB_STEWARD_DATABASE_URL "
     "and run 'alembic upgrade head'"
 )
+_REPORT_FAILED = "the report file could not be written"
 
 
 def _database() -> sa.Engine:
@@ -234,25 +235,57 @@ def _main_check(arguments: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 2
     try:
-        result = _check(target, arguments.require_check, arguments.require_status)
+        # Opened first and only once: a wrong path must not cost GitHub requests.
+        path = os.devnull if arguments.report is None else arguments.report
+        report = open(path, "a", encoding="utf-8")  # noqa: SIM115
+    except OSError:
+        print('{"outcome":"INVALID_REQUEST"}')
+        print(_REPORT_FAILED, file=sys.stderr)
+        return 1
+    result = None
+    written = True
+    try:
+        result = _print_answer(
+            target, arguments.require_check, arguments.require_status
+        )
+    finally:
+        # Also when the check is stopped by hand.
+        try:
+            with report:
+                report.write(
+                    f"## Pull request {target.pull_number}: no answer\n\n"
+                    "- the check stopped before it had one, so nothing was judged\n\n"
+                    if result is None
+                    else markdown_report(result)
+                )
+        except OSError:
+            print(_REPORT_FAILED, file=sys.stderr)
+            written = False
+    if not written:
+        return 1
+    return 0 if result is not None and result.assessment is not None else 1
+
+
+def _print_answer(
+    target: RepositoryTarget,
+    checks: Sequence[RequiredCheck],
+    statuses: Sequence[RequiredStatus],
+) -> PublicAssessmentResult | None:
+    """Print one JSON value: the answer, or why there is none."""
+
+    try:
+        result = _check(target, checks, statuses)
     except DomainValidationError as exc:
         print('{"outcome":"INVALID_REQUEST"}')
         print(str(exc), file=sys.stderr)
-        return 1
+        return None
     except (RuntimeError, sa.exc.SQLAlchemyError):
         # Driver exceptions may contain credentials or bind values.
         print('{"outcome":"PERSISTENCE_FAILURE"}')
         print(_DATABASE_ADVICE, file=sys.stderr)
-        return 1
+        return None
     print(json.dumps(result.as_mapping(), separators=(",", ":"), sort_keys=True))
-    if arguments.report is not None:
-        try:
-            with open(arguments.report, "a", encoding="utf-8") as report:
-                report.write(markdown_report(result))
-        except OSError:
-            print("the report file could not be written", file=sys.stderr)
-            return 1
-    return 0 if result.assessment is not None else 1
+    return result
 
 
 def main(argv: Sequence[str] | None = None) -> int:

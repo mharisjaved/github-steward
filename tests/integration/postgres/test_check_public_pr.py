@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 from pathlib import Path
+from threading import Barrier, Event, Thread, current_thread
+from typing import Any
 
 import httpx
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from tests.github_wire import (
     HEAD,
     FakeGitHub,
@@ -211,6 +216,27 @@ def test_a_check_that_finishes_later_turns_the_answer_to_ready(
     assert (output["answer"], output["reasons"]) == ("ready", [])
 
 
+@pytest.mark.parametrize("status", ["queued", "waiting"])
+@pytest.mark.parametrize("started_at", ["2026-12-26T10:00:00Z", "2026-12-26T10:00:30Z"])
+def test_a_check_seen_waiting_does_not_block_its_commit(
+    run: Run, github: FakeGitHub, status: str, started_at: str
+) -> None:
+    github.set_runs(check_run(1, "lint", status=status, conclusion=None))
+    assert _codes(run()[1]) == ["REQUIRED_CHECK_PENDING"]
+    # GitHub writes a new start time when the check really starts: seven of seven that
+    # were watched on 2026-12-29.
+    passed = check_run(1, "lint")
+    passed["started_at"] = started_at
+    github.set_runs(passed)
+    _, output, _ = run()
+    assert (output["answer"], output["reasons"]) == ("ready", [])
+    # An older look, with the check still waiting, cannot take the place of this one.
+    github.set_runs(check_run(1, "lint", status=status, conclusion=None))
+    assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
+    github.set_runs(passed)
+    assert run()[1]["answer"] == "ready"
+
+
 def test_a_workflow_that_gets_its_approval_turns_the_answer_to_ready(
     run: Run, github: FakeGitHub
 ) -> None:
@@ -281,6 +307,74 @@ def test_a_dismissal_clears_only_its_own_reviewer(run: Run, github: FakeGitHub) 
     ]
     _, output, _ = run()
     assert _codes(output) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
+
+
+def test_a_reviewer_whose_last_review_was_dismissed_no_longer_counts(
+    run: Run, github: FakeGitHub
+) -> None:
+    # The older objection was never dismissed. GitHub leaves this reviewer out too:
+    # seen in 12 public pull requests on 2026-12-29.
+    github.reviews = [
+        review(1, 5, "CHANGES_REQUESTED"),
+        review(2, 5, "DISMISSED", minute=1),
+    ]
+    assert run()[1]["answer"] == "ready"
+    # A new objection after the dismissal counts again.
+    github.reviews.append(review(3, 5, "CHANGES_REQUESTED", minute=2))
+    assert _codes(run()[1]) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
+
+
+def _with_an_unsent_review(
+    github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, object]:
+    """GitHub shows an unsent review only to the person who writes it."""
+
+    monkeypatch.setenv("GITHUB_STEWARD_TOKEN", "made-up-token")
+    github.token = "made-up-token"
+    unsent = review(5, 9, "PENDING")
+    del unsent["submitted_at"]
+    github.reviews = [review(1, 8, "APPROVED"), unsent]
+    return unsent
+
+
+def test_an_unsent_review_does_not_change_a_repeated_answer(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unsent = _with_an_unsent_review(github, monkeypatch)
+    assert run()[1]["answer"] == "ready"
+    assert run()[1]["answer"] == "ready"
+    unsent["body"] = "changed"
+    assert run()[1]["answer"] == "ready"
+    github.reviews.remove(unsent)
+    assert run()[1]["answer"] == "ready"
+    github.reviews.append(unsent)
+    assert run()[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("state", "answer"),
+    [
+        ("COMMENTED", "ready"),
+        ("APPROVED", "ready"),
+        ("CHANGES_REQUESTED", "not ready"),
+    ],
+)
+def test_an_unsent_review_counts_from_the_moment_it_is_sent(
+    run: Run,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    answer: str,
+) -> None:
+    unsent = _with_an_unsent_review(github, monkeypatch)
+    assert run()[1]["answer"] == "ready"
+    before = github.reviews
+    github.reviews = [before[0], review(5, 9, state, minute=3)]
+    assert run()[1]["answer"] == answer
+    assert run()[1]["answer"] == answer
+    # An older look, from before it was sent, must not take the place of the newer one.
+    github.reviews = [before[0], unsent]
+    assert run()[1]["answer"] == "cannot tell"
 
 
 def test_nothing_reported_cannot_be_told(run: Run, github: FakeGitHub) -> None:
@@ -359,7 +453,8 @@ def test_a_commit_that_arrives_during_reading_gets_a_second_try(
     def arriving(request: httpx.Request) -> httpx.Response:
         # The first look still counts one item, the first list already holds two.
         if len(github.requests) <= 7 and request.url.path.endswith(f"/7{path}"):
-            items.append(items[0])
+            assert isinstance(items[0], dict)
+            items.append({**items[0], "sha": "c" * 40, "filename": "src/new.py"})
             response = answer(request)
             items.pop()
             return response
@@ -423,6 +518,324 @@ def test_checks_that_change_between_pages_get_a_second_try(
         assert _codes(output) == ["EVIDENCE_UNSTABLE"]
 
 
+def test_a_list_with_one_workflow_twice_and_one_missing_cannot_be_told(
+    run: Run, github: FakeGitHub
+) -> None:
+    # GitHub counts 101. The second page repeats one entry of the first, so nobody
+    # knows what the missing one says.
+    first_page = [check_suite(500 + index, app_id=254) for index in range(100)]
+    github.suites = [*first_page, first_page[-1]]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    github.suites = [*first_page, check_suite(600, app_id=254)]
+    assert run()[1]["answer"] == "ready"
+
+
+def test_a_list_with_one_check_twice_and_one_missing_cannot_be_told(
+    run: Run, github: FakeGitHub
+) -> None:
+    first_page = [check_run(number, f"job {number}") for number in range(1, 101)]
+    github.set_runs(*first_page, first_page[-1])
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+
+
+def test_a_list_with_one_status_twice_and_one_missing_cannot_be_told(
+    run: Run, github: FakeGitHub
+) -> None:
+    # This list has no total, so the repeated entry is the only sign that it moved.
+    first_page = [
+        commit_status(number, f"job {number}", "success") for number in range(1, 101)
+    ]
+    github.statuses = [*first_page, first_page[-1]]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    github.statuses = [*first_page, commit_status(101, "job 101", "failure")]
+    assert _codes(run()[1]) == ["REQUIRED_STATUS_FAILURE"]
+
+
+def test_a_status_that_moves_to_the_next_page_gets_a_second_try(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.statuses = [
+        commit_status(number, f"job {number}", "success")
+        for number in range(101, 0, -1)
+    ]
+    answer = github._answer
+    moved = False
+
+    def moving(request: httpx.Request) -> httpx.Response:
+        nonlocal moved
+        response = answer(request)
+        second_page = "/statuses" in str(request.url) and "page=2" in str(request.url)
+        if second_page and not moved:
+            # A new status came in, so the last one of page 1 is now on page 2.
+            moved = True
+            github.statuses.insert(0, commit_status(102, "job 102", "success"))
+            return answer(request)
+        return response
+
+    github._answer = moving  # type: ignore[method-assign]
+    code, output, _ = run()
+    assert moved
+    assert (code, output["answer"]) == (0, "ready")
+
+
+@pytest.mark.parametrize("name", ["files", "commits", "reviews"])
+def test_a_list_with_one_entry_twice_and_one_missing_cannot_be_told(
+    run: Run, github: FakeGitHub, name: str
+) -> None:
+    # The length fits, so the repeated entry is the only sign that one is missing.
+    if name == "files":
+        github.set_files(101)
+        entries = github.files
+    elif name == "commits":
+        entries = github.commits
+        entries[:0] = [
+            {"sha": f"{number:040x}", "commit": {"message": "x"}}
+            for number in range(100)
+        ]
+        github.pull["commits"] = 101
+    else:
+        entries = github.reviews
+        entries += [review(number, number, "COMMENTED") for number in range(1, 101)]
+        entries.append(review(101, 101, "CHANGES_REQUESTED", minute=5))
+    lost, entries[100] = entries[100], entries[99]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    entries[100] = lost
+    blocked = ["CURRENT_HEAD_CHANGES_REQUESTED"] if name == "reviews" else []
+    assert _codes(run()[1]) == blocked
+
+
+@pytest.mark.parametrize("status", ["removed", "added"])
+def test_two_files_shown_under_one_name_are_not_a_repeated_entry(
+    run: Run, github: FakeGitHub, status: str
+) -> None:
+    # Removed and added again, or two names with signs that cannot be shown.
+    github.set_files(2)
+    first, second = github.files
+    assert isinstance(first, dict) and isinstance(second, dict)
+    second["filename"] = first["filename"]
+    first["status"], second["status"] = status, "added"
+    assert run()[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize("status", ["queued", "completed"])
+@pytest.mark.parametrize("time", ["0001-01-01T00:00:00Z", "0999-12-31T00:00:00Z"])
+def test_an_empty_time_cannot_be_told_and_blocks_no_later_check(
+    run: Run, github: FakeGitHub, status: str, time: str
+) -> None:
+    # Programs written in Go send the year 1 when they have no time.
+    conclusion = "success" if status == "completed" else None
+    check = check_run(1, "lint", status=status, conclusion=conclusion)
+    real, check["started_at"] = check["started_at"], time
+    github.set_runs(check)
+    for _ in range(2):
+        code, output, _ = run()
+        assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+        assert _codes(output) == ["EVIDENCE_MALFORMED_RESPONSE"]
+    check["started_at"] = real
+    assert run()[1]["answer"] == ("ready" if status == "completed" else "not ready")
+
+
+@pytest.mark.parametrize("identifier", [None, "500", True])
+def test_a_status_without_a_number_cannot_be_told(
+    run: Run, github: FakeGitHub, identifier: object
+) -> None:
+    nameless = commit_status(500, "other", "success")
+    nameless["id"] = identifier
+    github.statuses.append(nameless)
+    assert _codes(run()[1]) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
+@pytest.mark.parametrize("name", ["statuses", "reviews"])
+@pytest.mark.parametrize("with_next", [False, True])
+def test_a_list_that_names_a_page_without_a_link_to_it_cannot_be_told(
+    run: Run, github: FakeGitHub, name: str, with_next: bool
+) -> None:
+    # The one entry on page 2 is the one that blocks.
+    if name == "statuses":
+        github.statuses = [
+            commit_status(
+                number, f"job {number}", "failure" if number == 1 else "success"
+            )
+            for number in range(101, 0, -1)
+        ]
+    else:
+        github.reviews = [
+            review(
+                number, number, "CHANGES_REQUESTED" if number == 101 else "COMMENTED"
+            )
+            for number in range(1, 102)
+        ]
+    answer = github._answer
+
+    def named(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        following = response.headers.get("Link")
+        if request.url.path.endswith(name) and following is not None:
+            last = following.replace('rel="next"', 'rel="last"')
+            response.headers["Link"] = f"{following}, {last}" if with_next else last
+        return response
+
+    github._answer = named  # type: ignore[method-assign]
+    code, output, _ = run()
+    if with_next:
+        assert (code, output["answer"]) == (0, "not ready")
+    else:
+        assert (code, output["answer"]) == (1, "cannot tell")
+        assert _codes(output) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
+def _with_all_page_links(
+    github: FakeGitHub, change: Callable[[int, dict[str, int]], None]
+) -> None:
+    """Name the pages of the statuses as GitHub does. `change` can spoil one answer."""
+
+    answer = github._answer
+
+    def linked(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        if not request.url.path.endswith("/statuses"):
+            return response
+        page = int(request.url.params.get("page", "1"))
+        last = -(-len(github.statuses) // 100)
+        links = {"prev": page - 1, "next": page + 1, "last": last, "first": 1}
+        if page == 1:
+            del links["prev"], links["first"]
+        if page == last:
+            del links["next"], links["last"]
+        change(page, links)
+        response.headers.pop("Link", None)
+        if links:
+            url = str(request.url).split("&page=")[0]
+            response.headers["Link"] = ", ".join(
+                f'<{url}&page={number}>; rel="{name}"' for name, number in links.items()
+            )
+        return response
+
+    github._answer = linked  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("kept", [(), ("prev", "first")])
+def test_a_page_that_was_named_but_never_read_cannot_be_told(
+    run: Run, github: FakeGitHub, kept: tuple[str, ...]
+) -> None:
+    # Page 1 names page 3 as the last. Page 2 does not lead there, and page 3 blocks.
+    github.statuses = [
+        commit_status(number, f"job {number}", "failure" if number == 1 else "success")
+        for number in range(201, 0, -1)
+    ]
+    damaged = True
+
+    def damage(page: int, links: dict[str, int]) -> None:
+        if damaged and page == 2:
+            for name in links.keys() - set(kept):
+                del links[name]
+
+    _with_all_page_links(github, damage)
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    damaged = False
+    assert _codes(run()[1]) == ["REQUIRED_STATUS_FAILURE"]
+
+
+@pytest.mark.parametrize("length", [1, 100, 101, 200, 201, 350])
+def test_a_list_of_any_length_is_read_to_its_end(
+    run: Run, github: FakeGitHub, length: int
+) -> None:
+    github.statuses = [
+        commit_status(number, f"job {number}", "success")
+        for number in range(length, 0, -1)
+    ]
+    _with_all_page_links(github, lambda page, links: None)
+    code, output, _ = run()
+    assert (code, output["answer"]) == (0, "ready")
+    statuses = output["statuses"]
+    assert isinstance(statuses, list)
+    assert len(statuses) == length
+
+
+def test_a_list_that_gets_shorter_while_it_is_read_gets_a_second_try(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.statuses = [
+        commit_status(number, f"job {number}", "success")
+        for number in range(201, 0, -1)
+    ]
+
+    def shorten(page: int, links: dict[str, int]) -> None:
+        # The one entry of page 3 is gone before page 2 is asked for.
+        if page == 1 and len(github.statuses) == 201:
+            github.statuses.pop()
+
+    _with_all_page_links(github, shorten)
+    code, output, _ = run()
+    assert (code, output["answer"]) == (0, "ready")
+
+
+@pytest.mark.parametrize("name", ["check-suites", "check-runs"])
+def test_a_list_shorter_than_its_own_total_cannot_be_told(
+    run: Run, github: FakeGitHub, name: str
+) -> None:
+    answer = github._answer
+
+    def short(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        if not request.url.path.endswith(name):
+            return response
+        body = response.json()
+        body["total_count"] += 1
+        return httpx.Response(200, json=body, headers=response.headers)
+
+    github._answer = short  # type: ignore[method-assign]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+
+
+def test_a_workflow_that_moves_to_the_next_page_gets_a_second_try(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.suites = [check_suite(500 + index, app_id=254) for index in range(101)]
+    answer = github._answer
+    moved = False
+
+    def moving(request: httpx.Request) -> httpx.Response:
+        nonlocal moved
+        response = answer(request)
+        second_page = "check-suites" in str(request.url) and "page=2" in str(
+            request.url
+        )
+        if second_page and not moved:
+            moved = True
+            body = response.json()
+            body["check_suites"] = [check_suite(500, app_id=254)]
+            return httpx.Response(200, json=body, headers=response.headers)
+        return response
+
+    github._answer = moving  # type: ignore[method-assign]
+    code, output, _ = run()
+    assert moved
+    assert (code, output["answer"]) == (0, "ready")
+    # One complete reading takes 19 requests here, so the first one was given up.
+    assert len(github.requests) > 19
+
+
+@pytest.mark.parametrize("identifier", [None, "500", True])
+def test_a_workflow_entry_without_a_number_cannot_be_told(
+    run: Run, github: FakeGitHub, identifier: object
+) -> None:
+    nameless = check_suite(500, app_id=254)
+    nameless["id"] = identifier
+    github.suites.append(nameless)
+    assert _codes(run()[1]) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
 def test_a_renamed_repository_is_named_as_such(run: Run, github: FakeGitHub) -> None:
     # Seen on encode/starlette, now Kludex/starlette, on 2026-12-26.
     github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
@@ -475,6 +888,103 @@ def test_a_database_without_tables_costs_no_request(
     assert github.requests == []
 
 
+def _wait_until_blocked(engine: Engine, other: Thread) -> None:
+    waiting = sa.text(
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    deadline = time.monotonic() + 20
+    while other.is_alive() and time.monotonic() < deadline:
+        with engine.connect() as connection:
+            if connection.scalar(waiting):
+                return
+        time.sleep(0.02)
+
+
+@pytest.mark.parametrize("earlier", [0, 1])
+def test_two_checks_at_the_same_moment_both_keep_their_answer(
+    run: Run, github: FakeGitHub, postgres_engine: Engine, earlier: int
+) -> None:
+    # Without an earlier check, both want to save the same rules for the first time.
+    for _ in range(earlier):
+        assert run()[0] == 0
+    codes: list[int] = []
+    command = ["check-public-pr", "--owner", "example", "--repo", "project"]
+    threads = [
+        Thread(target=lambda: codes.append(cli.main([*command, "--pull", "7"])))
+        for _ in range(2)
+    ]
+    about_to_commit, go_on = Event(), Event()
+
+    def before_commit(_: Connection) -> None:
+        if current_thread() is threads[0]:
+            about_to_commit.set()
+            go_on.wait(40)
+
+    sa.event.listen(Engine, "commit", before_commit)
+    try:
+        threads[0].start()
+        assert about_to_commit.wait(20)
+        threads[1].start()
+        _wait_until_blocked(postgres_engine, threads[1])
+    finally:
+        go_on.set()
+        for thread in threads:
+            if thread.ident is not None:
+                thread.join(40)
+        sa.event.remove(Engine, "commit", before_commit)
+    with postgres_engine.connect() as connection:
+        saved = connection.scalar(
+            sa.select(sa.func.count())
+            .select_from(preparedness_assessment)
+            .where(preparedness_assessment.c.repository_id == github.link_repository_id)
+        )
+    assert (codes, saved) == ([0, 0], earlier + 2)
+
+
+def test_two_checks_that_save_the_same_rules_in_a_tie_both_keep_their_answer(
+    run: Run, github: FakeGitHub
+) -> None:
+    # Both wait right before they save, so neither can see the other one's rules. Who
+    # comes first is luck: a wrong version lost about six of ten ties.
+    command = ["check-public-pr", "--owner", "example", "--repo", "project"]
+    both = Barrier(2)
+
+    def before(_: Connection, __: object, statement: str, *___: object) -> None:
+        if statement.startswith("INSERT INTO preparedness_profile"):
+            both.wait(20)
+
+    codes: list[int] = []
+    sa.event.listen(Engine, "before_cursor_execute", before)
+    try:
+        for _ in range(12):
+            repository_id = next(REPOSITORY_IDS)
+            github.pull["base"]["repo"]["id"] = repository_id  # type: ignore[index]
+            with ThreadPoolExecutor(2) as pool:
+                codes += pool.map(cli.main, [[*command, "--pull", "7"]] * 2)
+    finally:
+        sa.event.remove(Engine, "before_cursor_execute", before)
+    assert codes == [0] * 24
+
+
+@pytest.mark.parametrize("position", [0, 1])
+@pytest.mark.parametrize("name", [".", ".."])
+def test_a_name_that_is_only_a_path_step_is_a_wrong_argument(
+    run: Run,
+    github: FakeGitHub,
+    capsys: pytest.CaptureFixture[str],
+    position: int,
+    name: str,
+) -> None:
+    names = ["example", "project"]
+    names[position] = name
+    code = cli.main(
+        ["check-public-pr", "--owner", names[0], "--repo", names[1], "--pull", "7"]
+    )
+    assert json.loads(capsys.readouterr().out) == {"outcome": "INVALID_REQUEST"}
+    assert (code, github.requests) == (2, [])
+
+
 def test_every_reason_has_a_plain_meaning() -> None:
     assert set(REASON_MEANINGS) == set(PreparednessReasonCode)
 
@@ -517,9 +1027,80 @@ def test_a_malformed_token_is_a_failure_without_an_answer(
     assert "two words" not in error
 
 
-def test_a_report_that_cannot_be_written_is_a_failure(run: Run, tmp_path: Path) -> None:
+def test_a_report_that_cannot_be_written_costs_no_request(
+    run: Run, github: FakeGitHub, tmp_path: Path
+) -> None:
     code, output, error = run("--report", str(tmp_path / "missing" / "report.md"))
-    assert (code, output["saved"]) == (1, True)
+    assert (code, output) == (1, {"outcome": "INVALID_REQUEST"})
+    assert "report" in error
+    assert github.requests == []
+
+
+def test_a_check_that_is_stopped_by_hand_says_so_in_its_report(
+    run: Run, github: FakeGitHub, tmp_path: Path
+) -> None:
+    def stop(_: httpx.Request) -> httpx.Response:
+        raise KeyboardInterrupt
+
+    github._answer = stop  # type: ignore[method-assign, assignment]
+    report = tmp_path / "report.md"
+    with pytest.raises(KeyboardInterrupt):
+        run("--report", str(report))
+    assert report.read_text("utf-8").startswith("## Pull request 7: no answer\n")
+
+
+def test_a_failed_check_says_so_in_its_report(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(
+        "GITHUB_STEWARD_DATABASE_URL", "postgresql+psycopg://x@127.0.0.1:1/none"
+    )
+    new, full = tmp_path / "new.md", tmp_path / "full.md"
+    full.write_text("before\n", encoding="utf-8")
+    for report in (new, full):
+        code, output, _ = run("--report", str(report))
+        assert (code, output) == (1, {"outcome": "PERSISTENCE_FAILURE"})
+    shown = new.read_text(encoding="utf-8")
+    assert shown.startswith("## Pull request 7: no answer\n")
+    assert full.read_text(encoding="utf-8") == "before\n" + shown
+
+
+def test_trying_the_report_file_first_keeps_what_is_in_it(
+    run: Run, tmp_path: Path
+) -> None:
+    report = tmp_path / "report.md"
+    report.write_text("before\n", encoding="utf-8")
+    assert run("--report", str(report))[0] == 0
+    lines = report.read_text(encoding="utf-8").splitlines()
+    assert lines[:2] == ["before", "## Pull request 7: ready"]
+
+
+def test_a_report_can_go_to_a_waiting_reader(run: Run, tmp_path: Path) -> None:
+    # A pipe ends for its reader at the first close, so it may be opened only once.
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    with ThreadPoolExecutor(1) as other:
+        read = other.submit(pipe.read_text, encoding="utf-8")
+        opened: list[object] = []
+        real_open = open
+
+        def counted(path: object, *rest: Any, **named: Any) -> Any:
+            opened.append(path)
+            if opened.count(str(pipe)) > 1:
+                raise OSError("opened twice")
+            return real_open(path, *rest, **named)  # type: ignore[call-overload]
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr("builtins.open", counted)
+            code, output, _ = run("--report", str(pipe))
+        assert (code, output["answer"]) == (0, "ready")
+        assert "## Pull request 7: ready" in read.result(timeout=10)
+
+
+def test_a_report_that_fails_at_the_end_is_a_failure(run: Run) -> None:
+    # A full disk is noticed only while writing. The answer is saved and shown.
+    code, output, error = run("--report", "/dev/full")
+    assert (code, output["answer"], output["saved"]) == (1, "ready", True)
     assert "report" in error
 
 

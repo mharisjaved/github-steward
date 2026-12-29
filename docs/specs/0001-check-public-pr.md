@@ -1,6 +1,6 @@
 # 0001: Check a public pull request
 
-Status: Built, not released. Written on 2026-12-26, together with the code and not before
+Status: Released in 0.1.0. Written on 2026-12-26, together with the code and not before
 it. Later specs come first.
 
 ## Why
@@ -22,6 +22,9 @@ the commit that was judged, and whether it was saved.
 2. All facts are read twice. If the readings differ, everything is read once more from the
    start. If they still differ, the answer is `cannot tell`. A pull request with more than
    3,000 files or 250 commits gets `cannot tell` after one request: GitHub lists no more.
+   A list counts only when all of it was read. If GitHub names a later page that was not
+   read, or lists one entry twice, a part may be missing: `cannot tell`. A time before
+   1970 is no real time: `cannot tell`.
 3. Doubt wins over a blocker: if any fact is doubtful, the answer is `cannot tell`, even
    when a check has failed. So a draft without any checks also gets `cannot tell`.
 4. Blockers are: closed, draft, changes requested on the current commit, or a check or
@@ -40,15 +43,28 @@ the commit that was judged, and whether it was saved.
    many stay on every commit forever.
    If nothing is named and nothing reported, the answer is `cannot tell`: no failure is
    not the same as a pass.
-6. A dismissed review no longer counts for its reviewer.
+6. A dismissed review no longer counts for its reviewer. When a reviewer's last review was
+   dismissed, that reviewer no longer counts at all, also when an older request for changes
+   was never dismissed. GitHub does the same: in 12 public pull requests looked at on
+   2026-12-29 it left such a reviewer out every time.
 7. An answer is saved together with the facts and rules it came from. A failed reading is
    not saved.
+   Only facts that are certainly newer take the place of saved ones; if the order is not
+   clear, the answer is `cannot tell`. A waiting check that starts and gets its real start
+   time from GitHub is newer.
+   With a token, GitHub also shows the review that its owner has not sent yet. It does not
+   count, and starting, changing or deleting it does not change the answer. Once sent, it
+   counts like any other. Checks that run at the same moment each keep their answer.
 8. Exit code 0 means an answer was reached and saved, 2 means wrong arguments, and 1 is any
-   other failure. The same requirement given twice counts once.
+   other failure. The same requirement given twice counts once. `.` and `..` are not names
+   of an owner or a repository, so they are wrong arguments.
 9. When a request limit of GitHub is reached, the output says when to try again: after the
-   wait that GitHub names, or when the hourly limit starts anew.
-10. The database and its tables are looked at before the first GitHub request, so a wrong
-    setting does not use up requests.
+   wait that GitHub names, or when the hourly limit starts anew. If both are reached, the
+   later time counts. If GitHub only says that its short limit is reached, no time is told.
+   The wait is also told when the rest of that answer is damaged or cut off.
+10. The database, its tables and the report file are tried before the first GitHub request,
+    so a wrong setting does not use up requests. If the check stops without an
+    answer, also by hand, the report says so.
 
 ## Not included
 
@@ -78,7 +94,7 @@ On 2026-12-26, compared by hand with what GitHub shows for the same pull request
 | The same way, after rule 5 was changed | `cli/cli` 15453, where nothing had reported | `cannot tell`; it was `ready` before |
 | The same way, after the last fixes | 19, each from another project, the two renamed ones under their new names | 8 `ready`, 10 `not ready`, 1 `cannot tell` (nothing had reported); all agree with GitHub's own summary |
 | Found on the way | `Kludex/starlette` 3842 | `cannot tell`, wrongly: a passed check ended one second before it started. In about 70 pull requests, 5 had such a check that was not skipped, always by exactly one second. Now accepted up to one second |
-| The version before and after the change for workflows without checks | 8 open ones, each from another project | 4 answers changed, listed in [the finding](../findings/0001-first-self-check.md); the other 4 stayed the same |
+| The version before and after the change for workflows without checks | 8 open ones, each from another project | 4 answers changed, listed in [the finding](../findings.md); the other 4 stayed the same |
 
 ## Known gaps
 

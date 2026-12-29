@@ -27,7 +27,8 @@ COHERENT_ATTEMPTS: Final = 2
 GITHUB_PROVIDER: Final = "github"
 GITHUB_REFRESH_WORK_TYPE: Final = "REFRESH_GITHUB_PULL_REQUEST"
 GITHUB_WORK_IDENTITY_NAMESPACE: Final = UUID("15200e7d-6747-5b89-bf26-870ce9894353")
-_NAME: Final = re.compile(r"^[A-Za-z0-9_.-]+$")
+# "." and ".." would be steps in the address of a request, not names.
+_NAME: Final = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_.-]+$")
 _SHA: Final = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -1238,6 +1239,13 @@ def _compare_checks(
             after_key = _generation_key(candidate_check)
             if before_key is None or after_key is None:
                 relations.append(_FacetOrder.INCOMPARABLE)
+            elif previous_check.check_run_id not in candidate_by_id and all(
+                item.check_run_id in current_by_id
+                for item in candidate_values
+                if item.required_identity == identity
+            ):
+                # The newest check is gone, and no new one took its place.
+                relations.append(_FacetOrder.REGRESS)
             elif after_key > before_key:
                 relations.append(_FacetOrder.ADVANCE)
             else:
@@ -1257,7 +1265,13 @@ def _compare_same_check_run(
     before_rank = _CHECK_LIFECYCLE[before.status]
     after_rank = _CHECK_LIFECYCLE[after.status]
     if before.started_at is not None and after.started_at is not None:
-        if before.started_at != after.started_at:
+        # A waiting check has a provisional time. GitHub writes the real one when it
+        # starts. No other change of the start shows which look is the newer one.
+        if before.started_at != after.started_at and not (
+            before.status == "queued"
+            and after_rank > before_rank
+            and after.started_at > before.started_at
+        ):
             return _FacetOrder.INCOMPARABLE
     elif before.started_at is None and after.started_at is not None:
         if after_rank <= before_rank:
@@ -1301,6 +1315,10 @@ def _compare_reviews(
     current_values: Sequence[NormalizedReview],
     candidate_values: Sequence[NormalizedReview],
 ) -> _FacetOrder:
+    # GitHub shows an unsent review only to its writer. It is no opinion yet and can be
+    # changed or deleted without a trace, so it says nothing about which look is newer.
+    current_values = [item for item in current_values if item.state != "PENDING"]
+    candidate_values = [item for item in candidate_values if item.state != "PENDING"]
     if not _review_history_is_orderable(
         current_values
     ) or not _review_history_is_orderable(candidate_values):

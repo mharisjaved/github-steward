@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import cast
 
 import pytest
@@ -241,6 +242,17 @@ def test_stable_acquisition_exact_paths_and_durable_mapping() -> None:
     completeness = cast(dict[str, object], snapshot["completeness"])
     assert cast(dict[str, int], completeness["counts"])["check_suites"] == 0
     assert result.as_mapping()["completeness"] == "COMPLETE"
+
+
+def test_a_page_of_reviews_that_was_named_but_not_read_stops_the_intake() -> None:
+    responses = _responses()
+    path = _paths()["reviews"]
+    responses[path] = [replace(responses[path][0], last_page=2)]
+    receipt = FakeReceipt()
+    with pytest.raises(AcquisitionError) as raised:
+        _service(FakeGitHub(responses), receipt).acquire(TARGET)
+    assert raised.value.outcome is AcquisitionOutcome.INCOMPLETE_ACQUISITION
+    assert receipt.calls == []
 
 
 def test_pagination_follows_only_next_link() -> None:

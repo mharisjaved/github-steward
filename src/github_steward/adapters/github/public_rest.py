@@ -452,15 +452,18 @@ def _next_link(
     value: str | None,
     origin: _CanonicalEndpoint,
     repository_id: int | None = None,
-) -> _CanonicalEndpoint | None:
+) -> tuple[_CanonicalEndpoint | None, int]:
+    """Give the next page, and the highest page that the header names."""
+
     if value is None:
-        return None
+        return None, 0
     if origin.kind is _EndpointKind.CHECK_SUITES and not origin.paginatable:
         # Without a page size only total_count is read, so no page is missing.
-        return None
+        return None, 0
     if not origin.paginatable:
         _reject_policy("non-paginatable endpoint returned a Link header")
     matches: list[_CanonicalEndpoint] = []
+    last_page = 0
     for part in value.split(","):
         sections = [item.strip() for item in part.split(";")]
         if (
@@ -489,6 +492,7 @@ def _next_link(
         )
         if endpoint.pagination_identity != origin.pagination_identity:
             _reject_policy("pagination link changed immutable endpoint identity")
+        last_page = max(last_page, endpoint.page)
         if "next" in relations:
             if relations != ("next",):
                 _reject_policy("pagination next relation was ambiguous")
@@ -501,7 +505,9 @@ def _next_link(
             matches.append(endpoint)
     if len(matches) > 1:
         _reject_policy("multiple next pagination links")
-    return matches[0] if matches else None
+    if last_page > origin.page and not matches:
+        _reject_policy("pagination named a later page without a next link")
+    return (matches[0] if matches else None), last_page
 
 
 def _validate_final_request(request: httpx.Request, token: str | None) -> None:
@@ -620,8 +626,16 @@ class PublicGitHubRestClient:
                     follow_redirects=False,
                 )
                 try:
-                    raw = self._bounded_body(response.iter_bytes())
-                    classification = self._classification(response)
+                    try:
+                        raw = self._bounded_body(response.iter_bytes())
+                    except (httpx.DecodingError, httpx.TransportError):
+                        limited = AcquisitionOutcome.RATE_LIMITED.value
+                        if self._classification(response, b"") == limited:
+                            # Only the body is damaged. The headers still name the wait.
+                            self._record(endpoint, limited, None, None)
+                            self._raise_status(response, limited)
+                        raise
+                    classification = self._classification(response, raw)
                     if (
                         response.status_code >= 500
                         and attempt + 1 < self._maximum_attempts
@@ -633,7 +647,7 @@ class PublicGitHubRestClient:
                         self._raise_status(response, classification)
                     try:
                         parsed = parse_strict_json(raw)
-                        next_endpoint = _next_link(
+                        next_endpoint, last_page = _next_link(
                             response.headers.get("Link"),
                             endpoint,
                             self._repository_ids.get(
@@ -655,6 +669,7 @@ class PublicGitHubRestClient:
                         ),
                         path=endpoint.raw_target.decode("ascii"),
                         response_bytes=len(raw),
+                        last_page=last_page,
                     )
                 finally:
                     response.close()
@@ -663,6 +678,12 @@ class PublicGitHubRestClient:
                 self._record(endpoint, AcquisitionOutcome.TIMEOUT.value, None, None)
                 if attempt + 1 == self._maximum_attempts:
                     break
+            except httpx.DecodingError as exc:
+                outcome = AcquisitionOutcome.MALFORMED_RESPONSE
+                self._record(endpoint, outcome.value, None, None)
+                raise AcquisitionError(
+                    outcome, "GitHub's answer could not be unpacked"
+                ) from exc
             except httpx.TransportError as exc:
                 self._record(
                     endpoint,
@@ -757,11 +778,13 @@ class PublicGitHubRestClient:
         )
 
     @staticmethod
-    def _classification(response: httpx.Response) -> str:
+    def _classification(response: httpx.Response, raw: bytes) -> str:
         status = response.status_code
         if status == 403 and (
             response.headers.get("X-RateLimit-Remaining") == "0"
             or response.headers.get("Retry-After") is not None
+            # GitHub's short limit can come without any header that names it.
+            or b"secondary rate limit" in raw.lower()
         ):
             return AcquisitionOutcome.RATE_LIMITED.value
         if status == 429:

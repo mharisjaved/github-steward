@@ -1,6 +1,6 @@
 # 0003: Run by itself on GitHub
 
-Status: Built and tried on GitHub, not released. The owner chose this route on 2026-12-26: free, and
+Status: Released in 0.1.0, tried on GitHub. The owner chose this route on 2026-12-26: free, and
 still read-only.
 
 ## Why

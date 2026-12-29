@@ -754,6 +754,7 @@ def test_profile_and_assessment_are_immutable_and_explicitly_linked(
         assert unit.profiles.get_successor(profile_id=profile_id, version=1) is None
         unit.profiles.insert(root)
         assert unit.profiles.get(profile_id=profile_id, version=1) == root
+        unit.profiles.insert(root)  # Equal rules can be saved by two checks.
         unit.profiles.insert(successor)
         assert (
             unit.profiles.get_successor(profile_id=profile_id, version=1) == successor
@@ -867,6 +868,32 @@ def test_profile_and_assessment_are_immutable_and_explicitly_linked(
             )
             == "pull_request"
         )
+
+
+def test_different_rules_under_a_saved_identity_are_refused(
+    postgres_engine: Engine,
+) -> None:
+    profile_id = PreparednessProfileId("00000000-0000-0000-0000-000000000081")
+    first = PreparednessProfileRecord(
+        profile_id=profile_id,
+        version=1,
+        repository_id=5182,
+        effective_from=NOW,
+        predecessor_profile_id=None,
+        predecessor_profile_version=None,
+        predecessor_digest=None,
+        payload={"rules": "first"},
+        digest=Digest("a" * 64),
+    )
+    other = replace(first, payload={"rules": "other"}, digest=Digest("b" * 64))
+    with factory(postgres_engine)() as unit:
+        unit.profiles.insert(first)
+        unit.commit()
+    with factory(postgres_engine)() as unit, pytest.raises(sa.exc.IntegrityError):
+        unit.profiles.insert(other)
+    with factory(postgres_engine)() as unit:
+        assert unit.profiles.get(profile_id=profile_id, version=1) == first
+        unit.rollback()
 
 
 def test_profile_successor_validation_fails_closed(

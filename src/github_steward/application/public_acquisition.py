@@ -252,6 +252,7 @@ class PublicPullRequestAcquisitionService:
         items: list[object] = []
         provenance: list[Mapping[str, str]] = []
         seen: set[str] = set()
+        last_page = 0
         current: str | None = path
         while current is not None:
             if current in seen or len(provenance) >= MAX_PAGES:
@@ -263,7 +264,10 @@ class PublicPullRequestAcquisitionService:
             provenance.append(_provenance(name, response))
             if maximum is not None and len(items) > maximum:
                 _unsupported(name, maximum)
+            last_page = max(last_page, response.last_page)
             current = response.next_url
+        if last_page > len(provenance):
+            _incomplete(f"a page of {name} that GitHub named was not read")
         return items, provenance
 
     def _check_suite_count(self, path: str) -> tuple[int, Mapping[str, str]]:

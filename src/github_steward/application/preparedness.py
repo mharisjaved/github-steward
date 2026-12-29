@@ -810,9 +810,12 @@ def _github_timestamp(value: object, label: str) -> datetime:
     text = _text(value, label)
     for pattern in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S.%fZ"):
         try:
-            return datetime.strptime(text, pattern).replace(tzinfo=UTC)
+            parsed = datetime.strptime(text, pattern).replace(tzinfo=UTC)
         except ValueError:
-            pass
+            continue
+        # Some programs send the year 1 when they have no time.
+        if parsed.year >= 1970:
+            return parsed
     raise EvidenceNormalizationError(f"{label} was not a GitHub UTC timestamp")
 
 

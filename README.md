@@ -10,11 +10,37 @@ person to review? The answer is always one of three:
 | `cannot tell` | The facts could not be read reliably, or no check has reported. It never guesses. |
 
 It only reads. It never comments, approves, merges or changes anything on GitHub.
+`ready` means ready to be looked at. It does not mean correct, safe, or fit to merge.
+
+## Where it is going
+
+The goal is **a trusted gate before `main`**: AI agents look for hidden faults, plain code proves
+them, and a person decides.
+
+| Part | State |
+| --- | --- |
+| Check a public pull request with one command ([spec](docs/specs/0001-check-public-pr.md)) | In version 0.1.0 |
+| Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | In version 0.1.0 |
+| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Done once by hand, for version 0.1.0: one prompt searches, plain code proves, the owner decides. The prompt finds about half: 11 of 22 known faults |
+| Explain an answer in plain language with an LLM (Release 2, [spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
+
+A first trial of the idea found a wrong `ready` in Steward itself. [How that went](docs/findings.md).
+
+[Version 0.1.0](docs/releases/0.1.0.md): what was checked before it, and how many known faults are open.
 
 ## Try it
 
 You need [uv](https://docs.astral.sh/uv/) and Docker. Docker Desktop needs its host
 networking setting on.
+
+Each version has a tag. This gets exactly version 0.1.0:
+
+```bash
+git clone --branch v0.1.0 https://github.com/mharisjaved/github-steward.git
+cd github-steward
+```
+
+Without `--branch v0.1.0` you get the newest state of `main`. Then:
 
 ```bash
 uv sync --frozen
@@ -72,11 +98,11 @@ jobs:
 ```
 
 It can only read. It never downloads or runs code from the pull request. To pin it, replace
-`main` with a commit id. What it does exactly, and what it misses, is in
+`main` with a version such as `v0.1.0`, or with a commit id, which nobody can move. What it does exactly, and what it misses, is in
 [the spec](docs/specs/0003-run-by-itself.md).
 
-More depth: [documentation](docs/README.md), with the
-[architecture](docs/architecture.md) and the [reasons behind it](docs/decisions/README.md).
+More depth: the [architecture](docs/architecture.md), the
+[reasons behind it](docs/decisions/README.md) and the [security position](docs/security.md).
 
 ## How it works
 
@@ -126,11 +152,8 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lin
 The tests make and drop their own databases. They use made-up data and never contact
 GitHub. The same checks run on GitHub for `main`, `dev` and every pull request.
 
-Work happens on a branch, is merged into `dev`, and reaches `main` as a release. The steps
-are in the [process](docs/process.md).
-
-The `.afef` folder holds the design records of the first eight steps. They are kept as
-history and may describe earlier states.
+Work happens on a branch, is merged into `dev`, and reaches `main` only when the owner says so.
+A feature starts with a [spec](docs/specs/README.md).
 
 ## Licence
 

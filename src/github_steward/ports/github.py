@@ -27,6 +27,8 @@ class GitHubResponse:
     next_url: str | None
     path: str
     response_bytes: int = 0
+    # The highest page that this answer names, 0 if it names none.
+    last_page: int = 0
 
 
 @dataclass(frozen=True, slots=True)
