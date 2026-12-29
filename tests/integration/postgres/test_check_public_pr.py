@@ -378,6 +378,48 @@ def test_two_opinions_in_one_second_without_an_objection_are_clear(
     assert run()[1]["answer"] == "ready"
 
 
+def test_a_sent_comment_without_a_commit_does_not_block(
+    run: Run, github: FakeGitHub
+) -> None:
+    # Seen on GitHub: 19 of the 149 reviews of one pull request name no commit.
+    comment = review(5, 8, "COMMENTED")
+    github.reviews = [comment | {"commit_id": None}, review(6, 9, "APPROVED")]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    github.reviews.append(review(7, 9, "CHANGES_REQUESTED", minute=1))
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+    # An older look, from before the objection, must not take its place.
+    del github.reviews[-1]
+    assert run()[1]["answer"] == "cannot tell"
+
+
+def test_a_comment_that_loses_its_commit_does_not_block_a_later_check(
+    run: Run, github: FakeGitHub
+) -> None:
+    comment = review(5, 8, "COMMENTED")
+    github.reviews = [comment]
+    assert run()[1]["answer"] == "ready"
+    comment["commit_id"] = None
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    github.reviews.append(review(6, 9, "CHANGES_REQUESTED", minute=1))
+    assert run()[1]["answer"] == "not ready"
+
+
+@pytest.mark.parametrize("state", ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"])
+@pytest.mark.parametrize("seen_before", [False, True])
+def test_any_other_review_without_a_commit_cannot_be_told(
+    run: Run, github: FakeGitHub, state: str, seen_before: bool
+) -> None:
+    other = review(5, 8, state)
+    github.reviews = [other]
+    if seen_before:
+        run()
+    other["commit_id"] = None
+    assert "REVIEW_AMBIGUITY" in _codes(run()[1])
+
+
 def _with_an_unsent_review(
     github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, object]:

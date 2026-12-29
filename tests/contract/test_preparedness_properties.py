@@ -1104,6 +1104,15 @@ def test_another_result_does_not_replace_a_finished_check_with_an_empty_time() -
     assert compare_source_order(failed, passed) is SourceOrderRelation.INCOMPARABLE
 
 
+def test_a_comment_without_commit_and_time_cannot_be_ordered() -> None:
+    timeless = _view(
+        reviews=(_review(1, "COMMENTED", commit_id=None, submitted_at=None),)
+    )
+    later = _view(reviews=(_review(2, "COMMENTED"),))
+    assert compare_source_order(timeless, later) is SourceOrderRelation.INCOMPARABLE
+    assert compare_source_order(later, timeless) is SourceOrderRelation.INCOMPARABLE
+
+
 def test_review_facet_history_progression_regression_and_ambiguity() -> None:
     first = _review(1, "CHANGES_REQUESTED")
     current = _view(reviews=(first,))

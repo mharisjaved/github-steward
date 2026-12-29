@@ -991,7 +991,10 @@ def reduce_current_head_reviews(
     current = [
         review for review in normalize_reviews(reviews) if review.commit_id == head_sha
     ]
-    if any(review.commit_id is None for review in normalize_reviews(reviews)):
+    if any(
+        review.commit_id is None and review.state != "COMMENTED"
+        for review in normalize_reviews(reviews)
+    ):
         raise EvidenceNormalizationError(
             "review without commit_id could hide a blocker"
         )
@@ -1340,7 +1343,12 @@ def _compare_reviews(
     current = {item.review_id: item for item in current_values}
     candidate = {item.review_id: item for item in candidate_values}
     common = set(current) & set(candidate)
-    changed = [item for item in common if current[item] != candidate[item]]
+    changed = [
+        item
+        for item in common
+        if _without_comment_commit(current[item])
+        != _without_comment_commit(candidate[item])
+    ]
     if any(not _became_dismissed(current[item], candidate[item]) for item in changed):
         return _FacetOrder.INCOMPARABLE
     disappeared = set(current) - set(candidate)
@@ -1362,6 +1370,12 @@ def _compare_reviews(
     return _FacetOrder.ADVANCE
 
 
+def _without_comment_commit(review: NormalizedReview) -> NormalizedReview:
+    """A comment never counts, and GitHub does not always name its commit."""
+
+    return replace(review, commit_id=None) if review.state == "COMMENTED" else review
+
+
 def _became_dismissed(before: NormalizedReview, after: NormalizedReview) -> bool:
     """A review can be dismissed in place, but never restored."""
 
@@ -1375,9 +1389,13 @@ def _became_dismissed(before: NormalizedReview, after: NormalizedReview) -> bool
 def _review_history_is_orderable(values: Sequence[NormalizedReview]) -> bool:
     try:
         normalized = normalize_reviews(values)
-        if any(item.commit_id is None for item in normalized):
+        if any(
+            item.commit_id is None
+            and (item.state != "COMMENTED" or item.submitted_at is None)
+            for item in normalized
+        ):
             return False
-        for head_sha in {cast(str, item.commit_id) for item in normalized}:
+        for head_sha in {item.commit_id for item in normalized if item.commit_id}:
             reduce_current_head_reviews(normalized, head_sha)
     except EvidenceNormalizationError:
         return False
