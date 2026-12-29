@@ -211,6 +211,27 @@ def test_a_check_that_finishes_later_turns_the_answer_to_ready(
     assert (output["answer"], output["reasons"]) == ("ready", [])
 
 
+@pytest.mark.parametrize("status", ["queued", "waiting"])
+@pytest.mark.parametrize("started_at", ["2026-12-26T10:00:00Z", "2026-12-26T10:00:30Z"])
+def test_a_check_seen_waiting_does_not_block_its_commit(
+    run: Run, github: FakeGitHub, status: str, started_at: str
+) -> None:
+    github.set_runs(check_run(1, "lint", status=status, conclusion=None))
+    assert _codes(run()[1]) == ["REQUIRED_CHECK_PENDING"]
+    # GitHub writes a new start time when the check really starts: seven of seven that
+    # were watched on 2026-12-29.
+    passed = check_run(1, "lint")
+    passed["started_at"] = started_at
+    github.set_runs(passed)
+    _, output, _ = run()
+    assert (output["answer"], output["reasons"]) == ("ready", [])
+    # An older look, with the check still waiting, cannot take the place of this one.
+    github.set_runs(check_run(1, "lint", status=status, conclusion=None))
+    assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
+    github.set_runs(passed)
+    assert run()[1]["answer"] == "ready"
+
+
 def test_a_workflow_that_gets_its_approval_turns_the_answer_to_ready(
     run: Run, github: FakeGitHub
 ) -> None:

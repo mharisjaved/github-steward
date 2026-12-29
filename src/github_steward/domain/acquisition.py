@@ -1238,6 +1238,12 @@ def _compare_checks(
             after_key = _generation_key(candidate_check)
             if before_key is None or after_key is None:
                 relations.append(_FacetOrder.INCOMPARABLE)
+            elif (
+                previous_check.check_run_id not in candidate_by_id
+                and candidate_check.check_run_id in current_by_id
+            ):
+                # The newest check is gone, and an older one took its place.
+                relations.append(_FacetOrder.REGRESS)
             elif after_key > before_key:
                 relations.append(_FacetOrder.ADVANCE)
             else:
@@ -1257,7 +1263,13 @@ def _compare_same_check_run(
     before_rank = _CHECK_LIFECYCLE[before.status]
     after_rank = _CHECK_LIFECYCLE[after.status]
     if before.started_at is not None and after.started_at is not None:
-        if before.started_at != after.started_at:
+        # A waiting check has a provisional time. GitHub writes the real one when it
+        # starts. No other change of the start shows which look is the newer one.
+        if before.started_at != after.started_at and not (
+            before.status == "queued"
+            and after_rank > before_rank
+            and after.started_at > before.started_at
+        ):
             return _FacetOrder.INCOMPARABLE
     elif before.started_at is None and after.started_at is not None:
         if after_rank <= before_rank:
