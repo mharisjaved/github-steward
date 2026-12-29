@@ -46,6 +46,9 @@ the commit that was judged, and whether it was saved.
 8. Exit code 0 means an answer was reached and saved, 2 means wrong arguments, and 1 is any
    other failure. The same requirement given twice counts once.
 9. When a request limit of GitHub is reached, the output says when to try again: after the
+   Only facts that are certainly newer take the place of saved ones; if the order is not
+   clear, the answer is `cannot tell`. A waiting check that starts and gets its real start
+   time from GitHub is newer.
    wait that GitHub names, or when the hourly limit starts anew.
 10. The database and its tables are looked at before the first GitHub request, so a wrong
     setting does not use up requests.
