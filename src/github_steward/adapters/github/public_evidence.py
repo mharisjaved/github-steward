@@ -23,10 +23,11 @@ from github_steward.ports.github import (
     RecordedGitHubResponse,
 )
 
+# The path of each list, and what tells its entries apart.
 _PULL_LISTS = {
-    EvidenceFacet.FILES: "files",
-    EvidenceFacet.COMMITS: "commits",
-    EvidenceFacet.REVIEWS: "reviews",
+    EvidenceFacet.FILES: ("files", ("filename", "status", "sha")),
+    EvidenceFacet.COMMITS: ("commits", ("sha",)),
+    EvidenceFacet.REVIEWS: ("reviews", ("id",)),
 }
 
 
@@ -64,10 +65,22 @@ class PublicGitHubEvidenceAdapter:
     ) -> RecordedFacet:
         commit = f"/repos/{target.full_name}/commits/{head_sha}"
         if facet in _PULL_LISTS:
+            name, keys = _PULL_LISTS[facet]
             values, raw = self._pages(
-                f"{_pull(target)}/{_PULL_LISTS[facet]}?per_page=100",
+                f"{_pull(target)}/{name}?per_page=100",
                 lambda value: _array(value, facet.value),
             )
+            # The same entry on two pages would hide that another one is missing.
+            entries = [
+                repr([item.get(key) for key in keys])
+                for item in values
+                if isinstance(item, Mapping)
+            ]
+            if len(set(entries)) != len(entries):
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE,
+                    f"an entry of {name} was listed twice",
+                )
             if facet is EvidenceFacet.FILES:
                 values = file_items(values)
             return RecordedFacet(values, raw)
@@ -145,12 +158,20 @@ class PublicGitHubEvidenceAdapter:
     ) -> tuple[list[object], tuple[RecordedGitHubResponse, ...]]:
         values: list[object] = []
         raw: list[RecordedGitHubResponse] = []
+        last_page = 0
         current: str | None = path
         while current is not None:
             response = self._client.get(current)
             values.extend(items(response.value))
             raw.append(_recorded(response))
+            last_page = max(last_page, response.last_page)
             current = response.next_url
+        if last_page > len(raw):
+            # The list got shorter meanwhile, or a page is missing.
+            raise AcquisitionError(
+                AcquisitionOutcome.CONCURRENT_CHANGE,
+                "a page that GitHub named was not read",
+            )
         return values, tuple(raw)
 
 

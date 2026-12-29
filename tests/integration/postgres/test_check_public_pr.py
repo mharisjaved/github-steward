@@ -453,7 +453,8 @@ def test_a_commit_that_arrives_during_reading_gets_a_second_try(
     def arriving(request: httpx.Request) -> httpx.Response:
         # The first look still counts one item, the first list already holds two.
         if len(github.requests) <= 7 and request.url.path.endswith(f"/7{path}"):
-            items.append(items[0])
+            assert isinstance(items[0], dict)
+            items.append({**items[0], "sha": "c" * 40, "filename": "src/new.py"})
             response = answer(request)
             items.pop()
             return response
@@ -582,6 +583,65 @@ def test_a_status_that_moves_to_the_next_page_gets_a_second_try(
     assert (code, output["answer"]) == (0, "ready")
 
 
+@pytest.mark.parametrize("name", ["files", "commits", "reviews"])
+def test_a_list_with_one_entry_twice_and_one_missing_cannot_be_told(
+    run: Run, github: FakeGitHub, name: str
+) -> None:
+    # The length fits, so the repeated entry is the only sign that one is missing.
+    if name == "files":
+        github.set_files(101)
+        entries = github.files
+    elif name == "commits":
+        entries = github.commits
+        entries[:0] = [
+            {"sha": f"{number:040x}", "commit": {"message": "x"}}
+            for number in range(100)
+        ]
+        github.pull["commits"] = 101
+    else:
+        entries = github.reviews
+        entries += [review(number, number, "COMMENTED") for number in range(1, 101)]
+        entries.append(review(101, 101, "CHANGES_REQUESTED", minute=5))
+    lost, entries[100] = entries[100], entries[99]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    entries[100] = lost
+    blocked = ["CURRENT_HEAD_CHANGES_REQUESTED"] if name == "reviews" else []
+    assert _codes(run()[1]) == blocked
+
+
+@pytest.mark.parametrize("status", ["removed", "added"])
+def test_two_files_shown_under_one_name_are_not_a_repeated_entry(
+    run: Run, github: FakeGitHub, status: str
+) -> None:
+    # Removed and added again, or two names with signs that cannot be shown.
+    github.set_files(2)
+    first, second = github.files
+    assert isinstance(first, dict) and isinstance(second, dict)
+    second["filename"] = first["filename"]
+    first["status"], second["status"] = status, "added"
+    assert run()[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize("status", ["queued", "completed"])
+@pytest.mark.parametrize("time", ["0001-01-01T00:00:00Z", "0999-12-31T00:00:00Z"])
+def test_an_empty_time_cannot_be_told_and_blocks_no_later_check(
+    run: Run, github: FakeGitHub, status: str, time: str
+) -> None:
+    # Programs written in Go send the year 1 when they have no time.
+    conclusion = "success" if status == "completed" else None
+    check = check_run(1, "lint", status=status, conclusion=conclusion)
+    real, check["started_at"] = check["started_at"], time
+    github.set_runs(check)
+    for _ in range(2):
+        code, output, _ = run()
+        assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+        assert _codes(output) == ["EVIDENCE_MALFORMED_RESPONSE"]
+    check["started_at"] = real
+    assert run()[1]["answer"] == ("ready" if status == "completed" else "not ready")
+
+
 @pytest.mark.parametrize("identifier", [None, "500", True])
 def test_a_status_without_a_number_cannot_be_told(
     run: Run, github: FakeGitHub, identifier: object
@@ -629,6 +689,94 @@ def test_a_list_that_names_a_page_without_a_link_to_it_cannot_be_told(
     else:
         assert (code, output["answer"]) == (1, "cannot tell")
         assert _codes(output) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
+def _with_all_page_links(
+    github: FakeGitHub, change: Callable[[int, dict[str, int]], None]
+) -> None:
+    """Name the pages of the statuses as GitHub does. `change` can spoil one answer."""
+
+    answer = github._answer
+
+    def linked(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        if not request.url.path.endswith("/statuses"):
+            return response
+        page = int(request.url.params.get("page", "1"))
+        last = -(-len(github.statuses) // 100)
+        links = {"prev": page - 1, "next": page + 1, "last": last, "first": 1}
+        if page == 1:
+            del links["prev"], links["first"]
+        if page == last:
+            del links["next"], links["last"]
+        change(page, links)
+        response.headers.pop("Link", None)
+        if links:
+            url = str(request.url).split("&page=")[0]
+            response.headers["Link"] = ", ".join(
+                f'<{url}&page={number}>; rel="{name}"' for name, number in links.items()
+            )
+        return response
+
+    github._answer = linked  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("kept", [(), ("prev", "first")])
+def test_a_page_that_was_named_but_never_read_cannot_be_told(
+    run: Run, github: FakeGitHub, kept: tuple[str, ...]
+) -> None:
+    # Page 1 names page 3 as the last. Page 2 does not lead there, and page 3 blocks.
+    github.statuses = [
+        commit_status(number, f"job {number}", "failure" if number == 1 else "success")
+        for number in range(201, 0, -1)
+    ]
+    damaged = True
+
+    def damage(page: int, links: dict[str, int]) -> None:
+        if damaged and page == 2:
+            for name in links.keys() - set(kept):
+                del links[name]
+
+    _with_all_page_links(github, damage)
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    damaged = False
+    assert _codes(run()[1]) == ["REQUIRED_STATUS_FAILURE"]
+
+
+@pytest.mark.parametrize("length", [1, 100, 101, 200, 201, 350])
+def test_a_list_of_any_length_is_read_to_its_end(
+    run: Run, github: FakeGitHub, length: int
+) -> None:
+    github.statuses = [
+        commit_status(number, f"job {number}", "success")
+        for number in range(length, 0, -1)
+    ]
+    _with_all_page_links(github, lambda page, links: None)
+    code, output, _ = run()
+    assert (code, output["answer"]) == (0, "ready")
+    statuses = output["statuses"]
+    assert isinstance(statuses, list)
+    assert len(statuses) == length
+
+
+def test_a_list_that_gets_shorter_while_it_is_read_gets_a_second_try(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.statuses = [
+        commit_status(number, f"job {number}", "success")
+        for number in range(201, 0, -1)
+    ]
+
+    def shorten(page: int, links: dict[str, int]) -> None:
+        # The one entry of page 3 is gone before page 2 is asked for.
+        if page == 1 and len(github.statuses) == 201:
+            github.statuses.pop()
+
+    _with_all_page_links(github, shorten)
+    code, output, _ = run()
+    assert (code, output["answer"]) == (0, "ready")
 
 
 @pytest.mark.parametrize("name", ["check-suites", "check-runs"])
@@ -886,6 +1034,19 @@ def test_a_report_that_cannot_be_written_costs_no_request(
     assert (code, output) == (1, {"outcome": "INVALID_REQUEST"})
     assert "report" in error
     assert github.requests == []
+
+
+def test_a_check_that_is_stopped_by_hand_says_so_in_its_report(
+    run: Run, github: FakeGitHub, tmp_path: Path
+) -> None:
+    def stop(_: httpx.Request) -> httpx.Response:
+        raise KeyboardInterrupt
+
+    github._answer = stop  # type: ignore[method-assign, assignment]
+    report = tmp_path / "report.md"
+    with pytest.raises(KeyboardInterrupt):
+        run("--report", str(report))
+    assert report.read_text("utf-8").startswith("## Pull request 7: no answer\n")
 
 
 def test_a_failed_check_says_so_in_its_report(
