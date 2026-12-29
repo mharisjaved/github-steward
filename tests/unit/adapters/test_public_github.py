@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import inspect
 import json
 from collections.abc import Callable
@@ -924,6 +925,69 @@ def test_classifies_http_failures(
         github.close()
     assert raised.value.outcome is outcome
     assert github.audit[-1].classification == outcome.value
+
+
+@pytest.mark.parametrize(
+    ("message", "outcome"),
+    [
+        (
+            "You have exceeded a secondary rate limit. Please wait a few minutes "
+            "before you try again.",
+            AcquisitionOutcome.RATE_LIMITED,
+        ),
+        ("Repository access blocked", AcquisitionOutcome.FORBIDDEN),
+        ("Resource not accessible by integration", AcquisitionOutcome.FORBIDDEN),
+    ],
+)
+def test_a_short_limit_that_comes_only_as_a_message_is_a_limit(
+    message: str, outcome: AcquisitionOutcome
+) -> None:
+    # Requests are left in this hour, and no header names a wait.
+    github = _client(
+        lambda _: httpx.Response(
+            403, json={"message": message}, headers={"X-RateLimit-Remaining": "41"}
+        )
+    )
+    try:
+        with pytest.raises(AcquisitionError) as raised:
+            github.get(PULL_URL)
+    finally:
+        github.close()
+    assert raised.value.outcome is outcome
+    assert [item.classification for item in github.audit] == [outcome.value]
+
+
+@pytest.mark.parametrize("status", [200, 403, 503])
+def test_an_answer_that_cannot_be_unpacked_is_classified(status: int) -> None:
+    def damaged(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status,
+            headers={"Content-Encoding": "gzip"},
+            stream=httpx.ByteStream(b"damaged on the way"),
+        )
+
+    github = _client(damaged)
+    try:
+        with pytest.raises(AcquisitionError, match="could not be unpacked") as raised:
+            github.get(PULL_URL)
+    finally:
+        github.close()
+    assert raised.value.outcome is AcquisitionOutcome.MALFORMED_RESPONSE
+    assert [item.classification for item in github.audit] == ["MALFORMED_RESPONSE"]
+
+
+def test_control_a_packed_answer_is_read() -> None:
+    github = _client(
+        lambda _: httpx.Response(
+            200,
+            headers={"Content-Encoding": "gzip"},
+            stream=httpx.ByteStream(gzip.compress(b'{"id":1}')),
+        )
+    )
+    try:
+        assert github.get(PULL_URL).value == {"id": 1}
+    finally:
+        github.close()
 
 
 def test_timeout_is_bounded_and_classified() -> None:

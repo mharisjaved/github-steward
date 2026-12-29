@@ -621,7 +621,7 @@ class PublicGitHubRestClient:
                 )
                 try:
                     raw = self._bounded_body(response.iter_bytes())
-                    classification = self._classification(response)
+                    classification = self._classification(response, raw)
                     if (
                         response.status_code >= 500
                         and attempt + 1 < self._maximum_attempts
@@ -663,6 +663,12 @@ class PublicGitHubRestClient:
                 self._record(endpoint, AcquisitionOutcome.TIMEOUT.value, None, None)
                 if attempt + 1 == self._maximum_attempts:
                     break
+            except httpx.DecodingError as exc:
+                outcome = AcquisitionOutcome.MALFORMED_RESPONSE
+                self._record(endpoint, outcome.value, None, None)
+                raise AcquisitionError(
+                    outcome, "GitHub's answer could not be unpacked"
+                ) from exc
             except httpx.TransportError as exc:
                 self._record(
                     endpoint,
@@ -757,11 +763,13 @@ class PublicGitHubRestClient:
         )
 
     @staticmethod
-    def _classification(response: httpx.Response) -> str:
+    def _classification(response: httpx.Response, raw: bytes) -> str:
         status = response.status_code
         if status == 403 and (
             response.headers.get("X-RateLimit-Remaining") == "0"
             or response.headers.get("Retry-After") is not None
+            # GitHub's short limit can come without any header that names it.
+            or b"secondary rate limit" in raw.lower()
         ):
             return AcquisitionOutcome.RATE_LIMITED.value
         if status == 429:
