@@ -420,6 +420,20 @@ def test_any_other_review_without_a_commit_cannot_be_told(
     assert "REVIEW_AMBIGUITY" in _codes(run()[1])
 
 
+@pytest.mark.parametrize("state", ["APPROVED", "CHANGES_REQUESTED"])
+def test_an_opinion_that_comes_back_with_another_commit_cannot_be_told(
+    run: Run, github: FakeGitHub, state: str
+) -> None:
+    opinion = review(5, 8, state)
+    github.reviews = [opinion]
+    first = run()[1]["answer"]
+    assert first != "cannot tell"
+    opinion["commit_id"] = "e" * 40
+    assert run()[1]["answer"] == "cannot tell"
+    opinion["commit_id"] = review(5, 8, state)["commit_id"]
+    assert run()[1]["answer"] == first
+
+
 def _with_an_unsent_review(
     github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, object]:
