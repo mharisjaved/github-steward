@@ -147,10 +147,12 @@ for each version, on 2026-12-28 and 29, with the model Claude Opus 5.6 at high e
 - Tokens are the number Claude Code gives for a run: the length of the conversation at its end.
 
 The tests of all 68 reports failed as claimed, and 66 also name a written rule. 57 reports are not
-a counted match. Tried on `dev` on 2026-12-29, 39 of them are still there, 17 are gone and 1 is not
-a fault but a decision. The 17 include the one with the test that is too narrow. For 7 of the 39 the
-set-up of the test was first adapted to today's code. Some of the 39 describe the same weakness in
-two places. They are not described here before they are repaired.
+a counted match. Tried on `dev` on 2026-12-29, 38 of them are still there, 17 are gone and 2 are not
+faults. One of these 2 is a decision. In the other, about dismissed reviews, Steward does what
+GitHub does: in 12 real pull requests GitHub ignored the older request for changes too. The 17 include
+the one with the test that is too narrow. For 7 of the 38 the set-up of the test was first adapted to
+today's code. Some of the 38 describe the same weakness in two places. They are not described here
+before they are repaired.
 
 The 6 on `web-pages` were real, and are repaired: nobody had noticed them. A database outside UTC
 made pull requests "not found", a database outage looked like a sign-out, company accounts could not
