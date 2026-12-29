@@ -1073,6 +1073,37 @@ def test_review_reduction_rejects_conflicting_event_roles() -> None:
     assert [(item.review_id, item.state) for item in still_active] == [(2, "APPROVED")]
 
 
+def test_a_look_that_went_backwards_does_not_replace_an_empty_time() -> None:
+    empty = datetime(1, 1, 1, tzinfo=UTC)
+    saved = _view(
+        check_runs=(
+            _check(
+                status="in_progress",
+                conclusion=None,
+                started_at=empty,
+                completed_at=None,
+            ),
+        )
+    )
+    waiting = _view(
+        check_runs=(
+            _check(status="queued", conclusion=None, started_at=NOW, completed_at=None),
+        )
+    )
+    assert compare_source_order(saved, saved) is SourceOrderRelation.REPLAY
+    assert compare_source_order(saved, waiting) is SourceOrderRelation.INCOMPARABLE
+
+
+def test_another_result_does_not_replace_a_finished_check_with_an_empty_time() -> None:
+    empty = datetime(1, 1, 1, tzinfo=UTC)
+    failed = _view(check_runs=(_check(conclusion="failure", started_at=empty),))
+    same = _view(check_runs=(_check(conclusion="failure"),))
+    passed = _view(check_runs=(_check(),))
+    assert compare_source_order(failed, same) is SourceOrderRelation.PROGRESSION
+    # Which of the two results came last is not known.
+    assert compare_source_order(failed, passed) is SourceOrderRelation.INCOMPARABLE
+
+
 def test_review_facet_history_progression_regression_and_ambiguity() -> None:
     first = _review(1, "CHANGES_REQUESTED")
     current = _view(reviews=(first,))

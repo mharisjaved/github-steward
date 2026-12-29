@@ -46,7 +46,7 @@ Without `--branch v0.1.0` you get the newest state of `main`. Then:
 uv sync --frozen
 docker compose up --detach --wait
 export GITHUB_STEWARD_DATABASE_URL=postgresql+psycopg://steward@127.0.0.1:55432/steward
-uv run alembic upgrade head
+uv run alembic upgrade head      # again after every update
 uv run github-steward check-public-pr --owner OWNER --repo REPOSITORY --pull NUMBER
 ```
 
@@ -121,7 +121,8 @@ check (`lint-imports`) stops the inner layers from depending on the outer ones.
 ## Limits
 
 - Public repositories only. The command uses no login, and GitHub allows 60
-  such requests an hour. One check takes at least 17, so about three an hour. If the
+  such requests an hour. One check takes at least 17, so about three an hour. Long lists
+  take more. If the
   setting `GITHUB_STEWARD_TOKEN` holds a GitHub token, that token's higher limit counts.
 - It cannot know about a required check that never reported, because GitHub does not
   show a repository's required checks to anonymous readers. Name it with

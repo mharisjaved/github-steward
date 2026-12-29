@@ -808,6 +808,9 @@ def _optional_sha(value: object, label: str) -> str | None:
 
 def _github_timestamp(value: object, label: str) -> datetime:
     text = _text(value, label)
+    # Python also reads the digits of other scripts; GitHub never sends them.
+    if not text.isascii():
+        raise EvidenceNormalizationError(f"{label} was not a GitHub UTC timestamp")
     for pattern in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S.%fZ"):
         try:
             parsed = datetime.strptime(text, pattern).replace(tzinfo=UTC)

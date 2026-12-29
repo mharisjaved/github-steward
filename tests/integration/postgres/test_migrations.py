@@ -10,7 +10,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy.engine import Engine
-from tests.postgres_safety import operator_audit_truncate_allowed
+from tests.postgres_safety import truncate_allowed
 
 GS_I2_TABLES = {
     "delivery_inbox",
@@ -98,16 +98,17 @@ def _append_only_trigger_tables(engine: Engine) -> set[str]:
 
 
 def _truncate_application_data(engine: Engine) -> None:
-    with engine.begin() as connection, operator_audit_truncate_allowed(connection):
+    with engine.begin() as connection, truncate_allowed(connection):
         connection.exec_driver_sql(
             "TRUNCATE TABLE " + ", ".join(sorted(EXPECTED_TABLES)) + " CASCADE"
         )
 
 
-def test_exactly_eight_linear_revisions_and_one_head() -> None:
+def test_exactly_nine_linear_revisions_and_one_head() -> None:
     script = ScriptDirectory.from_config(_config())
     revisions = list(script.walk_revisions())
     assert [(item.revision, item.down_revision) for item in revisions] == [
+        ("gs_r1_0009", "gs_r1_0008"),
         ("gs_r1_0008", "gs_i8_0007"),
         ("gs_i8_0007", "gs_i7_0006"),
         ("gs_i7_0006", "gs_i6_0005"),
@@ -117,7 +118,7 @@ def test_exactly_eight_linear_revisions_and_one_head() -> None:
         ("gs_i2_0002", "gs_i1_0001"),
         ("gs_i1_0001", None),
     ]
-    assert script.get_heads() == ["gs_r1_0008"]
+    assert script.get_heads() == ["gs_r1_0009"]
 
 
 def test_gs_i8_upgrade_downgrade_and_reupgrade(postgres_engine: Engine) -> None:
@@ -152,6 +153,30 @@ def test_audit_history_cannot_be_truncated_and_guard_is_reversible(
     command.upgrade(_config(), "head")
     with pytest.raises(sa.exc.DBAPIError, match="TRUNCATE is prohibited"):
         truncate()
+
+
+@pytest.mark.parametrize("table", sorted(EXPECTED_APPEND_ONLY_TABLES))
+def test_saved_history_cannot_be_emptied(postgres_engine: Engine, table: str) -> None:
+    with (
+        postgres_engine.connect() as connection,
+        pytest.raises(sa.exc.DBAPIError, match="TRUNCATE is prohibited"),
+    ):
+        connection.exec_driver_sql(f"TRUNCATE {table} CASCADE")
+
+
+def test_the_guards_of_the_saved_history_are_reversible(
+    postgres_engine: Engine,
+) -> None:
+    def guards() -> int:
+        with postgres_engine.connect() as connection:
+            query = "SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%_truncate'"
+            return int(connection.scalar(sa.text(query)) or 0)
+
+    assert guards() == len(EXPECTED_APPEND_ONLY_TABLES)
+    command.downgrade(_config(), "gs_r1_0008")
+    assert guards() == 1
+    command.upgrade(_config(), "head")
+    assert guards() == len(EXPECTED_APPEND_ONLY_TABLES)
 
 
 def test_transactional_downgrade_and_reupgrade(
@@ -214,7 +239,7 @@ def test_nonempty_inbox_migration_fails_closed_and_can_recover(
             revision = connection.scalar(
                 sa.text("SELECT version_num FROM alembic_version")
             )
-        if revision != "gs_r1_0008":
+        if revision != "gs_r1_0009":
             command.upgrade(_config(), "head")
 
 
@@ -233,6 +258,7 @@ def test_offline_sql_generation_contains_all_revisions(
     assert "Running upgrade gs_i6_0005 -> gs_i7_0006" in output
     assert "Running upgrade gs_i7_0006 -> gs_i8_0007" in output
     assert "Running upgrade gs_i8_0007 -> gs_r1_0008" in output
+    assert "Running upgrade gs_r1_0008 -> gs_r1_0009" in output
 
 
 def test_gs_i7_upgrade_downgrade_reupgrade_preserves_historical_delivery_work(

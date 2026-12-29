@@ -626,12 +626,14 @@ class PublicGitHubRestClient:
                     follow_redirects=False,
                 )
                 try:
+                    body = bytearray()
                     try:
-                        raw = self._bounded_body(response.iter_bytes())
+                        raw = self._bounded_body(response.iter_bytes(), body)
                     except (httpx.DecodingError, httpx.TransportError):
                         limited = AcquisitionOutcome.RATE_LIMITED.value
-                        if self._classification(response, b"") == limited:
-                            # Only the body is damaged. The headers still name the wait.
+                        if self._classification(response, bytes(body)) == limited:
+                            # Only the body is damaged. The headers, or the part that
+                            # arrived, still name the limit.
                             self._record(endpoint, limited, None, None)
                             self._raise_status(response, limited)
                         raise
@@ -729,8 +731,7 @@ class PublicGitHubRestClient:
     def _validated_endpoint(path_or_url: str) -> _CanonicalEndpoint:
         return _parse_endpoint(path_or_url)
 
-    def _bounded_body(self, chunks: Iterable[bytes]) -> bytes:
-        body = bytearray()
+    def _bounded_body(self, chunks: Iterable[bytes], body: bytearray) -> bytes:
         for chunk in chunks:
             body.extend(chunk)
             if len(body) > self._maximum_response_bytes:

@@ -392,7 +392,7 @@ class NormalizedCheckRun:
             self.started_at is not None
             and self.completed_at is not None
             # Some services round the two times differently, by up to one second.
-            and self.completed_at < self.started_at - timedelta(seconds=1)
+            and self.started_at - self.completed_at > timedelta(seconds=1)
             # A skipped check never ran, and GitHub may end it before its start.
             and self.conclusion != "skipped"
         ):
@@ -1264,6 +1264,20 @@ def _compare_same_check_run(
         return _FacetOrder.INCOMPARABLE
     before_rank = _CHECK_LIFECYCLE[before.status]
     after_rank = _CHECK_LIFECYCLE[after.status]
+    if (
+        any(
+            time is not None and time.year < 1970
+            for time in (before.started_at, before.completed_at)
+        )
+        and before != after
+        and (
+            after_rank > before_rank
+            or (after_rank == before_rank and after.conclusion == before.conclusion)
+        )
+    ):
+        # Versions before 0.1.0 saved an empty time. It is no longer accepted from
+        # GitHub, so a look without it is newer. It never excuses another result.
+        return _FacetOrder.ADVANCE
     if before.started_at is not None and after.started_at is not None:
         # A waiting check has a provisional time. GitHub writes the real one when it
         # starts. No other change of the start shows which look is the newer one.
@@ -1338,12 +1352,12 @@ def _compare_reviews(
     if not added:
         return _FacetOrder.ADVANCE if changed else _FacetOrder.EQUAL
     additions = [candidate[item] for item in added]
-    current_keys = [
-        (cast(datetime, item.submitted_at), item.review_id) for item in current.values()
-    ]
-    if current_keys and min(
-        (cast(datetime, item.submitted_at), item.review_id) for item in additions
-    ) <= max(current_keys):
+    # Within one second the numbers prove nothing: a review gets its number when it is
+    # started. Nothing disappeared, so the look that shows more reviews is the newer one.
+    current_times = [cast(datetime, item.submitted_at) for item in current.values()]
+    if current_times and min(
+        cast(datetime, item.submitted_at) for item in additions
+    ) < max(current_times):
         return _FacetOrder.INCOMPARABLE
     return _FacetOrder.ADVANCE
 
@@ -1547,7 +1561,8 @@ def _optional_timestamp(value: datetime | None) -> str | None:
 
 
 def _parse_timestamp(value: object, label: str) -> datetime:
-    text = _text(value, label)
+    # The year 1 was once saved as "1", without its three zeros.
+    text = _text(value, label).zfill(len("2026-01-01T00:00:00.000000Z"))
     try:
         parsed = datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
     except ValueError as exc:

@@ -632,6 +632,23 @@ def test_a_limit_with_a_cut_off_body_is_recorded_as_a_limit(
     assert [item.classification for item in github.audit] == ["RATE_LIMITED"]
 
 
+def test_a_limit_that_only_the_cut_off_body_names_is_recorded_as_a_limit() -> None:
+    # GitHub's short limit can come without any header that names it.
+    class CutOffLater(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b'{"message": "You have exceeded a secondary rate limit. Ple'
+            raise httpx.RemoteProtocolError("closed")
+
+    github = _client(lambda _: httpx.Response(403, stream=CutOffLater()))
+    try:
+        with pytest.raises(AcquisitionError) as raised:
+            github.get(PULL_URL)
+    finally:
+        github.close()
+    assert raised.value.outcome is AcquisitionOutcome.RATE_LIMITED
+    assert [item.classification for item in github.audit] == ["RATE_LIMITED"]
+
+
 def test_another_answer_with_a_cut_off_body_is_asked_for_again() -> None:
     bodies: list[httpx.SyncByteStream] = [
         _CutOff(httpx.RemoteProtocolError("closed")),

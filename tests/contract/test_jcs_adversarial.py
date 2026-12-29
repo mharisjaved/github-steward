@@ -105,6 +105,13 @@ def test_cyclic_values_fail_closed() -> None:
         canonicalize(mapping)
 
 
+@pytest.mark.parametrize("value", ["a\0b", ["a\0b"], {"a\0b": 1}, {"a": "\0"}])
+def test_a_sign_that_postgresql_cannot_save_is_refused(value: object) -> None:
+    with pytest.raises(CanonicalizationError):
+        canonicalize(value)
+    assert canonicalize("a\x01b") == b'"a\\u0001b"'
+
+
 @pytest.mark.parametrize(
     "value",
     [
@@ -125,6 +132,10 @@ def test_exact_digest_timestamp_policy_accepts(value: str) -> None:
         "2026-07-30T12:34:56.000000+00:00",
         "2026-07-30T12:34:60.000000Z",
         "2026-02-29T12:34:56.000000Z",
+        # The year with full-width digits.
+        "\uff12\uff10\uff12\uff16-07-30T12:34:56.000000Z",
+        "2026-07-30T\uff11\uff12:34:56.000000Z",
+        "2026-07-30T12:34:56.00000\uff10Z",
     ],
 )
 def test_exact_digest_timestamp_policy_rejects(value: str) -> None:

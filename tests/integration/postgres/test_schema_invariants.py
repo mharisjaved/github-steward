@@ -305,21 +305,17 @@ def test_direct_catalog_table_column_constraint_index_and_fk_inventory(
         expected_append_only_triggers = {
             (
                 table_name,
-                f"trg_{table_name}_reject_mutation",
+                f"trg_{table_name}_reject_{what}",
                 "gs_i1_reject_append_only_mutation",
             )
             for table_name in APPEND_ONLY_TABLE_NAMES
+            for what in ("mutation", "truncate")
         }
         assert trigger_rows == expected_append_only_triggers | {
             (
                 "repository_authorization",
                 "trg_repository_authorization_require_cas_version",
                 "gs_i5_require_authorization_cas_version",
-            ),
-            (
-                "operator_audit_event",
-                "trg_operator_audit_event_reject_truncate",
-                "gs_i1_reject_append_only_mutation",
             ),
         }
     assert {column["name"] for column in inspector.get_columns("delivery_inbox")} == {

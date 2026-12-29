@@ -11,6 +11,7 @@ from github_steward.adapters.github.wire_format import (
     workflow_runs,
 )
 from github_steward.domain.acquisition import (
+    PER_PAGE,
     AcquisitionError,
     AcquisitionOutcome,
     RepositoryTarget,
@@ -69,6 +70,8 @@ class PublicGitHubEvidenceAdapter:
             values, raw = self._pages(
                 f"{_pull(target)}/{name}?per_page=100",
                 lambda value: _array(value, facet.value),
+                # The pull request itself says how many files and commits it has.
+                has_total=facet is not EvidenceFacet.REVIEWS,
             )
             # The same entry on two pages would hide that another one is missing.
             entries = [
@@ -88,6 +91,7 @@ class PublicGitHubEvidenceAdapter:
             values, raw = self._pages(
                 f"{commit}/statuses?per_page=100",
                 lambda value: _array(value, facet.value),
+                has_total=False,
             )
             # This list has no total: only a repeated entry shows that it moved.
             if len(_different(values, "commit status")) != len(values):
@@ -145,7 +149,7 @@ class PublicGitHubEvidenceAdapter:
             totals.add(_count(body.get("total_count"), f"{name} total_count"))
             return _array(body.get(name), name)
 
-        values, raw = self._pages(path, items)
+        values, raw = self._pages(path, items, has_total=True)
         if len(totals) != 1:
             raise AcquisitionError(
                 AcquisitionOutcome.CONCURRENT_CHANGE,
@@ -154,18 +158,50 @@ class PublicGitHubEvidenceAdapter:
         return values, raw, totals.pop()
 
     def _pages(
-        self, path: str, items: Callable[[object], list[object]]
+        self,
+        path: str,
+        items: Callable[[object], list[object]],
+        *,
+        has_total: bool,
     ) -> tuple[list[object], tuple[RecordedGitHubResponse, ...]]:
         values: list[object] = []
         raw: list[RecordedGitHubResponse] = []
         last_page = 0
+        named = False
         current: str | None = path
         while current is not None:
             response = self._client.get(current)
-            values.extend(items(response.value))
+            page = items(response.value)
+            if page and raw and raw[-1].raw_sha256 == response.raw_sha256:
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE, "a page came twice"
+                )
+            if response.next_url and len(page) < PER_PAGE and not has_total:
+                # GitHub fills every page before the last one.
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE,
+                    "a page before the last one was not full",
+                )
+            if named and not page and not has_total:
+                # Only a page that nobody named may be empty.
+                raise AcquisitionError(
+                    AcquisitionOutcome.CONCURRENT_CHANGE,
+                    "a page that GitHub named was empty",
+                )
+            values.extend(page)
             raw.append(_recorded(response))
             last_page = max(last_page, response.last_page)
             current = response.next_url
+            named = current is not None
+            if (
+                current is None
+                and last_page <= len(raw)
+                and len(page) == PER_PAGE
+                and not has_total
+            ):
+                # A full page that names no next one is the last page, or it lost its
+                # links. Without a total only the next page itself can tell.
+                current = f"{path}&page={len(raw) + 1}"
         if last_page > len(raw):
             # The list got shorter meanwhile, or a page is missing.
             raise AcquisitionError(
