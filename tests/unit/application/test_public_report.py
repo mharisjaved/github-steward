@@ -42,15 +42,27 @@ def test_ordinary_names_stay_readable_and_long_ones_are_cut() -> None:
     assert plain("a" * 500) == f"`{'a' * MAX_NAME_LENGTH}...`"
 
 
-def test_a_failed_reading_says_when_to_try_again() -> None:
+@pytest.mark.parametrize(
+    ("retry_at", "shown_time"),
+    [
+        (datetime(2026, 12, 26, 18, 30, tzinfo=UTC), "2026-12-26 18:30"),
+        # Never before the limit ends, so a part of a minute counts as a whole one.
+        (datetime(2026, 12, 26, 18, 30, 45, tzinfo=UTC), "2026-12-26 18:31"),
+        (datetime(2026, 12, 26, 18, 30, 0, 1, tzinfo=UTC), "2026-12-26 18:31"),
+        (datetime(2026, 12, 31, 23, 59, 1, tzinfo=UTC), "2027-01-01 00:00"),
+    ],
+)
+def test_a_failed_reading_says_when_to_try_again(
+    retry_at: datetime, shown_time: str
+) -> None:
     shown = markdown_report(
         PublicAssessmentResult(
             RepositoryTarget("example", "project", 7),
             "everything that reported",
             failure=PreparednessReasonCode.EVIDENCE_RATE_LIMITED,
-            retry_at=datetime(2026, 12, 26, 18, 30, tzinfo=UTC),
+            retry_at=retry_at,
         )
     )
     assert "## Pull request 7: cannot tell" in shown
-    assert "Try again after 2026-12-26 18:30 UTC." in shown
+    assert f"Try again after {shown_time} UTC." in shown
     assert "Judged commit" not in shown

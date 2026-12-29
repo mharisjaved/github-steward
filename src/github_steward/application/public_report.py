@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
 from typing import Final, cast
 
 from github_steward.application.public_assessment import (
@@ -23,7 +24,11 @@ def markdown_report(result: PublicAssessmentResult) -> str:
     lines = [f"## Pull request {result.target.pull_number}: {result.answer}", ""]
     lines += [f"- {reason['meaning']}" for reason in reasons]
     if result.retry_at is not None:
-        lines += ["", f"Try again after {result.retry_at:%Y-%m-%d %H:%M} UTC."]
+        # Rounded up to a whole minute, so nobody comes back too early.
+        minute = result.retry_at.replace(second=0, microsecond=0)
+        if minute < result.retry_at:
+            minute += timedelta(minutes=1)
+        lines += ["", f"Try again after {minute:%Y-%m-%d %H:%M} UTC."]
     if result.assessment is not None:
         outcomes = [
             *cast(Sequence[Mapping[str, str]], facts["checks"]),
