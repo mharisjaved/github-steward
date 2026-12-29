@@ -2,7 +2,7 @@
 
 import json
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,9 +31,6 @@ class Answer:
     findings: tuple[Finding, ...]
     files_read: tuple[str, ...]
     had_more: bool
-    # Only from the two agents: suspicions without a test, and steps that did not finish.
-    not_shown: tuple[Mapping[str, str], ...] = ()
-    not_finished: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -56,32 +53,19 @@ class Scored:
 def read_answer(folder: Path) -> Answer:
     try:
         data = json.loads((folder / "answer.json").read_text())
-        findings = tuple(read_finding(folder, item) for item in data["findings"])
+        findings = tuple(_finding(folder, item) for item in data["findings"])
         files_read = tuple(str(name) for name in data["files_read"])
         had_more = data["had_more"]
-        not_shown = tuple(data.get("not_shown", ()))
-        steps = data.get("not_finished")
-        not_finished = None if steps is None else tuple(steps)
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise BadAnswer(f"answer.json: {error}") from error
     if not isinstance(had_more, bool):
         raise BadAnswer("answer.json: had_more is true or false")
     if len(findings) > MOST_FINDINGS:
         raise BadAnswer(f"answer.json: more than {MOST_FINDINGS} findings")
-    return Answer(findings, files_read, had_more, not_shown, not_finished)
+    return Answer(findings, files_read, had_more)
 
 
-def unfinished_steps(answer: Answer, scored: Sequence[Scored]) -> tuple[str, ...]:
-    """Rule 8: why the two agents give no answer. Empty if every step finished."""
-
-    return (answer.not_finished or ()) + tuple(
-        f"{item.finding.title}: {item.proof.reason}"
-        for item in scored
-        if item.proof.verdict is Verdict.UNFINISHED
-    )
-
-
-def read_finding(folder: Path, item: Mapping[str, object]) -> Finding:
+def _finding(folder: Path, item: Mapping[str, object]) -> Finding:
     text = {
         name: str(item[name])
         for name in ("title", "place", "rule", "file", "fault_test", "control_test")
