@@ -459,6 +459,58 @@ def test_rate_limit_says_when_to_retry(run: Run, github: FakeGitHub) -> None:
     github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
         403, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798291883"}
     )
+def test_a_list_with_one_workflow_twice_and_one_missing_cannot_be_told(
+    run: Run, github: FakeGitHub
+) -> None:
+    # GitHub counts 101. The second page repeats one entry of the first, so nobody
+    # knows what the missing one says.
+    first_page = [check_suite(500 + index, app_id=254) for index in range(100)]
+    github.suites = [*first_page, first_page[-1]]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    github.suites = [*first_page, check_suite(600, app_id=254)]
+    assert run()[1]["answer"] == "ready"
+
+
+def test_a_workflow_that_moves_to_the_next_page_gets_a_second_try(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.suites = [check_suite(500 + index, app_id=254) for index in range(101)]
+    answer = github._answer
+    moved = False
+
+    def moving(request: httpx.Request) -> httpx.Response:
+        nonlocal moved
+        response = answer(request)
+        second_page = "check-suites" in str(request.url) and "page=2" in str(
+            request.url
+        )
+        if second_page and not moved:
+            moved = True
+            body = response.json()
+            body["check_suites"] = [check_suite(500, app_id=254)]
+            return httpx.Response(200, json=body, headers=response.headers)
+        return response
+
+    github._answer = moving  # type: ignore[method-assign]
+    code, output, _ = run()
+    assert moved
+    assert (code, output["answer"]) == (0, "ready")
+    # One complete reading takes 19 requests here, so the first one was given up.
+    assert len(github.requests) > 19
+
+
+@pytest.mark.parametrize("identifier", [None, "500", True])
+def test_a_workflow_entry_without_a_number_cannot_be_told(
+    run: Run, github: FakeGitHub, identifier: object
+) -> None:
+    nameless = check_suite(500, app_id=254)
+    nameless["id"] = identifier
+    github.suites.append(nameless)
+    assert _codes(run()[1]) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
     code, output, _ = run()
     assert (code, output["answer"]) == (1, "cannot tell")
     assert _codes(output) == ["EVIDENCE_RATE_LIMITED"]

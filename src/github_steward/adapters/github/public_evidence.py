@@ -87,7 +87,12 @@ class PublicGitHubEvidenceAdapter:
             suites, raw, total = self._counted(
                 f"{commit}/check-suites?per_page=100", "check_suites"
             )
-            if len(suites) != total:
+            # The same entry on two pages would hide that another one is missing.
+            different = {
+                _count(_object(suite, "check suite").get("id"), "check suite id")
+                for suite in suites
+            }
+            if not len(suites) == len(different) == total:
                 raise AcquisitionError(
                     AcquisitionOutcome.CONCURRENT_CHANGE,
                     "check-suite total_count did not match its items",
