@@ -234,35 +234,45 @@ def _main_check(arguments: argparse.Namespace) -> int:
         print('{"outcome":"INVALID_REQUEST"}')
         print(str(exc), file=sys.stderr)
         return 2
-    if arguments.report is not None:
-        try:
-            # Notice a wrong path before spending GitHub requests.
-            with open(arguments.report, "a", encoding="utf-8"):
-                pass
-        except OSError:
-            print('{"outcome":"INVALID_REQUEST"}')
-            print(_REPORT_FAILED, file=sys.stderr)
-            return 1
     try:
-        result = _check(target, arguments.require_check, arguments.require_status)
+        # Opened first and only once: a wrong path must not cost GitHub requests.
+        path = os.devnull if arguments.report is None else arguments.report
+        report = open(path, "a", encoding="utf-8")  # noqa: SIM115
+    except OSError:
+        print('{"outcome":"INVALID_REQUEST"}')
+        print(_REPORT_FAILED, file=sys.stderr)
+        return 1
+    result = _print_answer(target, arguments.require_check, arguments.require_status)
+    try:
+        with report:
+            if result is not None:
+                report.write(markdown_report(result))
+    except OSError:
+        print(_REPORT_FAILED, file=sys.stderr)
+        return 1
+    return 0 if result is not None and result.assessment is not None else 1
+
+
+def _print_answer(
+    target: RepositoryTarget,
+    checks: Sequence[RequiredCheck],
+    statuses: Sequence[RequiredStatus],
+) -> PublicAssessmentResult | None:
+    """Print one JSON value: the answer, or why there is none."""
+
+    try:
+        result = _check(target, checks, statuses)
     except DomainValidationError as exc:
         print('{"outcome":"INVALID_REQUEST"}')
         print(str(exc), file=sys.stderr)
-        return 1
+        return None
     except (RuntimeError, sa.exc.SQLAlchemyError):
         # Driver exceptions may contain credentials or bind values.
         print('{"outcome":"PERSISTENCE_FAILURE"}')
         print(_DATABASE_ADVICE, file=sys.stderr)
-        return 1
+        return None
     print(json.dumps(result.as_mapping(), separators=(",", ":"), sort_keys=True))
-    if arguments.report is not None:
-        try:
-            with open(arguments.report, "a", encoding="utf-8") as report:
-                report.write(markdown_report(result))
-        except OSError:
-            print(_REPORT_FAILED, file=sys.stderr)
-            return 1
-    return 0 if result.assessment is not None else 1
+    return result
 
 
 def main(argv: Sequence[str] | None = None) -> int:

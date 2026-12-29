@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -473,6 +476,34 @@ def test_a_list_with_one_workflow_twice_and_one_missing_cannot_be_told(
     assert run()[1]["answer"] == "ready"
 
 
+def test_a_list_with_one_check_twice_and_one_missing_cannot_be_told(
+    run: Run, github: FakeGitHub
+) -> None:
+    first_page = [check_run(number, f"job {number}") for number in range(1, 101)]
+    github.set_runs(*first_page, first_page[-1])
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+
+
+@pytest.mark.parametrize("name", ["check-suites", "check-runs"])
+def test_a_list_shorter_than_its_own_total_cannot_be_told(
+    run: Run, github: FakeGitHub, name: str
+) -> None:
+    answer = github._answer
+
+    def short(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        if not request.url.path.endswith(name):
+            return response
+        body = response.json()
+        body["total_count"] += 1
+        return httpx.Response(200, json=body, headers=response.headers)
+
+    github._answer = short  # type: ignore[method-assign]
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+
+
 def test_a_workflow_that_moves_to_the_next_page_gets_a_second_try(
     run: Run, github: FakeGitHub
 ) -> None:
@@ -622,6 +653,28 @@ def test_trying_the_report_file_first_keeps_what_is_in_it(
     assert run("--report", str(report))[0] == 0
     lines = report.read_text(encoding="utf-8").splitlines()
     assert lines[:2] == ["before", "## Pull request 7: ready"]
+
+
+def test_a_report_can_go_to_a_waiting_reader(run: Run, tmp_path: Path) -> None:
+    # A pipe ends for its reader at the first close, so it may be opened only once.
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    with ThreadPoolExecutor(1) as other:
+        read = other.submit(pipe.read_text, encoding="utf-8")
+        opened: list[object] = []
+        real_open = open
+
+        def counted(path: object, *rest: Any, **named: Any) -> Any:
+            opened.append(path)
+            if opened.count(str(pipe)) > 1:
+                raise OSError("opened twice")
+            return real_open(path, *rest, **named)  # type: ignore[call-overload]
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr("builtins.open", counted)
+            code, output, _ = run("--report", str(pipe))
+        assert (code, output["answer"]) == (0, "ready")
+        assert "## Pull request 7: ready" in read.result(timeout=10)
 
 
 def test_a_report_that_fails_at_the_end_is_a_failure(run: Run) -> None:

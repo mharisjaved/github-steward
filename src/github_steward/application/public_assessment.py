@@ -310,7 +310,10 @@ def _retry_at(exc: CoherentAcquisitionFailure, now: datetime) -> datetime | None
         times = []
         if limits.retry_after_seconds is not None:
             times.append(now + timedelta(seconds=limits.retry_after_seconds))
-        if limits.reset_epoch is not None and (limits.remaining == 0 or not times):
+        hour_is_used_up = limits.remaining == 0 or (
+            limits.remaining is None and limits.retry_after_seconds is None
+        )
+        if limits.reset_epoch is not None and hour_is_used_up:
             times.append(datetime.fromtimestamp(limits.reset_epoch, UTC))
         return max(times, default=None)
     except (OverflowError, ValueError, OSError):

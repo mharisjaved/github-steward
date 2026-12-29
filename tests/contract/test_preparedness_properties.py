@@ -639,6 +639,10 @@ def test_a_start_time_that_moves_cannot_hide_a_check_that_disappeared() -> None:
     both = _view(check_runs=(_at("completed", 30, 1), _at("completed", 10, 2)))
     assert compare_source_order(current, alone) is SourceOrderRelation.INCOMPARABLE
     assert compare_source_order(current, both) is SourceOrderRelation.PROGRESSION
+    # A run again replaces a check by a new one, so there nothing disappeared.
+    again = _view(check_runs=(_at("completed", 30, 1), _at("completed", 20, 3)))
+    assert compare_source_order(current, again) is SourceOrderRelation.PROGRESSION
+    assert compare_source_order(again, current) is SourceOrderRelation.INCOMPARABLE
 
 
 def test_unprovable_check_generation_order_is_incomparable() -> None:

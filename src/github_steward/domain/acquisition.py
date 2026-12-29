@@ -1238,11 +1238,12 @@ def _compare_checks(
             after_key = _generation_key(candidate_check)
             if before_key is None or after_key is None:
                 relations.append(_FacetOrder.INCOMPARABLE)
-            elif (
-                previous_check.check_run_id not in candidate_by_id
-                and candidate_check.check_run_id in current_by_id
+            elif previous_check.check_run_id not in candidate_by_id and all(
+                item.check_run_id in current_by_id
+                for item in candidate_values
+                if item.required_identity == identity
             ):
-                # The newest check is gone, and an older one took its place.
+                # The newest check is gone, and no new one took its place.
                 relations.append(_FacetOrder.REGRESS)
             elif after_key > before_key:
                 relations.append(_FacetOrder.ADVANCE)

@@ -53,7 +53,7 @@ the commit that was judged, and whether it was saved.
    other failure. The same requirement given twice counts once.
 9. When a request limit of GitHub is reached, the output says when to try again: after the
    wait that GitHub names, or when the hourly limit starts anew. If both are reached, the
-   later time counts.
+   later time counts. If GitHub only says that its short limit is reached, no time is told.
 10. The database, its tables and the report file are tried before the first GitHub request,
     so a wrong setting does not use up requests.
 
