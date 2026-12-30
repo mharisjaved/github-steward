@@ -3,6 +3,9 @@
 One sentence: Steward reads the facts about a pull request twice, lets fixed rules judge
 them, and saves the facts together with the answer.
 
+This page is the system in pictures. To read the code itself, take the
+[walk through the code](code-walk.md): the words, one check in eight stops, and what to skip.
+
 ## 1. The whole picture
 
 **What runs today.** You start a check by hand.
@@ -66,20 +69,32 @@ sequenceDiagram
     C->>G: seven kinds of facts, pass 2
     C->>G: pull request, look 3
     alt all looks and both passes match
-        C->>P: open a transaction, save the facts
-        C->>R: facts, rules, time
+        C->>P: open a transaction, save rules and facts
+        C->>P: are they newer than the saved ones?
+        C->>R: facts, rules, time, doubt about the order
         R-->>C: answer and reasons
         C->>P: save the answer, commit
         C-->>D: the answer
     else something differs
         C->>G: start again, once
-        C-->>D: still different: cannot tell
+        C-->>D: still different: cannot tell, nothing saved
     end
 ```
 
 The seven kinds: files, commits, reviews, requested reviewers, check suites, check
-runs and commit statuses. With one page each, that is 3 + 2 × 7 = 17 requests.
-[Why twice?](decisions/0002-read-everything-twice.md)
+runs and commit statuses. [Why twice?](decisions/0002-read-everything-twice.md)
+
+### How many requests
+
+| Case | Requests |
+| --- | --- |
+| Ordinary: every list fits on one page | 3 looks + 2 passes × 7 kinds = 17 |
+| A list has another page | 2 more for each page, one in each pass |
+| The last page of the reviews or of the statuses is exactly full (100 entries) | 2 more for that list |
+| Something changed during the first try | The same again |
+
+The third case is there because GitHub gives no total for these two lists. A full page without a next one can
+be the end, or it has lost its link. Only asking for the next page tells.
 
 ## 3. How the answer is decided
 
@@ -113,20 +128,8 @@ flowchart TD
 
 Arrows show who uses whom; every layer may also use `domain`. `cli.py` sits outside and joins the pieces. The build fails if an
 inner layer imports an outer one. [Why?](decisions/0001-one-program-strict-layers.md)
-
-| To understand | Read |
-| --- | --- |
-| The rule | `domain/preparedness.py`, function `assess_preparedness` |
-| Reading twice | `application/preparedness.py`, class `CoherentRecordedAcquisitionService` |
-| "Is this newer?" | `domain/acquisition.py`, function `compare_source_order` |
-| The public reader | `adapters/github/public_evidence.py` and `wire_format.py` |
-| The command's steps | `application/public_assessment.py` |
-| The run on GitHub | `action.yml` and `ops/run-on-github.sh` |
-| The job queue | `adapters/postgres/runtime.py` |
-| Receiving webhooks | `application/webhook_ingress.py` |
-| The worker and the reconciler | `application/runtime.py` |
-| Sign-in | `application/operator_sessions.py` |
-| Known faults, proof check and score | `release_check/`, beside `src` |
+`infrastructure` also holds the clock, the one part of it that the command uses. Which file does what is in the
+[walk through the code](code-walk.md).
 
 ## 5. The life of a job (full service only)
 

@@ -79,7 +79,7 @@ the owner decides where the program would answer.
    the fault is a crash, the test catches it and compares.
 5. A fault is **proven** when plain code has run both tests twice in a fresh copy and each time
    the first failed at its comparison and the control passed. It must name a sentence that
-   stands in a spec, a decision or the README.
+   stands in a spec, a decision, the README or the common list `release_check/known/RULES.md`.
 6. "Could not be shown" and "no written rule" are listed and never counted. In the second case
    the owner decides what is right.
 7. The **fixer** makes the smallest change for one proven fault, on its own branch. Plain code
@@ -131,13 +131,13 @@ by hand on the owner's computer.
 ## How we know it works
 
 The known faults are this project's own past fixes. The agents get the version before a fix,
-without history, and the broken rule if no document had it yet. A fault counts as found when the
+without history, and the common list of rules, because not every document had them yet. A fault counts as found when the
 test of the finding fails before the fix and passes after it, and a person confirms once that it is
 the same fault.
 
 The set has 22 known faults in 8 versions (`release_check/known/faults.toml`). Each version is
 the state after a feature and before its fixes. On 2026-12-28 the project's own test of every
-fault failed before its fix and passed after it. `python -m release_check check` repeats this.
+fault failed before its fix and passed after it. `python -m release_check check --work FOLDER` repeats this.
 
 The score to beat is **11 of 22**: one plain prompt (`release_check/prompts/plain.md`), one run
 for each version, on 2026-12-28 and 29, with the model Claude Opus 5.6 at high effort.

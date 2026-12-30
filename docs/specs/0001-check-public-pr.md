@@ -44,7 +44,7 @@ the commit that was judged, and whether it was saved.
    shared names and none was in this situation.
    A workflow on GitHub that never started a job shows no check, so the state of each
    workflow counts too. Not finished, waiting for approval, and failed before its first
-   check are `not ready`. Cancelled, or not passed while no check shows it, is `cannot tell`,
+   check are `not ready`. Cancelled or not passed, while no check shows it, is `cannot tell`,
    because GitHub does not say whether another run replaced it. Empty entries of other apps do not count:
    many stay on every commit forever.
    If nothing is named and nothing reported, the answer is `cannot tell`: no failure is
