@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
+from random import Random
 from threading import Barrier, Event, Thread, current_thread
 from typing import Any
 
@@ -40,6 +41,7 @@ from github_steward.domain.preparedness import PreparednessReasonCode
 
 # Saved answers for one pull request are ordered, so every test needs its own.
 REPOSITORY_IDS = count(910_000)
+TIME_AND_COMMIT = ("submitted_at", "commit_id")
 
 type Run = Callable[..., tuple[int, dict[str, object], str]]
 
@@ -342,13 +344,14 @@ def test_an_older_review_does_not_hide_two_opinions_in_one_second(
 def test_an_added_review_older_than_the_newest_saved_one_cannot_be_ordered(
     run: Run, github: FakeGitHub
 ) -> None:
+    # A comment marks a time too, although it never counts itself.
     saved: list[object] = [
-        review(1, 8, "COMMENTED"),
+        review(1, 8, "APPROVED"),
         review(3, 8, "COMMENTED", minute=2),
     ]
     github.reviews = saved
     assert run()[1]["answer"] == "ready"
-    github.reviews = [*saved, review(2, 9, "COMMENTED", minute=1)]
+    github.reviews = [*saved, review(2, 9, "APPROVED", minute=1)]
     assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
 
 
@@ -461,6 +464,112 @@ def test_an_opinion_that_comes_back_with_another_commit_cannot_be_told(
     assert run()[1]["answer"] == first
 
 
+def test_a_saved_comment_that_disappears_does_not_block_a_later_check(
+    run: Run, github: FakeGitHub
+) -> None:
+    approval, comment = review(5, 8, "APPROVED"), review(6, 9, "COMMENTED", minute=1)
+    github.reviews = [approval, comment]
+    assert run()[1]["answer"] == "ready"
+    github.reviews = [approval]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    # A new objection counts, also when it comes together with the loss of a comment.
+    github.reviews = [approval, review(7, 9, "CHANGES_REQUESTED", minute=2)]
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+    # An older look, from before the objection, must not take its place.
+    github.reviews = [approval, comment]
+    assert run()[1]["answer"] == "cannot tell"
+
+
+@pytest.mark.parametrize("meanwhile", ["gone", "without a time", "another one"])
+def test_a_comment_that_returns_does_not_block_a_later_check(
+    run: Run, github: FakeGitHub, meanwhile: str
+) -> None:
+    comment, approval = review(5, 9, "COMMENTED"), review(6, 8, "APPROVED", minute=1)
+    github.reviews = [comment, approval]
+    assert run()[1]["answer"] == "ready"
+    # One look differs, and is saved because a second check has passed.
+    looks: dict[str, list[object]] = {
+        "gone": [approval],
+        "without a time": [comment | {"submitted_at": None}, approval],
+        "another one": [approval, review(7, 9, "COMMENTED", minute=2)],
+    }
+    github.reviews = looks[meanwhile]
+    github.set_runs(check_run(1, "lint"), check_run(2, "tests"))
+    assert run()[1]["answer"] == "ready"
+    github.reviews = [comment, approval]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    github.set_runs(check_run(1, "lint"), check_run(2, "tests"), check_run(3, "docs"))
+    assert run()[1]["answer"] == "ready"
+
+
+def test_a_comment_that_gets_an_older_time_does_not_block_a_later_check(
+    run: Run, github: FakeGitHub
+) -> None:
+    comment, approval = review(5, 9, "COMMENTED"), review(6, 8, "APPROVED", minute=1)
+    github.reviews = [comment | {"submitted_at": None}, approval]
+    assert run()[1]["answer"] == "ready"
+    github.reviews = [comment, approval]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_comments_never_change_what_a_later_check_says(
+    run: Run, github: FakeGitHub, seed: int
+) -> None:
+    # Made-up histories. Opinions come in order and stay; comments do as they like.
+    luck = Random(seed)
+    comments: list[dict[str, object]] = []
+    opinions: list[dict[str, object]] = []
+    runs = [check_run(1, "lint")]
+    base: Any = github.pull["base"]
+    kept = base["repo"]["id"]
+
+    def answer(repository_id: int) -> tuple[object, list[str]]:
+        base["repo"]["id"] = repository_id
+        output = run()[1]
+        return output["answer"], _codes(output)
+
+    for look in range(7):
+        number, minute = 10 * look + 1, 5 * look
+        if look % 2 == 0 or luck.random() < 0.5:
+            comments.append(review(number, 9, "COMMENTED", minute=minute))
+        if look == 0 or luck.random() < 0.4:
+            state = luck.choice(["APPROVED", "CHANGES_REQUESTED"])
+            reviewer = luck.choice([7, 8])
+            opinions.append(review(number + 1, reviewer, state, minute=minute + 1))
+        elif luck.random() < 0.2:
+            luck.choice(opinions)["state"] = "DISMISSED"
+        if luck.random() < 0.5:
+            runs.append(check_run(look + 2, f"job {look}"))
+        github.set_runs(*runs)
+        shown = [
+            comment | {name: None for name in TIME_AND_COMMIT if luck.random() < 0.2}
+            for comment in comments
+            if luck.random() < 0.6
+        ]
+        github.reviews = [*shown, *opinions]
+        assert answer(kept) == answer(next(REPOSITORY_IDS)), f"{look=}"
+    # An opinion that is gone still blocks, whatever the comments do.
+    github.reviews = [*comments, *opinions[1:]]
+    assert answer(kept)[0] == "cannot tell"
+
+
+@pytest.mark.parametrize("state", ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"])
+def test_any_other_saved_review_that_disappears_cannot_be_told(
+    run: Run, github: FakeGitHub, state: str
+) -> None:
+    comment = review(6, 9, "COMMENTED", minute=1)
+    github.reviews = [review(5, 8, state), comment]
+    assert run()[1]["answer"] != "cannot tell"
+    for left in ([comment], [], [comment | {"id": 5}]):
+        github.reviews = list(left)
+        assert "EVIDENCE_COHERENCE_UNCERTAIN" in _codes(run()[1])
+
+
 def _with_an_unsent_review(
     github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, object]:
@@ -516,9 +625,11 @@ def test_a_review_sent_in_the_same_second_as_a_saved_one_is_newer(
     github.reviews = [review(5, 9, state), first]
     for _ in range(2):
         assert run()[1]["answer"] == answer
-    # An older look, from before the second one, must not take its place.
+    # An older look, from before the second one, must not take its place. Without a
+    # comment it shows the same reviews that count.
     github.reviews = [first]
-    assert run()[1]["answer"] == "cannot tell"
+    older = "ready" if state == "COMMENTED" else "cannot tell"
+    assert run()[1]["answer"] == older
 
 
 @pytest.mark.parametrize(
@@ -543,8 +654,10 @@ def test_an_unsent_review_counts_from_the_moment_it_is_sent(
     assert run()[1]["answer"] == answer
     assert run()[1]["answer"] == answer
     # An older look, from before it was sent, must not take the place of the newer one.
+    # Without a comment it shows the same reviews that count.
     github.reviews = [before[0], unsent]
-    assert run()[1]["answer"] == "cannot tell"
+    older = "ready" if state == "COMMENTED" else "cannot tell"
+    assert run()[1]["answer"] == older
 
 
 def test_nothing_reported_cannot_be_told(run: Run, github: FakeGitHub) -> None:

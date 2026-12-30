@@ -1367,7 +1367,12 @@ def _compare_reviews(
     ]
     if any(not _became_dismissed(current[item], candidate[item]) for item in changed):
         return _FacetOrder.INCOMPARABLE
-    disappeared = set(current) - set(candidate)
+    # A comment never counts, so it can come and go without blocking anything.
+    disappeared = {
+        number
+        for number in set(current) - set(candidate)
+        if current[number].state != "COMMENTED"
+    }
     added = set(candidate) - set(current)
     if disappeared and (added or changed):
         return _FacetOrder.INCOMPARABLE
@@ -1380,11 +1385,18 @@ def _compare_reviews(
     # Within one second the numbers prove nothing: a review gets its number when it is
     # started. Nothing disappeared, so the look that shows more reviews is the newer one.
     current_times = [cast(datetime, item.submitted_at) for item in current.values()]
-    if current_times and min(
-        cast(datetime, item.submitted_at) for item in additions
-    ) < max(current_times):
+    sent = [
+        cast(datetime, item.submitted_at)
+        for item in additions
+        if item.state != "COMMENTED"
+    ]
+    if sent and current_times and min(sent) < max(current_times):
         return _FacetOrder.INCOMPARABLE
-    return _FacetOrder.ADVANCE
+    # New comments alone are saved, because no later opinion can be older than they are.
+    # But when others are gone, each of two looks could seem newer than the other.
+    if sent or changed or set(current) <= set(candidate):
+        return _FacetOrder.ADVANCE
+    return _FacetOrder.EQUAL
 
 
 def _has_a_place(review: NormalizedReview) -> bool:
@@ -1396,9 +1408,11 @@ def _has_a_place(review: NormalizedReview) -> bool:
 
 
 def _without_comment_commit(review: NormalizedReview) -> NormalizedReview:
-    """A comment never counts, and GitHub does not always name its commit."""
+    """A comment never counts, and GitHub does not always name its commit or time."""
 
-    return replace(review, commit_id=None) if review.state == "COMMENTED" else review
+    if review.state != "COMMENTED":
+        return review
+    return replace(review, commit_id=None, submitted_at=None)
 
 
 def _became_dismissed(before: NormalizedReview, after: NormalizedReview) -> bool:

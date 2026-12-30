@@ -71,6 +71,8 @@ the commit that was judged, and whether it was saved.
    count, even without a commit, and starting, changing or deleting it does not change the
    answer. Once sent, it counts like any other. Checks that run at the same moment each
    keep their answer.
+   A comment can come, go and return, with or without its time, and changes no answer. Any
+   other review that is gone, or that shows up later than a newer one, gives `cannot tell`.
 8. Exit code 0 means an answer was reached and saved, 2 means wrong arguments, and 1 is any
    other failure. The signal SIGTERM ends it with 143. The same requirement given twice counts once. `.` and `..` are not names
    of an owner or a repository, so they are wrong arguments.
