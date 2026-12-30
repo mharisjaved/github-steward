@@ -51,8 +51,8 @@ the commit that was judged, and whether it was saved.
    many stay on every commit forever.
    If nothing is named and nothing reported, the answer is `cannot tell`: no failure is
    not the same as a pass.
-6. A review that is only a comment never counts, also when GitHub no longer names its
-   commit. Any other sent review without a commit gives `cannot tell`.
+6. A review that is only a comment never counts, also when GitHub does not name its
+   commit or its time. Any other sent review without a commit gives `cannot tell`.
    A dismissed review no longer counts for its reviewer. When a reviewer's last review was
    dismissed, that reviewer no longer counts at all, also when an older request for changes
    was never dismissed. GitHub does the same: in 12 public pull requests looked at on

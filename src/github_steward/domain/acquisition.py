@@ -1334,8 +1334,8 @@ def _compare_reviews(
 ) -> _FacetOrder:
     # GitHub shows an unsent review only to its writer. It is no opinion yet and can be
     # changed or deleted without a trace, so it says nothing about which look is newer.
-    current_values = [item for item in current_values if item.state != "PENDING"]
-    candidate_values = [item for item in candidate_values if item.state != "PENDING"]
+    current_values = [item for item in current_values if _has_a_place(item)]
+    candidate_values = [item for item in candidate_values if _has_a_place(item)]
     if not _review_history_is_orderable(
         current_values
     ) or not _review_history_is_orderable(candidate_values):
@@ -1370,6 +1370,14 @@ def _compare_reviews(
     return _FacetOrder.ADVANCE
 
 
+def _has_a_place(review: NormalizedReview) -> bool:
+    """A comment never counts, so one without a time needs no place in the order."""
+
+    return review.state != "PENDING" and (
+        review.state != "COMMENTED" or review.submitted_at is not None
+    )
+
+
 def _without_comment_commit(review: NormalizedReview) -> NormalizedReview:
     """A comment never counts, and GitHub does not always name its commit."""
 
@@ -1390,9 +1398,7 @@ def _review_history_is_orderable(values: Sequence[NormalizedReview]) -> bool:
     try:
         normalized = normalize_reviews(values)
         if any(
-            item.commit_id is None
-            and (item.state != "COMMENTED" or item.submitted_at is None)
-            for item in normalized
+            item.commit_id is None and item.state != "COMMENTED" for item in normalized
         ):
             return False
         for head_sha in {item.commit_id for item in normalized if item.commit_id}:

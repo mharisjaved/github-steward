@@ -421,6 +421,32 @@ def test_any_other_review_without_a_commit_cannot_be_told(
     assert "REVIEW_AMBIGUITY" in _codes(run()[1])
 
 
+@pytest.mark.parametrize("without", [("submitted_at",), ("commit_id", "submitted_at")])
+def test_a_comment_without_a_time_does_not_block_a_later_check(
+    run: Run, github: FakeGitHub, without: tuple[str, ...]
+) -> None:
+    comment = review(5, 8, "COMMENTED") | dict.fromkeys(without)
+    github.reviews = [comment, review(6, 9, "APPROVED")]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    objection = review(7, 9, "CHANGES_REQUESTED", minute=1)
+    github.reviews.append(objection)
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+    # An older look, from before the objection, must not take its place.
+    github.reviews.remove(objection)
+    assert run()[1]["answer"] == "cannot tell"
+
+
+@pytest.mark.parametrize("state", ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"])
+def test_any_other_review_without_a_time_cannot_be_told(
+    run: Run, github: FakeGitHub, state: str
+) -> None:
+    github.reviews = [review(5, 8, state) | {"submitted_at": None}]
+    for _ in range(2):
+        assert "REVIEW_AMBIGUITY" in _codes(run()[1])
+
+
 @pytest.mark.parametrize("state", ["APPROVED", "CHANGES_REQUESTED"])
 def test_an_opinion_that_comes_back_with_another_commit_cannot_be_told(
     run: Run, github: FakeGitHub, state: str
