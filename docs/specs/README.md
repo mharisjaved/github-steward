@@ -10,6 +10,7 @@ behaviour changes.
 | [0002](0002-explain-the-answer.md) | Explain the answer with an LLM | Draft |
 | [0003](0003-run-by-itself.md) | Run by itself on GitHub | Released in 0.1.0 |
 | [0004](0004-check-a-release.md) | Check a release | Done by hand for 0.1.0 and 0.1.1 |
+| [0005](0005-prove-repairs.md) | Prove repairs | Built |
 
 Status is one of: Draft, Agreed, Built, Released, Dropped. Code starts at Agreed.
 

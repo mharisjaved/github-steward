@@ -1,0 +1,77 @@
+# 0005: Prove repairs
+
+Status: Built, not released
+
+## Why
+
+"I only review and accept." A yes to a repair rests on a few facts that were collected by hand: its
+test fails without it and passes with it, nothing else broke, and it can be refused without losing
+the other repairs. One command collects them, for any Python project that has its tests in pytest.
+
+## What the user sees
+
+```bash
+uv run python -m release_check repairs PROJECT START BRANCH --page repairs.html
+```
+
+```text
+3e1f0c2 fix: count the last page
+   Is the fault shown?       yes: 1 test fails without this repair and passes with it
+   Do the other tests hold?  yes: all 12 tests that passed before still pass
+   Can it be refused alone?  no: it shares lines with another repair
+```
+
+The same is on a local page, with a yes and a no to mark for each repair. The page turns the marks
+into a short text to copy.
+
+## Rules
+
+One commit is one repair and brings its own test.
+
+1. **Shown** means: at least one test in the files that the commit changes fails on the code before and
+   passes on the commit, twice, each time in a fresh copy. For the run before, only the test
+   files of the commit are laid over the older code.
+2. A commit that brings no test file gets `no test`. If its test passed before as well, fails after, was
+   skipped, or could not start on the code before, the answer is never `yes`.
+3. All tests run twice on every commit. A test that passed on the commit before and fails now is named
+   beside the commit that broke it. So is one that no longer runs.
+4. A repair can be refused alone when Git takes it out of the end of the branch without a conflict, and
+   every test passes that passed there, except those that began to pass with this repair.
+5. Whatever goes wrong with the check itself gives `could not be shown`: a run that takes too long, no
+   result from pytest, or a test that ends differently the second time.
+6. The project stays byte for byte as it is. The work happens in a temporary clone, and the copies hold
+   only what is in Git: no ignored file.
+7. The tests run with the project's own Python: `PROJECT/.venv/bin/python`, or `--python`. They get
+   the language, a `PATH` with that Python and the system, and empty temporary folders. They get no other
+   setting, so no key or token.
+8. If a test loads code from the project's folder instead of the copy, the run does not count.
+9. Titles, test names and messages from the project are shown as text, never as HTML.
+
+`--tests PATH` limits the tests, and can be repeated. `--lines FILE` adds three plain sentences for a repair:
+
+```toml
+["3e1f0c2"]
+before = "The last page is missing."
+after = "All pages are counted."
+risk = "Reports made earlier keep the old number."
+```
+
+## Not included
+
+Searching, repairing, merging, pushing, starting by itself, other languages than Python, an AI in the command,
+and branches with merge commits.
+
+## How we know it works
+
+`tests/unit/test_release_repairs.py` plants bad repairs in a made-up project. Each must be caught: the test
+passed before, another test broke, it cannot be taken out alone, the test hangs, the test never ran.
+
+## Known limits
+
+- `yes` says that this fault is gone and the known tests hold. It does not say that the repair is good.
+- The tests are code of the project and run with the rights of the user, and the network is open to them.
+  Use this only on code you would run yourself. Such code could also write its own result.
+- All commits run with the same installed packages. A repair that needs a new package cannot be shown
+  before that package is installed.
+- A test that crashes on the code before counts as failing, and the page says that it crashed. A crash can
+  also mean that the test uses something the repair adds.
