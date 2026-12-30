@@ -180,5 +180,6 @@ that nothing starts yet. It uses `application/operator_admin.py`.
 `application/preparedness.py` has an `assess` too. No command calls it: the one to read is at stop 2.
 
 **Beside the program.** `release_check/` holds the known faults, the proof check and the score for
-[checking a release](specs/0004-check-a-release.md). `action.yml` and `ops/run-on-github.sh` start the same
+[checking a release](specs/0004-check-a-release.md). `repairs.py` in it
+[proves repairs](specs/0005-prove-repairs.md). `action.yml` and `ops/run-on-github.sh` start the same
 command on GitHub.
