@@ -6,7 +6,7 @@ import json
 import os
 import signal
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from itertools import count
@@ -35,6 +35,7 @@ from github_steward.adapters.postgres.metadata import (
 )
 from github_steward.application import preparedness
 from github_steward.application.public_assessment import REASON_MEANINGS
+from github_steward.application.public_report import markdown_report
 from github_steward.domain.preparedness import PreparednessReasonCode
 
 # Saved answers for one pull request are ordered, so every test needs its own.
@@ -1548,6 +1549,75 @@ def test_a_check_that_is_stopped_after_saving_does_not_deny_its_answer(
     assert "nothing was judged" not in shown
     if when == "the answer is printed":
         assert shown.startswith("## Pull request 7: ready\n")
+
+
+@pytest.fixture
+def usual_signals() -> Iterator[None]:
+    """What a command finds in a terminal. In the background Ctrl+C can be ignored."""
+
+    before = {
+        signal.SIGTERM: signal.signal(signal.SIGTERM, signal.SIG_DFL),
+        signal.SIGINT: signal.signal(signal.SIGINT, signal.default_int_handler),
+    }
+    yield
+    after = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    for number, handler in before.items():
+        signal.signal(number, handler)
+    assert after == (signal.SIG_DFL, signal.default_int_handler)
+
+
+@pytest.mark.usefixtures("usual_signals")
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize("when", ["the answer is saved", "the report is written"])
+def test_a_stop_after_saving_waits_until_the_report_is_complete(
+    run: Run,
+    postgres_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    number: signal.Signals,
+    when: str,
+) -> None:
+    def first_stop[**P, T](then: Callable[P, T]) -> Callable[P, T]:
+        def stopped(*positional: P.args, **named: P.kwargs) -> T:
+            signal.raise_signal(number)
+            return then(*positional, **named)
+
+        return stopped
+
+    if when == "the answer is saved":
+        monkeypatch.setattr(Engine, "dispose", first_stop(Engine.dispose))
+    else:
+        monkeypatch.setattr(cli, "markdown_report", first_stop(markdown_report))
+    before = _count(postgres_engine, preparedness_assessment)
+    report = tmp_path / "report.md"
+    with pytest.raises((KeyboardInterrupt, SystemExit)) as stopped:
+        run("--report", str(report))
+    monkeypatch.undo()
+    assert _count(postgres_engine, preparedness_assessment) == before + 1
+    shown = report.read_text("utf-8")
+    assert shown.startswith("## Pull request 7: ready\n")
+    assert shown.endswith("It does not mean safe to merge.\n\n")
+    # The stop itself is not forgotten.
+    if number == signal.SIGTERM:
+        assert isinstance(stopped.value, SystemExit)
+        assert stopped.value.code == 128 + signal.SIGTERM
+    else:
+        assert isinstance(stopped.value, KeyboardInterrupt)
+
+
+@pytest.mark.usefixtures("usual_signals")
+def test_a_second_stop_does_not_wait_for_the_report(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The reader of a pipe may never come, so there must be a way out.
+    def twice(_: object) -> str:
+        signal.raise_signal(signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)
+        raise AssertionError("the second stop was not heard")
+
+    monkeypatch.setattr(cli, "markdown_report", twice)
+    with pytest.raises(KeyboardInterrupt):
+        run("--report", str(tmp_path / "report.md"))
 
 
 def test_a_check_that_is_told_to_end_says_so_in_its_report(

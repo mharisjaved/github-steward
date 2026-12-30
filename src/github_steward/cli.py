@@ -7,10 +7,10 @@ import json
 import os
 import signal
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from threading import current_thread, main_thread
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import sqlalchemy as sa
 
@@ -197,6 +197,7 @@ def _check(
     target: RepositoryTarget,
     checks: Sequence[RequiredCheck],
     statuses: Sequence[RequiredStatus],
+    hold: Callable[[], None],
 ) -> PublicAssessmentResult:
     engine = _database()
     try:
@@ -224,12 +225,13 @@ def _check(
                 unit_of_work_factory=lambda: PostgresUnitOfWork(engine),
                 envelope_factory=envelope_payload,
                 clock=clock,
+                before_commit=hold,
             ).assess(target, required_checks=checks, required_statuses=statuses)
     finally:
         engine.dispose()
 
 
-def _main_check(arguments: argparse.Namespace) -> int:
+def _main_check(arguments: argparse.Namespace, hold: Callable[[], None]) -> int:
     """Return 0 for a saved answer, 2 for wrong arguments, otherwise 1."""
 
     try:
@@ -249,13 +251,16 @@ def _main_check(arguments: argparse.Namespace) -> int:
     result = None
     written = True
     try:
-        result = _answer(target, arguments.require_check, arguments.require_status)
+        result = _answer(
+            target, arguments.require_check, arguments.require_status, hold
+        )
         if result is not None:
             print(
                 json.dumps(result.as_mapping(), separators=(",", ":"), sort_keys=True)
             )
     finally:
         # Also when the check is stopped by hand.
+        hold()
         try:
             with report:
                 report.write(
@@ -276,11 +281,12 @@ def _answer(
     target: RepositoryTarget,
     checks: Sequence[RequiredCheck],
     statuses: Sequence[RequiredStatus],
+    hold: Callable[[], None],
 ) -> PublicAssessmentResult | None:
     """Give the answer, or print one JSON value that says why there is none."""
 
     try:
-        return _check(target, checks, statuses)
+        return _check(target, checks, statuses, hold)
     except DomainValidationError as exc:
         print('{"outcome":"INVALID_REQUEST"}')
         print(str(exc), file=sys.stderr)
@@ -293,24 +299,49 @@ def _answer(
 
 
 @contextmanager
-def _end_like_by_hand() -> Iterator[None]:
-    """Let SIGTERM stop the check as Ctrl+C does, so that the report is written."""
+def _end_like_by_hand() -> Iterator[Callable[[], None]]:
+    """Let SIGTERM stop the check as Ctrl+C does, so that the report is written.
 
-    def stop(number: int, _: object) -> NoReturn:
+    After the given function is called, the first stop waits until the end of the block.
+    A second one does not: whoever reads the report may never come.
+    """
+
+    held = False
+    waiting: list[int] = []
+
+    def hold() -> None:
+        nonlocal held
+        held = True
+
+    def end(number: int) -> NoReturn:
+        if number == signal.SIGINT:
+            raise KeyboardInterrupt
         raise SystemExit(128 + number)
 
+    def stop(number: int, _: object) -> None:
+        if not held or waiting:
+            end(number)
+        waiting.append(number)
+
     # Python allows this only in the main thread. A caller's own choice stays.
-    replace = (
-        current_thread() is main_thread()
-        and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
-    )
-    if replace:
-        signal.signal(signal.SIGTERM, stop)
+    usual: dict[signal.Signals, Any] = {
+        signal.SIGTERM: signal.SIG_DFL,
+        signal.SIGINT: signal.default_int_handler,
+    }
+    replaced = [
+        number
+        for number, handler in usual.items()
+        if current_thread() is main_thread() and signal.getsignal(number) is handler
+    ]
+    for number in replaced:
+        signal.signal(number, stop)
     try:
-        yield
+        yield hold
     finally:
-        if replace:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        for number in replaced:
+            signal.signal(number, usual[number])
+    if waiting:
+        end(waiting[0])
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -330,8 +361,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(output, separators=(",", ":"), sort_keys=True))
         return 0
     if arguments.command == "check-public-pr":
-        with _end_like_by_hand():
-            return _main_check(arguments)
+        with _end_like_by_hand() as hold:
+            return _main_check(arguments, hold)
     try:
         target = RepositoryTarget(arguments.owner, arguments.repo, arguments.pull)
         result = _run(target)

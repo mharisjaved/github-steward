@@ -78,7 +78,9 @@ the commit that was judged, and whether it was saved.
    The wait is also told when the rest of that answer is damaged or cut off.
 10. The database, its tables and the report file are tried before the first GitHub request,
     so a wrong setting does not use up requests. If the check stops without an
-    answer, by hand or by the signal SIGTERM, the report says so.
+    answer, by hand or by the signal SIGTERM, the report says so. From the moment an answer is
+    saved, such a stop waits until the answer and the whole report are written. A second stop
+    does not wait.
 
 ## Not included
 
