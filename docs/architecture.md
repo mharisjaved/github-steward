@@ -109,7 +109,7 @@ flowchart TD
 
 | Doubt | Blocker |
 | --- | --- |
-| incomplete or changing facts, facts older than 10 minutes, GitHub refused or failed, a result that can be read two ways, no check reported at all, a cancelled workflow, facts that cannot be put in order | closed, draft, changes requested on the current commit, a required check or status that is missing, running or failed, a workflow that waits for approval, has not finished or could not start |
+| incomplete or changing facts, facts older than 10 minutes, GitHub refused or failed, a result that can be read two ways, no check reported at all, a workflow that was cancelled while no check shows it, facts that cannot be put in order | closed, draft, changes requested on the current commit, a required check or status that is missing, running or failed, a workflow that waits for approval, has not finished or could not start |
 
 Workflows count only when no check or status is named. The full list is `PreparednessReasonCode` in `domain/preparedness.py`.
 [Why three answers?](decisions/0003-fixed-rules-three-answers.md)
