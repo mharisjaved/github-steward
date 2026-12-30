@@ -1126,8 +1126,15 @@ def _compare_statuses(
     current_values: Sequence[NormalizedCommitStatus],
     candidate_values: Sequence[NormalizedCommitStatus],
 ) -> _FacetOrder:
-    current_by_id = {item.status_id: item for item in current_values}
     candidate_by_id = {item.status_id: item for item in candidate_values}
+    saved_values = list(current_values)
+    current_values = [
+        replace(item, updated_at=candidate_by_id[item.status_id].updated_at)
+        if item.updated_at.year < 1970 and item.status_id in candidate_by_id
+        else item
+        for item in saved_values
+    ]
+    current_by_id = {item.status_id: item for item in current_values}
     if any(
         _status_semantic_key(current_by_id[identifier])
         != _status_semantic_key(candidate_by_id[identifier])
@@ -1135,6 +1142,9 @@ def _compare_statuses(
     ):
         return _FacetOrder.INCOMPARABLE
     relations: list[_FacetOrder] = []
+    if current_values != saved_values:
+        # Versions before 0.1.0 saved an empty time. The real one takes its place.
+        relations.append(_FacetOrder.ADVANCE)
     contexts = {
         item.context_key for item in (*tuple(current_values), *tuple(candidate_values))
     }
@@ -1340,8 +1350,14 @@ def _compare_reviews(
         current_values
     ) or not _review_history_is_orderable(candidate_values):
         return _FacetOrder.INCOMPARABLE
-    current = {item.review_id: item for item in current_values}
     candidate = {item.review_id: item for item in candidate_values}
+    saved = {item.review_id: item for item in current_values}
+    current = {
+        number: replace(item, submitted_at=candidate[number].submitted_at)
+        if number in candidate and item.submitted_at and item.submitted_at.year < 1970
+        else item
+        for number, item in saved.items()
+    }
     common = set(current) & set(candidate)
     changed = [
         item
@@ -1358,7 +1374,8 @@ def _compare_reviews(
     if disappeared:
         return _FacetOrder.REGRESS
     if not added:
-        return _FacetOrder.ADVANCE if changed else _FacetOrder.EQUAL
+        # Versions before 0.1.0 saved an empty time. The real one takes its place.
+        return _FacetOrder.ADVANCE if changed or current != saved else _FacetOrder.EQUAL
     additions = [candidate[item] for item in added]
     # Within one second the numbers prove nothing: a review gets its number when it is
     # started. Nothing disappeared, so the look that shows more reviews is the newer one.

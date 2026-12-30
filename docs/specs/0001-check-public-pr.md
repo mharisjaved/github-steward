@@ -65,8 +65,8 @@ the commit that was judged, and whether it was saved.
    Only facts that are certainly newer take the place of saved ones; if the order is not
    clear, the answer is `cannot tell`. A waiting check that starts and gets its real start
    time from GitHub is newer. So is a reading that shows one more review, also when that
-   review was sent in the same second as a saved one, and a check with a real time in place
-   of a time before 1970 that an older version saved.
+   review was sent in the same second as a saved one, and a check, a status or a review with
+   a real time in place of a time before 1970 that an older version saved.
    With a token, GitHub also shows the review that its owner has not sent yet. It does not
    count, even without a commit, and starting, changing or deleting it does not change the
    answer. Once sent, it counts like any other. Checks that run at the same moment each

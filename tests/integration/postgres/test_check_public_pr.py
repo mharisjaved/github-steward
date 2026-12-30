@@ -895,6 +895,71 @@ def test_a_new_check_takes_the_place_of_a_saved_one_with_an_empty_time(
     assert run()[1]["answer"] == "ready"
 
 
+def _judge_with_an_empty_time(
+    run: Run, monkeypatch: pytest.MonkeyPatch, entry: dict[str, object], field: str
+) -> None:
+    """Save the year 1 as an older version did, then show the real time again."""
+
+    def as_before(value: str, _: str) -> datetime:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+    real, entry[field] = entry[field], "0001-01-01T00:00:00Z"
+    with monkeypatch.context() as older:
+        older.setattr(preparedness, "_github_timestamp", as_before)
+        assert run()[1]["saved"] is True
+    entry[field] = real
+
+
+@pytest.mark.parametrize("name", ["status", "review", "comment"])
+def test_a_saved_empty_time_of_a_status_or_a_review_gives_way_to_a_real_one(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    status = commit_status(1, "docs", "success")
+    opinion = review(5, 8, "COMMENTED" if name == "comment" else "APPROVED")
+    github.statuses, github.reviews = [status], [opinion]
+    if name == "status":
+        _judge_with_an_empty_time(run, monkeypatch, status, "updated_at")
+    else:
+        _judge_with_an_empty_time(run, monkeypatch, opinion, "submitted_at")
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize("name", ["status", "review"])
+def test_a_saved_empty_time_never_excuses_another_result(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    status = commit_status(1, "docs", "failure")
+    opinion = review(5, 8, "CHANGES_REQUESTED")
+    github.statuses, github.reviews = [status], [opinion]
+    if name == "status":
+        _judge_with_an_empty_time(run, monkeypatch, status, "updated_at")
+        status["state"] = "success"
+    else:
+        _judge_with_an_empty_time(run, monkeypatch, opinion, "submitted_at")
+        opinion["state"] = "APPROVED"
+    assert "EVIDENCE_COHERENCE_UNCERTAIN" in _codes(run()[1])
+
+
+@pytest.mark.parametrize("name", ["status", "review"])
+def test_an_older_entry_behind_a_saved_empty_time_cannot_be_ordered(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # The saved entry was the newest one. Its real time shows that again.
+    status = commit_status(5, "docs", "success") | {
+        "updated_at": "2026-12-26T10:05:00Z"
+    }
+    opinion = review(5, 8, "APPROVED", minute=5)
+    github.statuses, github.reviews = [status], [opinion]
+    if name == "status":
+        _judge_with_an_empty_time(run, monkeypatch, status, "updated_at")
+        github.statuses.append(commit_status(4, "docs", "failure"))
+    else:
+        _judge_with_an_empty_time(run, monkeypatch, opinion, "submitted_at")
+        github.reviews.append(review(4, 8, "CHANGES_REQUESTED"))
+    assert "EVIDENCE_COHERENCE_UNCERTAIN" in _codes(run()[1])
+
+
 @pytest.mark.parametrize("place", ["check", "status", "file"])
 def test_a_name_with_a_sign_that_cannot_be_saved_cannot_be_told(
     run: Run, github: FakeGitHub, place: str
