@@ -60,8 +60,8 @@ class Project:
         self,
         folder: Path,
         work: Path,
+        tests: Sequence[str],
         python: Path | None = None,
-        tests: Sequence[str] = (),
         seconds: float | None = None,
     ) -> None:
         self.folder, self.work = folder.resolve(), work.resolve()
@@ -118,7 +118,8 @@ class Project:
         existing = [
             name for name in self.tests if (copy / name.split("::")[0]).exists()
         ]
-        if self.tests and not existing:
+        # Without a name, pytest would run every test of the project.
+        if not existing:
             return {}
         code = [copy / path for path in self._code]
         if not (copy / "src/__init__.py").exists():
@@ -235,6 +236,11 @@ def shown(
         return _not_passed(text, bad or own, after)
     if proof := {test for test in good if before.get(test) in ("compared", "error")}:
         text = f"fails before it, passes with it: {_count(proof)}"
+        if all(before[test] == "error" for test in proof):
+            text = (
+                f"crashes before it, passes with it: {_count(proof)}. "
+                "This can also just mean that the code is new."
+            )
         return replace(_not_passed(text, proof, before, " before it"), state=State.YES)
     if good <= _passed(before):
         text = "its test passed before as well, so it shows no fault:"

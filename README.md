@@ -147,7 +147,7 @@ them, and a person decides.
 | Check a public pull request with one command ([spec](docs/specs/0001-check-public-pr.md)) | In version 0.1.0 |
 | Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | In version 0.1.0 |
 | Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Done by hand for each version: one prompt searches, plain code proves, the owner decides. The prompt finds about half: 11 of 22 known faults |
-| Prove each repair on a branch, for any Python project with pytest ([spec](docs/specs/0005-prove-repairs.md)) | Built, not released. One command writes one local page: is the fault shown, do the other tests hold, can it be refused alone |
+| Prove each repair on a branch, for the tests you name in a Python project with pytest ([spec](docs/specs/0005-prove-repairs.md)) | Built, not released. One command writes one local page: is the fault shown, do the other tests hold, can it be refused alone |
 | Explain an answer in plain language with an LLM (Release 2, [spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
 
 A first trial of the idea found a wrong `ready` in Steward itself. [How that went](docs/findings.md).

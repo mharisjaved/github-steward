@@ -23,6 +23,7 @@ from release_check.repairs import (
     hold,
     page,
     read_lines,
+    shown,
 )
 
 __all__ = ["project"]
@@ -38,6 +39,8 @@ GOOD_TEST = (
 # The slow plugins of this repository are not needed in the made-up projects.
 SETTINGS = "[pytest]\naddopts = -p no:hypothesispytest -p no:pytest_cov\n"
 MARK = "SKIP = __import__('pytest').mark.skip\n"
+
+TESTS = ("tests",)
 
 type Planted = Mapping[str, Mapping[str, Answer]]
 
@@ -66,6 +69,14 @@ def good(project: Path) -> str:
 
 def just(files: Mapping[str, str]) -> Callable[[Path], str]:
     return lambda project: commit(project, "planted", files)
+
+
+def only_new_code(project: Path) -> str:
+    """Before it, the test compares nothing: the function does not exist yet."""
+
+    code = (project / CODE).read_text() + "def triple(n):\n    return 3 * n\n"
+    test = "import sample\n\ndef test_a():\n    assert sample.triple(2) == 6\n"
+    return commit(project, "planted", {CODE: code, NEW: test})
 
 
 def breaks_another(project: Path) -> str:
@@ -207,6 +218,7 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     ),
     "good": good,
     "with company": with_company,
+    "only new code": only_new_code,
     "only a test": only_a_test,
     "stops early": stops_early,
     "weakens another": weakens_another,
@@ -249,7 +261,7 @@ def planted(tmp_path_factory: pytest.TempPathFactory) -> Planted:
         python = None if own.exists() else Path(sys.executable)
         work.mkdir()
         before = _everything(project)
-        studied = Project(project, work, python, (), 5 if name == "hangs" else 60)
+        studied = Project(project, work, TESTS, python, 5 if name == "hangs" else 60)
         found = check_repair(studied, number, "HEAD")
         # Rule 6, for each of them.
         assert _everything(project) == before
@@ -263,6 +275,19 @@ def planted(tmp_path_factory: pytest.TempPathFactory) -> Planted:
 
 def states(answers: Mapping[str, Answer]) -> tuple[State, ...]:
     return tuple(answers[question].state for question in (SHOWN, OTHERS, ALONE))
+
+
+def test_1_a_crash_before_is_said_openly(planted: Planted) -> None:
+    answer = planted["only new code"][SHOWN]
+    assert answer.state is State.YES
+    assert answer.text == (
+        "crashes before it, passes with it: 1 test. "
+        "This can also just mean that the code is new."
+    )
+    # One failed comparison among the crashes is enough.
+    before = {"t.py::a": "error", "t.py::b": "compared"}
+    after = dict.fromkeys(before, "passed")
+    assert shown({"t.py"}, {}, before, after).text.startswith("fails before it")
 
 
 def test_1_a_good_repair_may_have_company(planted: Planted) -> None:
@@ -363,7 +388,7 @@ def test_5_a_fault_in_the_tool_is_never_a_yes(
     number = repair(project)
     monkeypatch.setattr("release_check.repairs.run_tests", fail)
     (tmp_path / "work").mkdir()
-    studied = Project(project, tmp_path / "work", Path(sys.executable))
+    studied = Project(project, tmp_path / "work", TESTS, Path(sys.executable))
     assert states(check_repair(studied, number, "HEAD")) == (State.UNKNOWN,) * 3
 
 
@@ -397,6 +422,12 @@ def test_the_command_writes_the_page(
     lines.write_text(f'["{number[:7]}"]\nbefore = "wrong <b> for 3"\n')
     command = ["repairs", str(project), "HEAD^", "HEAD", "--lines", str(lines)]
     command += ["--python", sys.executable, "--page"]
+    # Never all tests by itself: one of them could reach a real service.
+    assert main([*command, str(target)]) == 1
+    assert main([*command, str(target), "--tests", ""]) == 1
+    assert "touch nothing real" in capsys.readouterr().err
+    assert not target.exists()
+    command[1:1] = ["--tests", "tests"]
     assert main([*command, str(target)]) == 0
     assert "Is the fault shown?       yes" in capsys.readouterr().out
     assert "wrong &lt;b&gt; for 3" in target.read_text()
@@ -407,7 +438,7 @@ def test_the_command_writes_the_page(
 
 def test_a_project_without_pytest_is_refused(project: Path, tmp_path: Path) -> None:
     with pytest.raises(RunFailed, match="no Python with pytest"):
-        Project(project, tmp_path)
+        Project(project, tmp_path, TESTS)
 
 
 def test_only_one_straight_line_of_commits(project: Path) -> None:

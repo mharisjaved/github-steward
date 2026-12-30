@@ -27,6 +27,9 @@ from release_check.repairs import (
 from release_check.score import BadAnswer, score
 
 REPOSITORY = Path(__file__).resolve().parents[1]
+WHY_TESTS = (
+    "name the tests that touch nothing real, because others could reach a real service"
+)
 
 
 def _check(work: Path) -> int:
@@ -85,6 +88,8 @@ def _repairs(arguments: argparse.Namespace) -> int:
         raise ValueError("the page may not be written into the project")
     if not target.parent.is_dir():
         raise ValueError(f"no folder for the page: {target.parent}")
+    if not arguments.tests or "" in arguments.tests:
+        raise ValueError(f"--tests PATH is missing: {WHY_TESTS}")
     commits = commits_between(folder, arguments.start, arguments.branch)
     lines = read_lines(arguments.lines, commits) if arguments.lines else {}
     # Not in a folder of a project: pytest also looks for settings in the folders above.
@@ -92,7 +97,7 @@ def _repairs(arguments: argparse.Namespace) -> int:
         prefix="repairs-", ignore_cleanup_errors=True
     ) as work:
         project = Project(
-            folder, Path(work), arguments.python, arguments.tests, arguments.seconds
+            folder, Path(work), arguments.tests, arguments.python, arguments.seconds
         )
         repairs = check_repairs(project, commits, lines)
     target.write_text(page(repairs, folder.name, arguments.start), encoding="utf-8")
@@ -122,7 +127,7 @@ def main(command: Sequence[str] | None = None) -> int:
     repairs.add_argument("branch", help="one commit for each repair")
     repairs.add_argument("--page", type=Path, required=True, help="where it is written")
     repairs.add_argument("--python", type=Path, help="default: its .venv/bin/python")
-    repairs.add_argument("--tests", action="append", default=[], help="only these")
+    repairs.add_argument("--tests", action="append", help=f"required: {WHY_TESTS}")
     repairs.add_argument("--lines", type=Path, help="three plain sentences each, TOML")
     repairs.add_argument("--seconds", type=float, help="for one run, default 120")
     arguments = parser.parse_args(command)

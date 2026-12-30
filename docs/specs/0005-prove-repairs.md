@@ -11,7 +11,7 @@ the other repairs. One command collects them, for any Python project that has it
 ## What the user sees
 
 ```bash
-uv run python -m release_check repairs PROJECT START BRANCH --page repairs.html
+uv run python -m release_check repairs PROJECT START BRANCH --tests tests --page repairs.html
 ```
 
 ```text
@@ -31,7 +31,7 @@ One commit is one repair and brings its own test.
 1. **Shown** means: at least one test in the files that the commit changes fails on the code before and
    passes on the commit, twice, each time in a fresh copy. For the run before, only the test
    files of the commit are laid over the older code. All tests run each time, because one test can
-   depend on what another one loads.
+   depend on what another one loads. "All tests" always means those named with `--tests`.
 2. A commit that brings no test file gets `no test`. If its test passed before as well, fails after, was
    skipped, or could not start on the code before, the answer is never `yes`.
 3. A test that passed on the commit before and fails now is named beside the commit that broke it. So is one
@@ -50,8 +50,9 @@ One commit is one repair and brings its own test.
    turned to the copy. If a test loads code from the folder all the same, the run does not count.
 9. Titles, test names and messages from the project are shown as text, never as HTML.
 
-`--tests PATH` limits the tests, and can be repeated. `--seconds N` is the limit for one run, 120 by
-default. `--lines FILE` adds three plain sentences for a repair:
+`--tests PATH` is required and can be repeated: name the tests that touch nothing real, because others could
+reach a real service. No other test runs. `--seconds N` is the limit for one run, 120 by default.
+`--lines FILE` adds three plain sentences for a repair:
 
 ```toml
 ["3e1f0c2"]
@@ -81,5 +82,5 @@ other cases there were found by a review that tried to get a wrong `yes`.
 - Commands that the project installs, such as its own command line program, are not on the `PATH`, because
   they start the code in its folder. A test that calls one by name does not pass here.
 - A repair can also be a changed setting or data file. The page does not tell that from changed code.
-- A test that crashes on the code before counts as failing, and the page says that it crashed. A crash can
-  also mean that the test uses something the repair adds.
+- A test that crashes on the code before counts as failing. A crash can also mean that the test uses
+  something the repair adds. If no test failed at its own comparison, the answer says so without unfolding.
