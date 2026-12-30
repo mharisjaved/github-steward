@@ -117,7 +117,7 @@ pictures, a [walk through the code](docs/code-walk.md) along one check, the
 ## Limits
 
 - Public repositories only. The command uses no login, and GitHub allows 60
-  such requests an hour. One check takes at least 17, so about three an hour. Long lists
+  such requests an hour. One check takes at least 19, so about three an hour. Long lists
   take more. If the
   setting `GITHUB_STEWARD_TOKEN` holds a GitHub token, that token's higher limit counts.
 - It cannot know about a required check that never reported, because GitHub does not

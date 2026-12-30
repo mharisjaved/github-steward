@@ -85,9 +85,9 @@ limit ends the reading at once.
 
 `_read_pass` calls `read_facet` once for each facet. `read_facet` picks the address for a facet. `_pages` reads that list to its end.
 
-**Read closely** the last `if` inside the loop of `_pages`. Reviews and commit statuses have no total. So a full
+**Read closely** the last `if` inside the loop of `_pages`. Reviews and commit statuses have no total. So a
 page that names no next page may be the end, or may have lost its link. The next page is asked for to find
-out ([what that costs](architecture.md#how-many-requests)).
+out, after a page that is not full only in one of the two passes ([what that costs](architecture.md#how-many-requests)).
 
 Back in `application/preparedness.py`, `_normalize_facets` turns GitHub's data into strict values. Data with
 an unexpected shape stops the reading.

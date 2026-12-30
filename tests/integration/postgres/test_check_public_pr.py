@@ -606,7 +606,7 @@ def test_a_commit_that_arrives_during_reading_gets_a_second_try(
     github._answer = arriving  # type: ignore[method-assign]
     code, output, _ = run()
     assert (code, output["answer"]) == (0, "ready")
-    assert len(github.requests) > 17
+    assert len(github.requests) > 19
 
 
 def test_a_check_that_moves_to_the_next_page_gets_a_second_try(
@@ -1146,6 +1146,37 @@ def test_a_full_page_that_comes_again_and_again_is_not_read_to_the_limit(
     assert len(github.requests) < 17
 
 
+@pytest.mark.parametrize("name", ["reviews", "statuses"])
+@pytest.mark.parametrize("kept", [0, 1, 99])
+@pytest.mark.parametrize("always", [True, False])
+def test_a_short_page_without_any_link_is_not_taken_for_the_last_one(
+    run: Run, github: FakeGitHub, name: str, kept: int, always: bool
+) -> None:
+    # The entry that blocks is on page 2, and nothing in page 1 tells that it exists.
+    _lengthen(github, name, 101)
+    answer = github._answer
+    damaged = 0
+
+    def short(request: httpx.Request) -> httpx.Response:
+        nonlocal damaged
+        response = answer(request)
+        first_page = request.url.path.endswith(f"/{name}") and (
+            "page" not in request.url.params
+        )
+        if not first_page or (damaged and not always):
+            return response
+        damaged += 1
+        return httpx.Response(200, json=response.json()[:kept])
+
+    github._answer = short  # type: ignore[method-assign]
+    code, output, _ = run()
+    if always:
+        assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+        assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    else:
+        assert (code, output["answer"]) == (0, "not ready")
+
+
 @pytest.mark.parametrize("name", ["files", "commits", "check-runs", "check-suites"])
 def test_a_list_with_a_total_shows_by_itself_that_a_page_is_missing(
     run: Run, github: FakeGitHub, name: str
@@ -1154,7 +1185,9 @@ def test_a_list_with_a_total_shows_by_itself_that_a_page_is_missing(
     _without_links(github, name)
     code, output, _ = run()
     assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
-    assert not any("page=2" in request for request in github.requests)
+    assert not any(
+        f"/{name}?" in request and "page=2" in request for request in github.requests
+    )
 
 
 @pytest.mark.parametrize(
@@ -1173,14 +1206,16 @@ def test_a_list_with_a_total_shows_by_itself_that_a_page_is_missing(
         ("check-suites", 100, 1),
     ],
 )
-def test_only_a_full_list_without_a_total_costs_one_more_request(
+def test_a_list_without_a_total_costs_one_request_more_to_find_its_end(
     run: Run, github: FakeGitHub, name: str, length: int, pages: int
 ) -> None:
     if length:
         _lengthen(github, name, length)
     assert run()[1]["saved"] is True
-    # Every list is read twice, and the pull request itself three times.
-    assert len(github.requests) == 17 + 2 * (pages - 1)
+    # Every list is read twice, and the pull request itself three times. The page after a
+    # full last one is asked for in both readings, the page after a short one only once.
+    short = 1 if name in {"reviews", "statuses"} and length and length % 100 == 0 else 2
+    assert len(github.requests) == 17 + 2 * (pages - 1) + short
 
 
 @pytest.mark.parametrize("length", [1, 100, 101, 200, 201, 350])
@@ -1260,8 +1295,8 @@ def test_a_workflow_that_moves_to_the_next_page_gets_a_second_try(
     code, output, _ = run()
     assert moved
     assert (code, output["answer"]) == (0, "ready")
-    # One complete reading takes 19 requests here, so the first one was given up.
-    assert len(github.requests) > 19
+    # One complete reading takes 21 requests here, so the first one was given up.
+    assert len(github.requests) > 21
 
 
 @pytest.mark.parametrize("identifier", [None, "500", True])

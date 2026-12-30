@@ -88,13 +88,14 @@ runs and commit statuses. [Why twice?](decisions/0002-read-everything-twice.md)
 
 | Case | Requests |
 | --- | --- |
-| Ordinary: every list fits on one page | 3 looks + 2 passes × 7 kinds = 17 |
+| Ordinary: every list fits on one page | 3 looks + 2 passes × 7 kinds + 2 looks behind the end = 19 |
 | A list has another page | 2 more for each page, one in each pass |
-| The last page of the reviews or of the statuses is exactly full (100 entries) | 2 more for that list |
+| The last page of the reviews or of the statuses is exactly full (100 entries) | 1 more for that list |
 | Something changed during the first try | Up to the same again |
 
-The third case is there because GitHub gives no total for these two lists. A full page without a next one can
-be the end, or it has lost its link. Only asking for the next page tells.
+The looks behind the end are there because GitHub gives no total for the reviews and the statuses. A page
+without a next one can be the end, or it has lost its link. Only asking for the next page tells. Both passes must
+agree, so one of the two is enough. A full page is the likelier place for a next one, so there both passes ask.
 
 ## 3. How the answer is decided
 

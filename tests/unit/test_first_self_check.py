@@ -183,7 +183,7 @@ def test_1_a_workflow_on_the_second_page_is_found(run: Run, github: FakeGitHub) 
     github.suites = [check_suite(500 + index, app_id=254) for index in range(100)]
     github.suites.append(check_suite(2, "completed", "startup_failure"))
     _, output = run()
-    assert (output["answer"], len(github.requests)) == ("not ready", 19)
+    assert (output["answer"], len(github.requests)) == ("not ready", 21)
 
 
 # 3. A commit pushed while Steward reads
@@ -401,4 +401,4 @@ def test_5_control_good_and_malformed_arguments(run: Run, github: FakeGitHub) ->
     assert github.requests == []
     code, output = run("--require-check", "15368:lint", "--require-status", "docs")
     assert (code, output["answer"]) == (0, "ready")
-    assert len(github.requests) == 17
+    assert len(github.requests) == 19

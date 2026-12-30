@@ -24,6 +24,7 @@ start again once, then answer `cannot tell`.
 
 ## What it costs
 
-At least 17 requests per check, so about three checks an hour without signing in. A very
+At least 17 requests per check, so about three checks an hour without signing in. Since
+2026-12-31 it is 19, to be sure where the reviews and the statuses end. A very
 busy pull request may get `cannot tell`. Two equal readings make a mix very unlikely; they
 do not prove it impossible.

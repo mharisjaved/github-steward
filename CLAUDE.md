@@ -31,7 +31,7 @@ All of them must pass before a merge into `dev`. Show the output, not only "it p
 - `tests/architecture` compares with older commits, so it needs the full Git history. It
   also pins the allowed dependencies: change both on purpose.
 - Never edit a migration that is on `main`. Add a new one; there must be exactly one newest.
-- The live command has 60 GitHub requests an hour and uses at least 17 per check.
+- The live command has 60 GitHub requests an hour and uses at least 19 per check.
 - `GS-I1` to `GS-I8` in names and comments are the first eight build steps. They are only labels.
 
 ## Rules
