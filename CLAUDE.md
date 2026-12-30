@@ -49,6 +49,6 @@ All of them must pass before a merge into `dev`. Show the output, not only "it p
   accepted the result. A session that builds a card does not push or merge.
 - For anything with an LLM: run the test set on every change to the prompt or model, and write
   down score, cost and time.
-- Keep documents few. In `docs`: architecture, security, findings, decisions, specs and one page
-  for each release. Plans,
-  cards and logs do not belong in this repository.
+- Keep documents few. In `docs`: architecture, a walk through the code, security, findings,
+  decisions, specs and one page for each release. Plans, cards and logs do not belong in this
+  repository.

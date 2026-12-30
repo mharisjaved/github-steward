@@ -1,7 +1,10 @@
 # GitHub Steward
 
 GitHub Steward reads a pull request and answers one question: is it ready for a
-person to review? The answer is always one of three:
+person to review?
+
+It saves you from opening a pull request that is still a draft, has a failed check, or waits
+for its author. The answer comes with its reasons and is always one of three:
 
 | Answer | Meaning |
 | --- | --- |
@@ -9,25 +12,14 @@ person to review? The answer is always one of three:
 | `not ready` | Something specific stands in the way. Each reason is listed. |
 | `cannot tell` | The facts could not be read reliably, or no check has reported. It never guesses. |
 
+Two ways to use it, both for public repositories:
+
+- **[One command](#try-it)** on your computer, for one pull request.
+- **[By itself](#run-it-by-itself)** on GitHub, each time your tests finish. No server needed.
+
 It only reads. It never comments, approves, merges or changes anything on GitHub.
 `ready` means ready to be looked at. It does not mean correct, safe, or fit to merge.
-
-## Where it is going
-
-The goal is **a trusted gate before `main`**: AI agents look for hidden faults, plain code proves
-them, and a person decides.
-
-| Part | State |
-| --- | --- |
-| Check a public pull request with one command ([spec](docs/specs/0001-check-public-pr.md)) | In version 0.1.0 |
-| Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | In version 0.1.0 |
-| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Done by hand for each version: one prompt searches, plain code proves, the owner decides. The prompt finds about half: 11 of 22 known faults |
-| Explain an answer in plain language with an LLM (Release 2, [spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
-
-A first trial of the idea found a wrong `ready` in Steward itself. [How that went](docs/findings.md).
-
-[Version 0.1.1](docs/releases/0.1.1.md): what is repaired, what was checked before it, and how many known
-faults are open. Before it: [0.1.0](docs/releases/0.1.0.md).
+What was checked, and how many known faults are open: [version 0.1.1](docs/releases/0.1.1.md).
 
 ## Try it
 
@@ -104,9 +96,6 @@ It can only read. It never downloads or runs code from the pull request. To pin 
 `main` with a version such as `v0.1.1`, or with a commit id, which nobody can move. What it does exactly, and what it misses, is in
 [the spec](docs/specs/0003-run-by-itself.md).
 
-More depth: the [architecture](docs/architecture.md), the
-[reasons behind it](docs/decisions/README.md) and the [security position](docs/security.md).
-
 ## How it works
 
 1. **Read twice.** Files, commits, reviews, requested reviewers, checks and statuses are
@@ -120,6 +109,10 @@ More depth: the [architecture](docs/architecture.md), the
 The code keeps these apart: `domain` holds the rules, `application` the steps,
 `ports` the interfaces, and `adapters` GitHub, PostgreSQL and the web. An automatic
 check (`lint-imports`) stops the inner layers from depending on the outer ones.
+
+To understand it in depth, read in this order: the [architecture](docs/architecture.md) in
+pictures, a [walk through the code](docs/code-walk.md) along one check, the
+[reasons behind it](docs/decisions/README.md) and the [security position](docs/security.md).
 
 ## Limits
 
@@ -143,6 +136,23 @@ check (`lint-imports`) stops the inner layers from depending on the outer ones.
   a limit per visitor in front of them before they do.
 
 It is not a finished product and has not been used in production.
+
+## Where it is going
+
+The goal is **a trusted gate before `main`**: AI agents look for hidden faults, plain code proves
+them, and a person decides.
+
+| Part | State |
+| --- | --- |
+| Check a public pull request with one command ([spec](docs/specs/0001-check-public-pr.md)) | In version 0.1.0 |
+| Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | In version 0.1.0 |
+| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Done by hand for each version: one prompt searches, plain code proves, the owner decides. The prompt finds about half: 11 of 22 known faults |
+| Explain an answer in plain language with an LLM (Release 2, [spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
+
+A first trial of the idea found a wrong `ready` in Steward itself. [How that went](docs/findings.md).
+
+[Version 0.1.1](docs/releases/0.1.1.md): what is repaired, what was checked before it, and how many known
+faults are open. Before it: [0.1.0](docs/releases/0.1.0.md).
 
 ## Development
 

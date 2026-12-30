@@ -91,7 +91,7 @@ runs and commit statuses. [Why twice?](decisions/0002-read-everything-twice.md)
 | Ordinary: every list fits on one page | 3 looks + 2 passes × 7 kinds = 17 |
 | A list has another page | 2 more for each page, one in each pass |
 | The last page of the reviews or of the statuses is exactly full (100 entries) | 2 more for that list |
-| Something changed during the first try | The same again |
+| Something changed during the first try | Up to the same again |
 
 The third case is there because GitHub gives no total for these two lists. A full page without a next one can
 be the end, or it has lost its link. Only asking for the next page tells.
@@ -118,9 +118,9 @@ Workflows count only when no check or status is named. The full list is `Prepare
 
 ```mermaid
 flowchart TD
-    infra["infrastructure<br/>holds the GitHub App key"] --> adapters
+    infra["infrastructure<br/>clock<br/>token broker: not started"] --> adapters
     infra --> ports
-    adapters["adapters<br/>GitHub, PostgreSQL, web"] --> app
+    adapters["adapters<br/>GitHub, PostgreSQL<br/>web: not started"] --> app
     app["application<br/>the steps"] --> ports["ports<br/>interfaces"]
     app --> domain
     ports --> domain["domain<br/>rules and values"]
@@ -128,7 +128,7 @@ flowchart TD
 
 Arrows show who uses whom; every layer may also use `domain`. `cli.py` sits outside and joins the pieces. The build fails if an
 inner layer imports an outer one. [Why?](decisions/0001-one-program-strict-layers.md)
-`infrastructure` also holds the clock, the one part of it that the command uses. Which file does what is in the
+"Not started" means written and tested, but nothing starts it yet. Which file does what is in the
 [walk through the code](code-walk.md).
 
 ## 5. The life of a job (full service only)
