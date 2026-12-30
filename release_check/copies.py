@@ -127,7 +127,7 @@ def run_tests(
     tests: Sequence[str],
     *,
     python: str = sys.executable,
-    options: Sequence[str] = ("--import-mode=importlib",),
+    options: Sequence[str] = ("--import-mode=importlib", "-p", "no:cacheprovider"),
     settings: Mapping[str, str] | None = None,
     seconds: float | None = None,
 ) -> Mapping[str, str]:
@@ -148,7 +148,7 @@ def run_tests(
     )
     command = [
         *(python, "-m", "pytest", "-p", "steward_recorder"),
-        *("-p", "no:cacheprovider", "-q", "--tb=short", *options),
+        *("-q", "--tb=short", *options),
         *tests,
     ]
     # The database tests refuse to start next to another run on the same server.

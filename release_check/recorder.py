@@ -16,6 +16,11 @@ import pytest
 ELSEWHERE = "code from elsewhere"
 
 _results: dict[str, str] = {}
+_compared: set[str] = set()
+
+
+def is_test_file(path: Path) -> bool:
+    return path.match("test_*.py") or path.match("*_test.py")
 
 
 def is_test_code(path: Path) -> bool:
@@ -24,8 +29,7 @@ def is_test_code(path: Path) -> bool:
     return (
         bool({"tests", "test"} & set(path.parts[:-1]))
         or path.name == "conftest.py"
-        or path.match("test_*.py")
-        or path.match("*_test.py")
+        or is_test_file(path)
     )
 
 
@@ -48,30 +52,24 @@ def _failed_at_its_comparison(
 def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
-    report = yield
+    if call.excinfo and _failed_at_its_comparison(call.excinfo, item.config.rootpath):
+        _compared.add(item.nodeid)
+    return (yield)
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     if report.skipped:
         outcome = "skipped"
     elif report.passed:
         outcome = "passed"
-    elif call.when != "call":
+    elif report.when != "call":
         outcome = "setup"
-    elif call.excinfo is not None and _failed_at_its_comparison(
-        call.excinfo, item.config.rootpath
-    ):
-        outcome = "compared"
     else:
-        outcome = "error"
-    before = _results.get(item.nodeid, "passed")
+        outcome = "compared" if report.nodeid in _compared else "error"
+    before = _results.get(report.nodeid, "passed")
     # A failure while cleaning up spoils the result, whatever the test itself said.
     if before == "passed" or outcome == "setup":
-        _results[item.nodeid] = outcome
-    return report
-
-
-def pytest_runtest_logreport(report: pytest.TestReport) -> None:
-    # Parts of a test, such as subtests, do not pass through the hook above.
-    if report.failed and _results.get(report.nodeid, "passed") == "passed":
-        _results[report.nodeid] = "error"
+        _results[report.nodeid] = outcome
 
 
 def pytest_collectreport(report: pytest.CollectReport) -> None:
@@ -91,15 +89,16 @@ def _code_from(project: Path) -> str | None:
         file = getattr(module, "__file__", None)
         if isinstance(file, str):
             path = Path(file).resolve()
-            if path.is_relative_to(project) and not path.is_relative_to(
-                Path(sys.prefix).resolve()
-            ):
+            if path.is_relative_to(project) and "site-packages" not in path.parts:
                 return str(path)
     return None
 
 
-def pytest_sessionfinish(exitstatus: int) -> None:
-    if exitstatus in (pytest.ExitCode.INTERRUPTED, pytest.ExitCode.INTERNAL_ERROR):
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    # Only a run that went through all its tests counts. In a run with several
+    # processes, the first one has all the reports.
+    stopped = exitstatus not in (0, 1, 5) or session.shouldstop or session.shouldfail
+    if stopped or hasattr(session.config, "workerinput"):
         return
     project = os.environ.get("RELEASE_CHECK_PROJECT")
     if project and (file := _code_from(Path(project))):

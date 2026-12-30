@@ -16,9 +16,9 @@ uv run python -m release_check repairs PROJECT START BRANCH --page repairs.html
 
 ```text
 3e1f0c2 fix: count the last page
-   Is the fault shown?       yes: 1 test fails without this repair and passes with it
-   Do the other tests hold?  yes: all 12 tests that passed before still pass
-   Can it be refused alone?  no: it shares lines with another repair
+   Is the fault shown?       yes: fails before it, passes with it: 1 test
+   Do the other tests hold?  yes: the other tests still pass: 12 tests
+   Can it be refused alone?  no: a later repair changes the same lines, so it needs a hand:
 ```
 
 The same is on a local page, with a yes and a no to mark for each repair. The page turns the marks
@@ -30,24 +30,28 @@ One commit is one repair and brings its own test.
 
 1. **Shown** means: at least one test in the files that the commit changes fails on the code before and
    passes on the commit, twice, each time in a fresh copy. For the run before, only the test
-   files of the commit are laid over the older code.
+   files of the commit are laid over the older code. All tests run each time, because one test can
+   depend on what another one loads.
 2. A commit that brings no test file gets `no test`. If its test passed before as well, fails after, was
    skipped, or could not start on the code before, the answer is never `yes`.
-3. All tests run twice on every commit. A test that passed on the commit before and fails now is named
-   beside the commit that broke it. So is one that no longer runs.
+3. A test that passed on the commit before and fails now is named beside the commit that broke it. So is one
+   that no longer runs. A commit that changes older tests gets a `yes` that names them, because a
+   weaker test also passes. With nothing to compare, the answer is `no test`.
 4. A repair can be refused alone when Git takes it out of the end of the branch without a conflict, and
    every test passes that passed there, except those that began to pass with this repair.
 5. Whatever goes wrong with the check itself gives `could not be shown`: a run that takes too long, no
-   result from pytest, or a test that ends differently the second time.
+   result from pytest, a run that stopped early, or a test that ends differently the second time.
 6. The project stays byte for byte as it is. The work happens in a temporary clone, and the copies hold
    only what is in Git: no ignored file.
-7. The tests run with the project's own Python: `PROJECT/.venv/bin/python`, or `--python`. They get
-   the language, a `PATH` with that Python and the system, and empty temporary folders. They get no other
-   setting, so no key or token.
-8. If a test loads code from the project's folder instead of the copy, the run does not count.
+7. The tests run with the project's own packages: those of `PROJECT/.venv/bin/python`, or of `--python`.
+   They get the language, a `PATH` with that Python and the system, and empty temporary folders. They get
+   no other setting, so no key or token.
+8. The code that is tested is the copy. An installed link to the project's folder, as `uv sync` makes, is
+   turned to the copy. If a test loads code from the folder all the same, the run does not count.
 9. Titles, test names and messages from the project are shown as text, never as HTML.
 
-`--tests PATH` limits the tests, and can be repeated. `--lines FILE` adds three plain sentences for a repair:
+`--tests PATH` limits the tests, and can be repeated. `--seconds N` is the limit for one run, 120 by
+default. `--lines FILE` adds three plain sentences for a repair:
 
 ```toml
 ["3e1f0c2"]
@@ -64,7 +68,8 @@ and branches with merge commits.
 ## How we know it works
 
 `tests/unit/test_release_repairs.py` plants bad repairs in a made-up project. Each must be caught: the test
-passed before, another test broke, it cannot be taken out alone, the test hangs, the test never ran.
+passed before, another test broke, it cannot be taken out alone, the test hangs, the test never ran. The
+other cases there were found by a review that tried to get a wrong `yes`.
 
 ## Known limits
 
@@ -73,5 +78,8 @@ passed before, another test broke, it cannot be taken out alone, the test hangs,
   Use this only on code you would run yourself. Such code could also write its own result.
 - All commits run with the same installed packages. A repair that needs a new package cannot be shown
   before that package is installed.
+- Commands that the project installs, such as its own command line program, are not on the `PATH`, because
+  they start the code in its folder. A test that calls one by name does not pass here.
+- A repair can also be a changed setting or data file. The page does not tell that from changed code.
 - A test that crashes on the code before counts as failing, and the page says that it crashed. A crash can
   also mean that the test uses something the repair adds.

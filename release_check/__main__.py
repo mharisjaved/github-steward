@@ -83,6 +83,8 @@ def _repairs(arguments: argparse.Namespace) -> int:
     folder, target = arguments.project.resolve(), arguments.page.resolve()
     if target.is_relative_to(folder):
         raise ValueError("the page may not be written into the project")
+    if not target.parent.is_dir():
+        raise ValueError(f"no folder for the page: {target.parent}")
     commits = commits_between(folder, arguments.start, arguments.branch)
     lines = read_lines(arguments.lines, commits) if arguments.lines else {}
     # Not in a folder of a project: pytest also looks for settings in the folders above.
