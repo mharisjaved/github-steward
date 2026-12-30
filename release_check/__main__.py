@@ -1,7 +1,9 @@
-"""Step A of spec 0004: check the known faults, hand out a version, score an answer."""
+"""Check a release (step A of spec 0004) and prove repairs (spec 0005)."""
 
 import argparse
 import sys
+import tempfile
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -15,6 +17,13 @@ from release_check.known import (
     usable,
 )
 from release_check.proof import Verdict
+from release_check.repairs import (
+    Project,
+    check_repairs,
+    commits_between,
+    page,
+    read_lines,
+)
 from release_check.score import BadAnswer, score
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -70,7 +79,30 @@ def _score(version: KnownVersion, folder: Path, work: Path) -> int:
     return 0
 
 
-def main() -> int:
+def _repairs(arguments: argparse.Namespace) -> int:
+    folder, target = arguments.project.resolve(), arguments.page.resolve()
+    if target.is_relative_to(folder):
+        raise ValueError("the page may not be written into the project")
+    commits = commits_between(folder, arguments.start, arguments.branch)
+    lines = read_lines(arguments.lines, commits) if arguments.lines else {}
+    # Not in a folder of a project: pytest also looks for settings in the folders above.
+    with tempfile.TemporaryDirectory(
+        prefix="repairs-", ignore_cleanup_errors=True
+    ) as work:
+        project = Project(
+            folder, Path(work), arguments.python, arguments.tests, arguments.seconds
+        )
+        repairs = check_repairs(project, commits, lines)
+    target.write_text(page(repairs, folder.name, arguments.start), encoding="utf-8")
+    for repair in repairs:
+        print(f"{repair.commit[:7]} {ascii(repair.title)[1:-1]}")
+        for question, answer in repair.answers.items():
+            print(f"   {question:26}{answer.state}: {ascii(answer.text)[1:-1]}")
+    print(f"The page: {target}")
+    return 0
+
+
+def main(command: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="release_check", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="can every known fault be used?")
@@ -82,8 +114,19 @@ def main() -> int:
     judge.add_argument("version")
     judge.add_argument("folder", type=Path)
     judge.add_argument("--work", type=Path, required=True)
-    arguments = parser.parse_args()
+    repairs = commands.add_parser("repairs", help="prove each repair on a branch")
+    repairs.add_argument("project", type=Path)
+    repairs.add_argument("start", help="the commit before the first repair")
+    repairs.add_argument("branch", help="one commit for each repair")
+    repairs.add_argument("--page", type=Path, required=True, help="where it is written")
+    repairs.add_argument("--python", type=Path, help="default: its .venv/bin/python")
+    repairs.add_argument("--tests", action="append", default=[], help="only these")
+    repairs.add_argument("--lines", type=Path, help="three plain sentences each, TOML")
+    repairs.add_argument("--seconds", type=float, help="for one run, default 120")
+    arguments = parser.parse_args(command)
     try:
+        if arguments.command == "repairs":
+            return _repairs(arguments)
         if arguments.command == "check":
             return _check(arguments.work)
         version = known_version(arguments.version)
