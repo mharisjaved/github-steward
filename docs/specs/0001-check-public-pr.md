@@ -22,6 +22,8 @@ the commit that was judged, and whether it was saved.
 2. All facts are read twice. If the readings differ, everything is read once more from the
    start. If they still differ, the answer is `cannot tell`. A pull request with more than
    3,000 files or 250 commits gets `cannot tell` after one request: GitHub lists no more.
+   A list that does not surely end within 100 pages is too large as well: `cannot tell`,
+   with that reason.
    A list counts only when all of it was read. If GitHub names a later page that was not
    read, or lists one entry twice, a part may be missing: `cannot tell`.
    Files, commits, checks and workflows have a total that must fit. Reviews and statuses

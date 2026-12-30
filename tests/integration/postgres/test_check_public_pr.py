@@ -1253,6 +1253,27 @@ def test_a_list_that_gets_shorter_while_it_is_read_gets_a_second_try(
     assert (code, output["answer"]) == (0, "ready")
 
 
+@pytest.mark.parametrize("name", ["reviews", "statuses"])
+@pytest.mark.parametrize("length", [10_000, 10_001])
+def test_a_list_that_is_too_long_is_named_as_such(
+    run: Run, github: FakeGitHub, name: str, length: int
+) -> None:
+    # Exactly 100 full pages could go on, and page 101 is never asked for.
+    _lengthen(github, name, length)
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_CAP_EXCEEDED"]
+    assert not any("&page=101" in request for request in github.requests)
+
+
+def test_a_first_page_that_names_too_many_pages_is_named_as_too_long(
+    run: Run, github: FakeGitHub
+) -> None:
+    _lengthen(github, "statuses", 10_001)
+    _with_all_page_links(github, lambda page, links: None)
+    assert _codes(run()[1]) == ["EVIDENCE_CAP_EXCEEDED"]
+
+
 @pytest.mark.parametrize("name", ["check-suites", "check-runs"])
 def test_a_list_shorter_than_its_own_total_cannot_be_told(
     run: Run, github: FakeGitHub, name: str
