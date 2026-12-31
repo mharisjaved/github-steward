@@ -14,6 +14,8 @@ from contextlib import nullcontext, suppress
 from pathlib import Path
 from threading import Lock
 
+from release_check.recorder import ELSEWHERE
+
 DATABASE_SETTING = "GS_TEST_DATABASE_ADMIN_URL"
 SECONDS_PER_RUN = 120
 SECONDS_TO_CLEAN_UP = 10
@@ -27,11 +29,11 @@ class RunFailed(Exception):
 
 def full_commit(repository: Path, name: str) -> str:
     return (
-        _git(repository, "rev-parse", "--verify", f"{name}^{{commit}}").decode().strip()
+        git(repository, "rev-parse", "--verify", f"{name}^{{commit}}").decode().strip()
     )
 
 
-def _git(repository: Path, *arguments: str) -> bytes:
+def git(repository: Path, *arguments: str) -> bytes:
     done = subprocess.run(
         ["git", "-C", str(repository), *arguments], capture_output=True, check=False
     )
@@ -41,28 +43,39 @@ def _git(repository: Path, *arguments: str) -> bytes:
 
 
 def changed_files(repository: Path, start: str, end: str) -> tuple[str, ...]:
-    names = _git(repository, "diff", "--name-only", "-z", start, end).decode()
+    names = git(repository, "diff", "--name-only", "-z", start, end).decode()
     return tuple(name for name in names.split("\0") if name)
 
 
 def change_between(repository: Path, start: str, end: str) -> bytes:
-    return _git(repository, "diff", start, end, "--", ".", ":!.afef")
+    return git(repository, "diff", start, end, "--", ".", ":!.afef")
 
 
-def fresh_copy(repository: Path, commit: str, destination: Path) -> Path:
-    """Unpack one commit without its history, so that nothing in it tells the future."""
+def fresh_copy(
+    repository: Path, commit: str, destination: Path, files: Sequence[str] = ()
+) -> Path:
+    """Unpack one commit without its history, so that nothing in it tells the future.
 
-    archive = _git(repository, "archive", "--format=tar", commit)
-    destination.mkdir(parents=True)
-    with tarfile.open(fileobj=io.BytesIO(archive)) as files:
-        files.extractall(destination, filter="data")
+    With `files`, only these are unpacked, over a copy that exists already.
+    """
+
+    only = ("--", *files) if files else ()
+    archive = git(
+        repository, "--literal-pathspecs", "archive", "--format=tar", commit, *only
+    )
+    destination.mkdir(parents=True, exist_ok=bool(files))
+    with tarfile.open(fileobj=io.BytesIO(archive)) as unpacked:
+        unpacked.extractall(destination, filter="data")
     return destination
+
+
+def kept(*names: str) -> dict[str, str]:
+    return {name: os.environ[name] for name in names if name in os.environ}
 
 
 def _environment(copy: Path, scratch: Path) -> dict[str, str]:
     # Only what the tests need. A key or token of the person who starts this stays out.
-    kept = ("PATH", "LANG", "LC_ALL", DATABASE_SETTING)
-    return {name: os.environ[name] for name in kept if name in os.environ} | {
+    return kept("LANG", "LC_ALL") | {
         "HOME": str(scratch),
         "PYTHONPATH": os.pathsep.join([str(copy / "src"), str(scratch)]),
         "PYTHONDONTWRITEBYTECODE": "1",
@@ -70,7 +83,13 @@ def _environment(copy: Path, scratch: Path) -> dict[str, str]:
     }
 
 
-def _run(command: Sequence[str], folder: Path, scratch: Path) -> str:
+def _run(
+    command: Sequence[str],
+    folder: Path,
+    scratch: Path,
+    settings: Mapping[str, str],
+    seconds: float,
+) -> str:
     # A short path of its own: sockets cannot have a name of more than about 100 signs.
     with (
         tempfile.TemporaryDirectory(prefix="rc-", ignore_cleanup_errors=True) as short,
@@ -79,21 +98,21 @@ def _run(command: Sequence[str], folder: Path, scratch: Path) -> str:
         process = subprocess.Popen(
             command,
             cwd=folder,
-            env=_environment(folder, scratch) | {"TMPDIR": short},
+            env={**_environment(folder, scratch), **settings, "TMPDIR": short},
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
         try:
-            process.wait(SECONDS_PER_RUN)
+            process.wait(seconds)
         except subprocess.TimeoutExpired as error:
             # The recorder turns this into a normal stop. A run that is only killed
             # leaves its throwaway database behind.
             process.terminate()
             with suppress(subprocess.TimeoutExpired):
                 process.wait(SECONDS_TO_CLEAN_UP)
-            raise RunFailed(f"no result after {SECONDS_PER_RUN} seconds") from error
+            raise RunFailed(f"no result after {seconds:g} seconds") from error
         finally:
             # Also what a test started and did not stop.
             with suppress(ProcessLookupError):
@@ -102,8 +121,19 @@ def _run(command: Sequence[str], folder: Path, scratch: Path) -> str:
     return (scratch / "output.txt").read_text(errors="replace")
 
 
-def run_tests(copy: Path, scratch: Path, tests: Sequence[str]) -> Mapping[str, str]:
+def run_tests(
+    copy: Path,
+    scratch: Path,
+    tests: Sequence[str],
+    *,
+    python: str = sys.executable,
+    options: Sequence[str] = ("--import-mode=importlib", "-p", "no:cacheprovider"),
+    settings: Mapping[str, str] | None = None,
+    seconds: float | None = None,
+) -> Mapping[str, str]:
     """Run tests in a copy. Answer how each ended.
+
+    `settings` are the environment variables for a project other than this one.
 
     `passed`, `compared` (failed at its own comparison), `error` (crashed), `skipped`, or
     `setup` (failed before or after the test itself).
@@ -117,17 +147,25 @@ def run_tests(copy: Path, scratch: Path, tests: Sequence[str]) -> Mapping[str, s
         Path(__file__).with_name("recorder.py"), scratch / "steward_recorder.py"
     )
     command = [
-        *(sys.executable, "-m", "pytest", "-p", "steward_recorder"),
-        *("-p", "no:cacheprovider", "--import-mode=importlib", "-q", "--tb=short"),
+        *(python, "-m", "pytest", "-p", "steward_recorder"),
+        *("-q", "--tb=short", *options),
         *tests,
     ]
     # The database tests refuse to start next to another run on the same server.
     needs_database = any("integration/postgres" in test for test in tests)
     with _one_at_a_time if needs_database else nullcontext():
-        output = _run(command, copy, scratch)
+        output = _run(
+            command,
+            copy,
+            scratch,
+            kept("PATH", DATABASE_SETTING) if settings is None else settings,
+            SECONDS_PER_RUN if seconds is None else seconds,
+        )
     try:
         results: dict[str, str] = json.loads((scratch / "results.json").read_text())
     except (OSError, ValueError) as error:
         last = output.strip().splitlines()[-1:]
         raise RunFailed(f"pytest gave no result: {''.join(last)}") from error
+    if elsewhere := results.get(ELSEWHERE):
+        raise RunFailed(f"the tests used code that is not in the copy: {elsewhere}")
     return results

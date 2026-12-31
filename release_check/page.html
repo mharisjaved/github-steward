@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Repairs of {{ name }}</title>
+<style>
+:root { color-scheme: light; --page: #fbfaf7; --text: #21201c; --quiet: #625f57; --line: #d9d5cb;
+  --look: #96400b; --mark: #1d5c4d; --on-mark: #fff; }
+:root[data-theme=dark] { color-scheme: dark; --page: #1b1c1a; --text: #ebe8e0; --quiet: #aaa69b;
+  --line: #44443f; --look: #f3a56c; --mark: #8fd0bd; --on-mark: #14231f; }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 46rem; padding: 1.5rem 1.25rem 4rem; background: var(--page);
+  color: var(--text); font: 1rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
+header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 0; }
+h2 { font-size: 1.15rem; line-height: 1.35; margin: 0 0 .5rem; }
+section { border-top: 1px solid var(--line); margin-top: 1.75rem; padding-top: 1.25rem; }
+dl { display: grid; grid-template-columns: 13rem 1fr; gap: .2rem 1rem; margin: 0 0 .9rem; }
+dt, .quiet { color: var(--quiet); }
+dd { margin: 0; }
+.look { color: var(--look); }
+details { display: inline-block; vertical-align: top; }
+ul { margin: .3rem 0; padding-left: 1.2rem; font-size: .9rem; }
+button, label, summary { cursor: pointer; }
+button, label, textarea { border: 1px solid var(--quiet); border-radius: 4px; background: none;
+  color: inherit; font: inherit; }
+button, label { display: inline-block; min-height: 2.75rem; padding: .55rem 1.1rem; }
+fieldset { border: 0; margin: 0; padding: 0; }
+legend { float: left; margin: .55rem 1rem 0 0; padding: 0; }
+label input { margin: 0 .5rem 0 0; accent-color: currentColor; }
+label:has(:checked) { background: var(--mark); color: var(--on-mark); }
+label:focus-within, :focus-visible { outline: 3px solid var(--look); outline-offset: 2px; }
+label input:focus-visible { outline: none; }
+textarea { display: block; width: 100%; padding: .7rem; margin-bottom: .7rem; }
+@media (max-width: 36rem) { dl { grid-template-columns: 1fr; } dd { margin-bottom: .5rem; } }
+</style>
+</head>
+<body data-key="{{ repairs[-1].commit }}" data-start="{{ start }}">
+<header>
+  <h1>{{ repairs|length }} repair{{ "" if repairs|length == 1 else "s" }} of {{ name }}</h1>
+  <button type="button" id="theme">Dark</button>
+</header>
+<p>Mark yes or no for each, then copy your answer at the end.
+"Yes" to the first two questions means: this fault is gone and the known tests hold. It does not
+mean that the repair is good.</p>
+{% for repair in repairs %}
+<section data-commit="{{ repair.commit[:7] }}">
+  <h2>{{ loop.index }}. {{ repair.title }}</h2>
+  <dl>
+  {% for key, word in [("before", "Before"), ("after", "After"), ("risk", "What could go wrong")] %}
+  {% if repair.lines[key] %}<dt>{{ word }}</dt><dd>{{ repair.lines[key] }}</dd>{% endif %}
+  {% endfor %}
+  </dl>
+  <dl>
+  {% for question, answer in repair.answers.items() %}
+  <dt>{{ question }}</dt>
+  <dd><strong{% if answer.state != "yes" %} class="look"{% endif %}>{{ answer.state|capitalize }}</strong>:
+    {% if answer.details %}<details><summary>{{ answer.text }}</summary>
+    <ul>{% for line in answer.details %}<li>{{ line }}</li>{% endfor %}</ul></details>
+    {% else %}{{ answer.text }}{% endif %}</dd>
+  {% endfor %}
+  </dl>
+  <fieldset>
+    <legend>Accept <span class="quiet">{{ repair.commit[:7] }}</span>?</legend>
+    <label><input type="radio" name="{{ repair.commit }}" value="yes">Yes</label>
+    <label><input type="radio" name="{{ repair.commit }}" value="no">No</label>
+  </fieldset>
+</section>
+{% endfor %}
+<section>
+  <h2><label for="answer" style="all: unset">Your answer</label></h2>
+  <textarea id="answer" rows="{{ repairs|length + 2 }}" readonly></textarea>
+  <button type="button" id="copy">Copy</button> <span id="copied" role="status"></span>
+</section>
+<script>
+const root = document.documentElement, key = "repairs-" + document.body.dataset.key;
+const answer = document.getElementById("answer"), theme = document.getElementById("theme");
+const read = name => { try { return localStorage.getItem(name); } catch { return null; } };
+const keep = (name, value) => { try { localStorage.setItem(name, value); } catch { /* not kept */ } };
+function show(name) {
+  root.dataset.theme = name;
+  theme.textContent = name === "dark" ? "Light" : "Dark";
+}
+show(read("repairs-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+theme.onclick = () => { show(root.dataset.theme === "dark" ? "light" : "dark"); keep("repairs-theme", root.dataset.theme); };
+function write() {
+  const marks = {};
+  const lines = [...document.querySelectorAll("section[data-commit]")].map(part => {
+    const mark = part.querySelector("input:checked");
+    if (mark) marks[mark.name] = mark.value;
+    return `${mark ? mark.value : "not marked"}: ${part.dataset.commit} ${part.querySelector("h2").textContent}`;
+  });
+  answer.value = [`Repairs after ${document.body.dataset.start}:`, ...lines].join("\n");
+  document.getElementById("copied").textContent = "";
+  return marks;
+}
+const saved = JSON.parse(read(key) || "{}");
+for (const box of document.querySelectorAll("input")) {
+  box.checked = saved[box.name] === box.value;
+  box.onchange = () => keep(key, JSON.stringify(write()));
+}
+write();
+document.getElementById("copy").onclick = () => {
+  answer.select();
+  document.getElementById("copied").textContent = document.execCommand("copy")
+    ? "Copied. Paste it into the chat." : "Press Ctrl+C to copy.";
+};
+</script>
+</body>
+</html>

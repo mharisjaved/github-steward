@@ -1,6 +1,6 @@
 # 0001: Check a public pull request
 
-Status: Released in 0.1.0. Written on 2026-12-26, together with the code and not before
+Status: Released in 0.1.0, repaired in 0.1.1. Written on 2026-12-26, together with the code and not before
 it. Later specs come first.
 
 ## Why
@@ -22,11 +22,13 @@ the commit that was judged, and whether it was saved.
 2. All facts are read twice. If the readings differ, everything is read once more from the
    start. If they still differ, the answer is `cannot tell`. A pull request with more than
    3,000 files or 250 commits gets `cannot tell` after one request: GitHub lists no more.
+   A list that does not surely end within 100 pages is too large as well: `cannot tell`,
+   with that reason.
    A list counts only when all of it was read. If GitHub names a later page that was not
    read, or lists one entry twice, a part may be missing: `cannot tell`.
    Files, commits, checks and workflows have a total that must fit. Reviews and statuses
-   have none. So when their last page is full (100 entries), the page after it is asked for
-   as well, once in each reading. A page of theirs that is not full although another one
+   have none. So the page after their last one is asked for as well: in each reading when the
+   last page is full (100 entries), otherwise in one of the two, which must agree. A page of theirs that is not full although another one
    follows, or that GitHub named but is empty, misses an entry: `cannot tell`. On
    2026-12-30, 33 real pages with a next one were all full.
    A time before 1970 is no real time, and neither is one with digits of another script:
@@ -44,13 +46,13 @@ the commit that was judged, and whether it was saved.
    shared names and none was in this situation.
    A workflow on GitHub that never started a job shows no check, so the state of each
    workflow counts too. Not finished, waiting for approval, and failed before its first
-   check are `not ready`. Cancelled, or not passed while no check shows it, is `cannot tell`,
+   check are `not ready`. Cancelled or not passed, while no check shows it, is `cannot tell`,
    because GitHub does not say whether another run replaced it. Empty entries of other apps do not count:
    many stay on every commit forever.
    If nothing is named and nothing reported, the answer is `cannot tell`: no failure is
    not the same as a pass.
-6. A review that is only a comment never counts, also when GitHub no longer names its
-   commit. Any other sent review without a commit gives `cannot tell`.
+6. A review that is only a comment never counts, also when GitHub does not name its
+   commit or its time. Any other sent review without a commit gives `cannot tell`.
    A dismissed review no longer counts for its reviewer. When a reviewer's last review was
    dismissed, that reviewer no longer counts at all, also when an older request for changes
    was never dismissed. GitHub does the same: in 12 public pull requests looked at on
@@ -63,14 +65,16 @@ the commit that was judged, and whether it was saved.
    Only facts that are certainly newer take the place of saved ones; if the order is not
    clear, the answer is `cannot tell`. A waiting check that starts and gets its real start
    time from GitHub is newer. So is a reading that shows one more review, also when that
-   review was sent in the same second as a saved one, and a real time in place of a time
-   before 1970 that an older version saved.
+   review was sent in the same second as a saved one, and a check, a status or a review with
+   a real time in place of a time before 1970 that an older version saved.
    With a token, GitHub also shows the review that its owner has not sent yet. It does not
    count, even without a commit, and starting, changing or deleting it does not change the
    answer. Once sent, it counts like any other. Checks that run at the same moment each
    keep their answer.
+   A comment can come, go and return, with or without its time, and changes no answer. Any
+   other review that is gone, or that shows up later than a newer one, gives `cannot tell`.
 8. Exit code 0 means an answer was reached and saved, 2 means wrong arguments, and 1 is any
-   other failure. The same requirement given twice counts once. `.` and `..` are not names
+   other failure. The signal SIGTERM ends it with 143. The same requirement given twice counts once. `.` and `..` are not names
    of an owner or a repository, so they are wrong arguments.
 9. When a request limit of GitHub is reached, the output says when to try again: after the
    wait that GitHub names, or when the hourly limit starts anew. If both are reached, the
@@ -78,7 +82,9 @@ the commit that was judged, and whether it was saved.
    The wait is also told when the rest of that answer is damaged or cut off.
 10. The database, its tables and the report file are tried before the first GitHub request,
     so a wrong setting does not use up requests. If the check stops without an
-    answer, by hand or by the signal SIGTERM, the report says so.
+    answer, by hand or by the signal SIGTERM, the report says so. From the moment an answer is
+    saved, such a stop waits until the answer and the whole report are written. A second stop
+    does not wait.
 
 ## Not included
 

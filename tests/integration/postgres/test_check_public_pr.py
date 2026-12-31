@@ -6,11 +6,12 @@ import json
 import os
 import signal
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
+from random import Random
 from threading import Barrier, Event, Thread, current_thread
 from typing import Any
 
@@ -35,10 +36,12 @@ from github_steward.adapters.postgres.metadata import (
 )
 from github_steward.application import preparedness
 from github_steward.application.public_assessment import REASON_MEANINGS
+from github_steward.application.public_report import markdown_report
 from github_steward.domain.preparedness import PreparednessReasonCode
 
 # Saved answers for one pull request are ordered, so every test needs its own.
 REPOSITORY_IDS = count(910_000)
+TIME_AND_COMMIT = ("submitted_at", "commit_id")
 
 type Run = Callable[..., tuple[int, dict[str, object], str]]
 
@@ -341,13 +344,14 @@ def test_an_older_review_does_not_hide_two_opinions_in_one_second(
 def test_an_added_review_older_than_the_newest_saved_one_cannot_be_ordered(
     run: Run, github: FakeGitHub
 ) -> None:
+    # A comment marks a time too, although it never counts itself.
     saved: list[object] = [
-        review(1, 8, "COMMENTED"),
+        review(1, 8, "APPROVED"),
         review(3, 8, "COMMENTED", minute=2),
     ]
     github.reviews = saved
     assert run()[1]["answer"] == "ready"
-    github.reviews = [*saved, review(2, 9, "COMMENTED", minute=1)]
+    github.reviews = [*saved, review(2, 9, "APPROVED", minute=1)]
     assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
 
 
@@ -420,6 +424,32 @@ def test_any_other_review_without_a_commit_cannot_be_told(
     assert "REVIEW_AMBIGUITY" in _codes(run()[1])
 
 
+@pytest.mark.parametrize("without", [("submitted_at",), ("commit_id", "submitted_at")])
+def test_a_comment_without_a_time_does_not_block_a_later_check(
+    run: Run, github: FakeGitHub, without: tuple[str, ...]
+) -> None:
+    comment = review(5, 8, "COMMENTED") | dict.fromkeys(without)
+    github.reviews = [comment, review(6, 9, "APPROVED")]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    objection = review(7, 9, "CHANGES_REQUESTED", minute=1)
+    github.reviews.append(objection)
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+    # An older look, from before the objection, must not take its place.
+    github.reviews.remove(objection)
+    assert run()[1]["answer"] == "cannot tell"
+
+
+@pytest.mark.parametrize("state", ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"])
+def test_any_other_review_without_a_time_cannot_be_told(
+    run: Run, github: FakeGitHub, state: str
+) -> None:
+    github.reviews = [review(5, 8, state) | {"submitted_at": None}]
+    for _ in range(2):
+        assert "REVIEW_AMBIGUITY" in _codes(run()[1])
+
+
 @pytest.mark.parametrize("state", ["APPROVED", "CHANGES_REQUESTED"])
 def test_an_opinion_that_comes_back_with_another_commit_cannot_be_told(
     run: Run, github: FakeGitHub, state: str
@@ -432,6 +462,112 @@ def test_an_opinion_that_comes_back_with_another_commit_cannot_be_told(
     assert run()[1]["answer"] == "cannot tell"
     opinion["commit_id"] = review(5, 8, state)["commit_id"]
     assert run()[1]["answer"] == first
+
+
+def test_a_saved_comment_that_disappears_does_not_block_a_later_check(
+    run: Run, github: FakeGitHub
+) -> None:
+    approval, comment = review(5, 8, "APPROVED"), review(6, 9, "COMMENTED", minute=1)
+    github.reviews = [approval, comment]
+    assert run()[1]["answer"] == "ready"
+    github.reviews = [approval]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    # A new objection counts, also when it comes together with the loss of a comment.
+    github.reviews = [approval, review(7, 9, "CHANGES_REQUESTED", minute=2)]
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+    # An older look, from before the objection, must not take its place.
+    github.reviews = [approval, comment]
+    assert run()[1]["answer"] == "cannot tell"
+
+
+@pytest.mark.parametrize("meanwhile", ["gone", "without a time", "another one"])
+def test_a_comment_that_returns_does_not_block_a_later_check(
+    run: Run, github: FakeGitHub, meanwhile: str
+) -> None:
+    comment, approval = review(5, 9, "COMMENTED"), review(6, 8, "APPROVED", minute=1)
+    github.reviews = [comment, approval]
+    assert run()[1]["answer"] == "ready"
+    # One look differs, and is saved because a second check has passed.
+    looks: dict[str, list[object]] = {
+        "gone": [approval],
+        "without a time": [comment | {"submitted_at": None}, approval],
+        "another one": [approval, review(7, 9, "COMMENTED", minute=2)],
+    }
+    github.reviews = looks[meanwhile]
+    github.set_runs(check_run(1, "lint"), check_run(2, "tests"))
+    assert run()[1]["answer"] == "ready"
+    github.reviews = [comment, approval]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    github.set_runs(check_run(1, "lint"), check_run(2, "tests"), check_run(3, "docs"))
+    assert run()[1]["answer"] == "ready"
+
+
+def test_a_comment_that_gets_an_older_time_does_not_block_a_later_check(
+    run: Run, github: FakeGitHub
+) -> None:
+    comment, approval = review(5, 9, "COMMENTED"), review(6, 8, "APPROVED", minute=1)
+    github.reviews = [comment | {"submitted_at": None}, approval]
+    assert run()[1]["answer"] == "ready"
+    github.reviews = [comment, approval]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_comments_never_change_what_a_later_check_says(
+    run: Run, github: FakeGitHub, seed: int
+) -> None:
+    # Made-up histories. Opinions come in order and stay; comments do as they like.
+    luck = Random(seed)
+    comments: list[dict[str, object]] = []
+    opinions: list[dict[str, object]] = []
+    runs = [check_run(1, "lint")]
+    base: Any = github.pull["base"]
+    kept = base["repo"]["id"]
+
+    def answer(repository_id: int) -> tuple[object, list[str]]:
+        base["repo"]["id"] = repository_id
+        output = run()[1]
+        return output["answer"], _codes(output)
+
+    for look in range(7):
+        number, minute = 10 * look + 1, 5 * look
+        if look % 2 == 0 or luck.random() < 0.5:
+            comments.append(review(number, 9, "COMMENTED", minute=minute))
+        if look == 0 or luck.random() < 0.4:
+            state = luck.choice(["APPROVED", "CHANGES_REQUESTED"])
+            reviewer = luck.choice([7, 8])
+            opinions.append(review(number + 1, reviewer, state, minute=minute + 1))
+        elif luck.random() < 0.2:
+            luck.choice(opinions)["state"] = "DISMISSED"
+        if luck.random() < 0.5:
+            runs.append(check_run(look + 2, f"job {look}"))
+        github.set_runs(*runs)
+        shown = [
+            comment | {name: None for name in TIME_AND_COMMIT if luck.random() < 0.2}
+            for comment in comments
+            if luck.random() < 0.6
+        ]
+        github.reviews = [*shown, *opinions]
+        assert answer(kept) == answer(next(REPOSITORY_IDS)), f"{look=}"
+    # An opinion that is gone still blocks, whatever the comments do.
+    github.reviews = [*comments, *opinions[1:]]
+    assert answer(kept)[0] == "cannot tell"
+
+
+@pytest.mark.parametrize("state", ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"])
+def test_any_other_saved_review_that_disappears_cannot_be_told(
+    run: Run, github: FakeGitHub, state: str
+) -> None:
+    comment = review(6, 9, "COMMENTED", minute=1)
+    github.reviews = [review(5, 8, state), comment]
+    assert run()[1]["answer"] != "cannot tell"
+    for left in ([comment], [], [comment | {"id": 5}]):
+        github.reviews = list(left)
+        assert "EVIDENCE_COHERENCE_UNCERTAIN" in _codes(run()[1])
 
 
 def _with_an_unsent_review(
@@ -489,9 +625,11 @@ def test_a_review_sent_in_the_same_second_as_a_saved_one_is_newer(
     github.reviews = [review(5, 9, state), first]
     for _ in range(2):
         assert run()[1]["answer"] == answer
-    # An older look, from before the second one, must not take its place.
+    # An older look, from before the second one, must not take its place. Without a
+    # comment it shows the same reviews that count.
     github.reviews = [first]
-    assert run()[1]["answer"] == "cannot tell"
+    older = "ready" if state == "COMMENTED" else "cannot tell"
+    assert run()[1]["answer"] == older
 
 
 @pytest.mark.parametrize(
@@ -516,8 +654,10 @@ def test_an_unsent_review_counts_from_the_moment_it_is_sent(
     assert run()[1]["answer"] == answer
     assert run()[1]["answer"] == answer
     # An older look, from before it was sent, must not take the place of the newer one.
+    # Without a comment it shows the same reviews that count.
     github.reviews = [before[0], unsent]
-    assert run()[1]["answer"] == "cannot tell"
+    older = "ready" if state == "COMMENTED" else "cannot tell"
+    assert run()[1]["answer"] == older
 
 
 def test_nothing_reported_cannot_be_told(run: Run, github: FakeGitHub) -> None:
@@ -606,7 +746,7 @@ def test_a_commit_that_arrives_during_reading_gets_a_second_try(
     github._answer = arriving  # type: ignore[method-assign]
     code, output, _ = run()
     assert (code, output["answer"]) == (0, "ready")
-    assert len(github.requests) > 17
+    assert len(github.requests) > 19
 
 
 def test_a_check_that_moves_to_the_next_page_gets_a_second_try(
@@ -866,6 +1006,71 @@ def test_a_new_check_takes_the_place_of_a_saved_one_with_an_empty_time(
         assert run()[1]["saved"] is True
     github.set_runs(check_run(2, "lint"))
     assert run()[1]["answer"] == "ready"
+
+
+def _judge_with_an_empty_time(
+    run: Run, monkeypatch: pytest.MonkeyPatch, entry: dict[str, object], field: str
+) -> None:
+    """Save the year 1 as an older version did, then show the real time again."""
+
+    def as_before(value: str, _: str) -> datetime:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+    real, entry[field] = entry[field], "0001-01-01T00:00:00Z"
+    with monkeypatch.context() as older:
+        older.setattr(preparedness, "_github_timestamp", as_before)
+        assert run()[1]["saved"] is True
+    entry[field] = real
+
+
+@pytest.mark.parametrize("name", ["status", "review", "comment"])
+def test_a_saved_empty_time_of_a_status_or_a_review_gives_way_to_a_real_one(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    status = commit_status(1, "docs", "success")
+    opinion = review(5, 8, "COMMENTED" if name == "comment" else "APPROVED")
+    github.statuses, github.reviews = [status], [opinion]
+    if name == "status":
+        _judge_with_an_empty_time(run, monkeypatch, status, "updated_at")
+    else:
+        _judge_with_an_empty_time(run, monkeypatch, opinion, "submitted_at")
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize("name", ["status", "review"])
+def test_a_saved_empty_time_never_excuses_another_result(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    status = commit_status(1, "docs", "failure")
+    opinion = review(5, 8, "CHANGES_REQUESTED")
+    github.statuses, github.reviews = [status], [opinion]
+    if name == "status":
+        _judge_with_an_empty_time(run, monkeypatch, status, "updated_at")
+        status["state"] = "success"
+    else:
+        _judge_with_an_empty_time(run, monkeypatch, opinion, "submitted_at")
+        opinion["state"] = "APPROVED"
+    assert "EVIDENCE_COHERENCE_UNCERTAIN" in _codes(run()[1])
+
+
+@pytest.mark.parametrize("name", ["status", "review"])
+def test_an_older_entry_behind_a_saved_empty_time_cannot_be_ordered(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # The saved entry was the newest one. Its real time shows that again.
+    status = commit_status(5, "docs", "success") | {
+        "updated_at": "2026-12-26T10:05:00Z"
+    }
+    opinion = review(5, 8, "APPROVED", minute=5)
+    github.statuses, github.reviews = [status], [opinion]
+    if name == "status":
+        _judge_with_an_empty_time(run, monkeypatch, status, "updated_at")
+        github.statuses.append(commit_status(4, "docs", "failure"))
+    else:
+        _judge_with_an_empty_time(run, monkeypatch, opinion, "submitted_at")
+        github.reviews.append(review(4, 8, "CHANGES_REQUESTED"))
+    assert "EVIDENCE_COHERENCE_UNCERTAIN" in _codes(run()[1])
 
 
 @pytest.mark.parametrize("place", ["check", "status", "file"])
@@ -1146,6 +1351,37 @@ def test_a_full_page_that_comes_again_and_again_is_not_read_to_the_limit(
     assert len(github.requests) < 17
 
 
+@pytest.mark.parametrize("name", ["reviews", "statuses"])
+@pytest.mark.parametrize("kept", [0, 1, 99])
+@pytest.mark.parametrize("always", [True, False])
+def test_a_short_page_without_any_link_is_not_taken_for_the_last_one(
+    run: Run, github: FakeGitHub, name: str, kept: int, always: bool
+) -> None:
+    # The entry that blocks is on page 2, and nothing in page 1 tells that it exists.
+    _lengthen(github, name, 101)
+    answer = github._answer
+    damaged = 0
+
+    def short(request: httpx.Request) -> httpx.Response:
+        nonlocal damaged
+        response = answer(request)
+        first_page = request.url.path.endswith(f"/{name}") and (
+            "page" not in request.url.params
+        )
+        if not first_page or (damaged and not always):
+            return response
+        damaged += 1
+        return httpx.Response(200, json=response.json()[:kept])
+
+    github._answer = short  # type: ignore[method-assign]
+    code, output, _ = run()
+    if always:
+        assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+        assert _codes(output) == ["EVIDENCE_UNSTABLE"]
+    else:
+        assert (code, output["answer"]) == (0, "not ready")
+
+
 @pytest.mark.parametrize("name", ["files", "commits", "check-runs", "check-suites"])
 def test_a_list_with_a_total_shows_by_itself_that_a_page_is_missing(
     run: Run, github: FakeGitHub, name: str
@@ -1154,7 +1390,9 @@ def test_a_list_with_a_total_shows_by_itself_that_a_page_is_missing(
     _without_links(github, name)
     code, output, _ = run()
     assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
-    assert not any("page=2" in request for request in github.requests)
+    assert not any(
+        f"/{name}?" in request and "page=2" in request for request in github.requests
+    )
 
 
 @pytest.mark.parametrize(
@@ -1173,14 +1411,16 @@ def test_a_list_with_a_total_shows_by_itself_that_a_page_is_missing(
         ("check-suites", 100, 1),
     ],
 )
-def test_only_a_full_list_without_a_total_costs_one_more_request(
+def test_a_list_without_a_total_costs_one_request_more_to_find_its_end(
     run: Run, github: FakeGitHub, name: str, length: int, pages: int
 ) -> None:
     if length:
         _lengthen(github, name, length)
     assert run()[1]["saved"] is True
-    # Every list is read twice, and the pull request itself three times.
-    assert len(github.requests) == 17 + 2 * (pages - 1)
+    # Every list is read twice, and the pull request itself three times. The page after a
+    # full last one is asked for in both readings, the page after a short one only once.
+    short = 1 if name in {"reviews", "statuses"} and length and length % 100 == 0 else 2
+    assert len(github.requests) == 17 + 2 * (pages - 1) + short
 
 
 @pytest.mark.parametrize("length", [1, 100, 101, 200, 201, 350])
@@ -1215,6 +1455,27 @@ def test_a_list_that_gets_shorter_while_it_is_read_gets_a_second_try(
     _with_all_page_links(github, shorten)
     code, output, _ = run()
     assert (code, output["answer"]) == (0, "ready")
+
+
+@pytest.mark.parametrize("name", ["reviews", "statuses"])
+@pytest.mark.parametrize("length", [10_000, 10_001])
+def test_a_list_that_is_too_long_is_named_as_such(
+    run: Run, github: FakeGitHub, name: str, length: int
+) -> None:
+    # Exactly 100 full pages could go on, and page 101 is never asked for.
+    _lengthen(github, name, length)
+    code, output, _ = run()
+    assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_CAP_EXCEEDED"]
+    assert not any("&page=101" in request for request in github.requests)
+
+
+def test_a_first_page_that_names_too_many_pages_is_named_as_too_long(
+    run: Run, github: FakeGitHub
+) -> None:
+    _lengthen(github, "statuses", 10_001)
+    _with_all_page_links(github, lambda page, links: None)
+    assert _codes(run()[1]) == ["EVIDENCE_CAP_EXCEEDED"]
 
 
 @pytest.mark.parametrize("name", ["check-suites", "check-runs"])
@@ -1260,8 +1521,8 @@ def test_a_workflow_that_moves_to_the_next_page_gets_a_second_try(
     code, output, _ = run()
     assert moved
     assert (code, output["answer"]) == (0, "ready")
-    # One complete reading takes 19 requests here, so the first one was given up.
-    assert len(github.requests) > 19
+    # One complete reading takes 21 requests here, so the first one was given up.
+    assert len(github.requests) > 21
 
 
 @pytest.mark.parametrize("identifier", [None, "500", True])
@@ -1513,6 +1774,75 @@ def test_a_check_that_is_stopped_after_saving_does_not_deny_its_answer(
     assert "nothing was judged" not in shown
     if when == "the answer is printed":
         assert shown.startswith("## Pull request 7: ready\n")
+
+
+@pytest.fixture
+def usual_signals() -> Iterator[None]:
+    """What a command finds in a terminal. In the background Ctrl+C can be ignored."""
+
+    before = {
+        signal.SIGTERM: signal.signal(signal.SIGTERM, signal.SIG_DFL),
+        signal.SIGINT: signal.signal(signal.SIGINT, signal.default_int_handler),
+    }
+    yield
+    after = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    for number, handler in before.items():
+        signal.signal(number, handler)
+    assert after == (signal.SIG_DFL, signal.default_int_handler)
+
+
+@pytest.mark.usefixtures("usual_signals")
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize("when", ["the answer is saved", "the report is written"])
+def test_a_stop_after_saving_waits_until_the_report_is_complete(
+    run: Run,
+    postgres_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    number: signal.Signals,
+    when: str,
+) -> None:
+    def first_stop[**P, T](then: Callable[P, T]) -> Callable[P, T]:
+        def stopped(*positional: P.args, **named: P.kwargs) -> T:
+            signal.raise_signal(number)
+            return then(*positional, **named)
+
+        return stopped
+
+    if when == "the answer is saved":
+        monkeypatch.setattr(Engine, "dispose", first_stop(Engine.dispose))
+    else:
+        monkeypatch.setattr(cli, "markdown_report", first_stop(markdown_report))
+    before = _count(postgres_engine, preparedness_assessment)
+    report = tmp_path / "report.md"
+    with pytest.raises((KeyboardInterrupt, SystemExit)) as stopped:
+        run("--report", str(report))
+    monkeypatch.undo()
+    assert _count(postgres_engine, preparedness_assessment) == before + 1
+    shown = report.read_text("utf-8")
+    assert shown.startswith("## Pull request 7: ready\n")
+    assert shown.endswith("It does not mean safe to merge.\n\n")
+    # The stop itself is not forgotten.
+    if number == signal.SIGTERM:
+        assert isinstance(stopped.value, SystemExit)
+        assert stopped.value.code == 128 + signal.SIGTERM
+    else:
+        assert isinstance(stopped.value, KeyboardInterrupt)
+
+
+@pytest.mark.usefixtures("usual_signals")
+def test_a_second_stop_does_not_wait_for_the_report(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The reader of a pipe may never come, so there must be a way out.
+    def twice(_: object) -> str:
+        signal.raise_signal(signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)
+        raise AssertionError("the second stop was not heard")
+
+    monkeypatch.setattr(cli, "markdown_report", twice)
+    with pytest.raises(KeyboardInterrupt):
+        run("--report", str(tmp_path / "report.md"))
 
 
 def test_a_check_that_is_told_to_end_says_so_in_its_report(

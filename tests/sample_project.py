@@ -15,11 +15,9 @@ def git(repository: Path, *arguments: str) -> None:
     )
 
 
-@pytest.fixture
-def project(tmp_path: Path) -> Path:
+def make_project(repository: Path) -> Path:
     """A project whose `double` is wrong for 3 and crashes for 0."""
 
-    repository = tmp_path / "project"
     (repository / "src/sample").mkdir(parents=True)
     (repository / "tests/unit").mkdir(parents=True)
     (repository / "src/sample/__init__.py").write_text(
@@ -35,3 +33,8 @@ def project(tmp_path: Path) -> Path:
     git(repository, "add", ".")
     git(repository, "commit", "-qm", "first")
     return repository
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    return make_project(tmp_path / "project")

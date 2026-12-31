@@ -198,7 +198,11 @@ def _positive_integer(value: str, *, maximum: int | None = None) -> int:
             "request identity integer was too large",
         ) from exc
     if maximum is not None and parsed > maximum:
-        _reject_policy("request page exceeded the accepted bound")
+        # The list can go on after the last page that is ever read.
+        raise AcquisitionError(
+            AcquisitionOutcome.UNSUPPORTED_UPSTREAM_LIMIT,
+            f"a list did not surely end within {maximum} pages",
+        )
     return parsed
 
 

@@ -1104,14 +1104,16 @@ def test_another_result_does_not_replace_a_finished_check_with_an_empty_time() -
     assert compare_source_order(failed, passed) is SourceOrderRelation.INCOMPARABLE
 
 
-def test_a_comment_without_commit_and_time_cannot_be_ordered() -> None:
+def test_a_comment_without_commit_and_time_has_no_place_in_the_order() -> None:
     timeless = _review(1, "COMMENTED", commit_id=None, submitted_at=None)
     later = _review(2, "COMMENTED")
     both = _view(reviews=(timeless, later))
-    for one in (timeless, later):
-        single = _view(reviews=(one,))
-        assert compare_source_order(single, both) is SourceOrderRelation.INCOMPARABLE
-        assert compare_source_order(both, single) is SourceOrderRelation.INCOMPARABLE
+    alone = _view(reviews=(later,))
+    assert compare_source_order(alone, both) is SourceOrderRelation.REPLAY
+    assert compare_source_order(both, alone) is SourceOrderRelation.REPLAY
+    before = _view(reviews=(timeless,))
+    assert compare_source_order(before, before) is SourceOrderRelation.REPLAY
+    assert compare_source_order(before, both) is SourceOrderRelation.PROGRESSION
 
 
 def test_review_facet_history_progression_regression_and_ambiguity() -> None:
@@ -1131,7 +1133,7 @@ def test_review_facet_history_progression_regression_and_ambiguity() -> None:
     older_append = _view(
         reviews=(
             first,
-            _review(2, "COMMENTED", submitted_at=NOW - timedelta(seconds=1)),
+            _review(2, "APPROVED", submitted_at=NOW - timedelta(seconds=1)),
         )
     )
     assert compare_source_order(current, appended) is SourceOrderRelation.PROGRESSION
@@ -1143,6 +1145,45 @@ def test_review_facet_history_progression_regression_and_ambiguity() -> None:
     assert (
         compare_source_order(current, older_append) is SourceOrderRelation.INCOMPARABLE
     )
+
+
+_COMMENTS = st.dictionaries(
+    st.integers(min_value=10, max_value=13),
+    st.tuples(st.none() | st.integers(-3, 3), st.sampled_from([None, HEAD])),
+)
+
+
+@settings(derandomize=True, max_examples=300, deadline=None)
+@given(_COMMENTS, _COMMENTS)
+def test_two_looks_that_differ_only_in_comments_never_block_or_both_win(
+    first: dict[int, tuple[int | None, str | None]],
+    second: dict[int, tuple[int | None, str | None]],
+) -> None:
+    one, other = (
+        _view(
+            reviews=(
+                _review(1, "CHANGES_REQUESTED"),
+                *(
+                    _review(
+                        number,
+                        "COMMENTED",
+                        commit_id=commit,
+                        submitted_at=None
+                        if seconds is None
+                        else NOW + timedelta(seconds=seconds),
+                    )
+                    for number, (seconds, commit) in comments.items()
+                ),
+            )
+        )
+        for comments in (first, second)
+    )
+    both_ways = [compare_source_order(one, other), compare_source_order(other, one)]
+    assert set(both_ways) <= {
+        SourceOrderRelation.REPLAY,
+        SourceOrderRelation.PROGRESSION,
+    }
+    assert both_ways.count(SourceOrderRelation.PROGRESSION) < 2
 
 
 def test_review_facet_unorderable_or_malformed_append_is_incomparable() -> None:

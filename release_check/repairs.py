@@ -1,0 +1,376 @@
+"""Collect what a yes to a repair rests on (spec 0005). No AI in here."""
+
+import json
+import os
+import shutil
+import subprocess
+import tomllib
+from collections.abc import Callable, Mapping, Sequence, Set
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader
+
+from release_check.copies import RunFailed, fresh_copy, full_commit, git, run_tests
+from release_check.proof import RUNS
+from release_check.recorder import is_test_code, is_test_file
+
+LINES = ("before", "after", "risk")
+UNSTEADY = "unsteady"
+# What a person reads for each ending of a test.
+WORDS = {
+    "compared": "fails",
+    "error": "crashes",
+    "setup": "cannot start",
+    "skipped": "is skipped",
+    "missing": "does not run",
+    UNSTEADY: "ends differently each time",
+}
+
+type Results = Mapping[str, str]
+
+
+class State(StrEnum):
+    YES = "yes"
+    NO = "no"
+    NO_TEST = "no test"
+    UNKNOWN = "could not be shown"
+
+
+@dataclass(frozen=True)
+class Answer:
+    state: State
+    text: str
+    details: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Repair:
+    commit: str
+    title: str
+    lines: Mapping[str, str]
+    answers: Mapping[str, Answer]
+
+
+class Project:
+    """A temporary clone of the studied project, and a Python with its packages."""
+
+    def __init__(
+        self,
+        folder: Path,
+        work: Path,
+        tests: Sequence[str],
+        python: Path | None = None,
+        seconds: float | None = None,
+    ) -> None:
+        self.folder, self.work = folder.resolve(), work.resolve()
+        self.tests, self.seconds = tests, seconds
+        self.clone = self.work / "clone.git"
+        # Not one that shares files with the project: Git would touch their dates.
+        whole = ("--bare", "--no-hardlinks")
+        git(self.work, "clone", "-q", *whole, str(self.folder), "clone.git")
+        (self.clone / "info").mkdir(exist_ok=True)
+        # Otherwise a project can leave its tests out of a copy.
+        (self.clone / "info/attributes").write_text("* -export-ignore -export-subst\n")
+        self._code, self._packages = self._make_python(
+            # Not resolved: the link itself is what makes it the Python of the project.
+            (python or self.folder / ".venv/bin/python").absolute()
+        )
+        self._known: dict[str, Results | Exception] = {}
+
+    def _make_python(self, theirs: Path) -> tuple[list[Path], list[Path]]:
+        """Make an environment like theirs, but without its links to the project's folder.
+
+        Those links would let a test run the code there instead of the copy (rule 8).
+        """
+
+        def run(*arguments: str) -> bytes:
+            return subprocess.run(
+                [str(theirs), *arguments],
+                cwd=self.work,
+                env={"HOME": str(self.work), "PYTHONDONTWRITEBYTECODE": "1"},
+                capture_output=True,
+                timeout=60,
+                check=True,
+            ).stdout
+
+        try:
+            ask = "import json, pytest, sys; print(json.dumps(sys.path[1:]))"
+            found = [Path(name).resolve() for name in json.loads(run("-c", ask))]
+            run("-m", "venv", "--without-pip", str(self.work / "python"))
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RunFailed(f"no Python with pytest at {theirs}") from error
+        packages = [p for p in found if p.name in ("site-packages", "dist-packages")]
+        inside = [p for p in found if p.is_relative_to(self.folder)]
+        code = [p.relative_to(self.folder) for p in inside if p not in packages]
+        return code, packages
+
+    def _run(self, tree: str, over: str, laid: Set[str], gone: Set[str]) -> Results:
+        # The same path each time, because the name of a test can contain it.
+        copy, scratch = self.work / "copy", self.work / "scratch"
+        shutil.rmtree(copy, ignore_errors=True)
+        fresh_copy(self.clone, tree, copy)
+        if laid:
+            fresh_copy(self.clone, over, copy, sorted(laid))
+        for name in gone:
+            (copy / name).unlink(missing_ok=True)
+        existing = [
+            name for name in self.tests if (copy / name.split("::")[0]).exists()
+        ]
+        # Without a name, pytest would run every test of the project.
+        if not existing:
+            return {}
+        code = [copy / path for path in self._code]
+        if not (copy / "src/__init__.py").exists():
+            code.append(copy / "src")
+        (own,) = (self.work / "python/lib").glob("python*/site-packages")
+        places = "\n".join(map(str, [*code, *self._packages]))
+        never = "import sys; sys.dont_write_bytecode = True"
+        (own / "studied.pth").write_text(f"{never}\n{places}\n")
+        python = self.work / "python/bin/python"
+        return run_tests(
+            copy,
+            scratch,
+            existing,
+            python=str(python),
+            options=(
+                *(
+                    f"--rootdir={copy}",
+                    "--maxfail=0",
+                    "-o",
+                    f"cache_dir={scratch}/cache",
+                ),
+                "--continue-on-collection-errors",
+            ),
+            settings={
+                "PATH": os.pathsep.join([str(python.parent), os.defpath]),
+                "PYTHONPATH": str(scratch),
+                "PYTHONNOUSERSITE": "1",
+                "RELEASE_CHECK_PROJECT": str(self.folder),
+            },
+            seconds=self.seconds,
+        )
+
+    def results(
+        self,
+        tree: str,
+        over: str = "",
+        laid: Set[str] = frozenset(),
+        gone: Set[str] = frozenset(),
+    ) -> Results:
+        """Run the tests on a commit or tree, each time in a new copy.
+
+        The files `laid` of the commit `over` replace those of the copy, `gone` are removed.
+        """
+
+        runs = [self._run(tree, over, laid, gone) for _ in range(RUNS)]
+        together = {}
+        for test in {test for run in runs for test in run}:
+            ends = {run.get(test, "missing") for run in runs}
+            together[test] = ends.pop() if len(ends) == 1 else UNSTEADY
+        return together
+
+    def all_results(self, commit: str) -> Results:
+        """All tests on a commit. A run that failed is not tried again."""
+
+        if commit not in self._known:
+            try:
+                self._known[commit] = self.results(commit)
+            except Exception as error:
+                self._known[commit] = error
+        known = self._known[commit]
+        if isinstance(known, Exception):
+            raise known
+        return known
+
+    def without(self, commit: str, end: str) -> str | tuple[str, ...]:
+        """The tree of `end` with one commit taken out, or the files in conflict."""
+
+        done = subprocess.run(
+            [
+                *("git", "-C", str(self.clone), "merge-tree", "--write-tree", "-z"),
+                *("--name-only", "--no-messages", f"--merge-base={commit}"),
+                *(end, f"{commit}^"),
+            ],
+            capture_output=True,
+            check=False,
+        )
+        if done.returncode not in (0, 1):
+            raise RunFailed(f"git merge-tree: {done.stderr.decode().strip()}")
+        tree, *files = filter(None, done.stdout.decode(errors="replace").split("\0"))
+        return tuple(files) if done.returncode else tree
+
+
+def _count(tests: set[str]) -> str:
+    return f"{len(tests)} test{'' if len(tests) == 1 else 's'}"
+
+
+def _passed(results: Results) -> set[str]:
+    return {test for test, end in results.items() if end == "passed"}
+
+
+def _not_passed(text: str, tests: set[str], results: Results, when: str = "") -> Answer:
+    ends = {test: results.get(test, "missing") for test in sorted(tests)}
+    unclear = set(ends.values()) <= {UNSTEADY, "skipped"}
+    return Answer(
+        State.UNKNOWN if unclear else State.NO,
+        text,
+        tuple(f"{test} {WORDS[end]}{when}" for test, end in ends.items()),
+    )
+
+
+def shown(
+    brought: Set[str], parent: Results, before: Results, after: Results
+) -> Answer:
+    """Rules 1 and 2. `brought` are the test files that the commit changes."""
+
+    own = {test for test in after if test.split("::")[0] in brought}
+    if not own:
+        return Answer(State.UNKNOWN, "no test ran in:", tuple(sorted(brought)))
+    good = own & _passed(after)
+    # A test that failed all along is not the doing of this commit.
+    bad = {t for t in own - good if after[t] not in ("skipped", parent.get(t))}
+    if bad or not good:
+        text = "its own test does not pass with it:"
+        return _not_passed(text, bad or own, after)
+    if proof := {test for test in good if before.get(test) in ("compared", "error")}:
+        text = f"fails before it, passes with it: {_count(proof)}"
+        if all(before[test] == "error" for test in proof):
+            text = (
+                f"crashes before it, passes with it: {_count(proof)}. "
+                "This can also just mean that the code is new."
+            )
+        return replace(_not_passed(text, proof, before, " before it"), state=State.YES)
+    if good <= _passed(before):
+        text = "its test passed before as well, so it shows no fault:"
+        return Answer(State.NO, text, tuple(sorted(good)))
+    unclear = _not_passed(
+        "on the code before, its test gives no clear result:",
+        good - _passed(before),
+        before,
+    )
+    return replace(unclear, state=State.UNKNOWN)
+
+
+def hold(earlier: Results, later: Results, own: Set[str] = frozenset()) -> Answer:
+    """Rules 3 and 4: does everything that passed still pass, except `own`?"""
+
+    held = _passed(earlier) - own
+    if lost := held - _passed(later):
+        text = f"{len(lost)} of {_count(held)} no longer pass:"
+        return _not_passed(text, lost, later)
+    unsteady = {test for test, end in earlier.items() if end == UNSTEADY}
+    if doubt := unsteady - own - _passed(later):
+        text = "a test that ended differently each time does not pass now:"
+        return Answer(State.UNKNOWN, text, tuple(sorted(doubt)))
+    if not held:
+        return Answer(State.NO_TEST, "there is no other passing test to compare")
+    return Answer(State.YES, f"the other tests still pass: {_count(held)}")
+
+
+def _guarded(question: Callable[[], Answer]) -> Answer:
+    # Rule 5: whatever goes wrong in here must never end in a yes.
+    try:
+        return question()
+    except Exception as error:
+        return Answer(State.UNKNOWN, str(error) or type(error).__name__)
+
+
+def check_repair(project: Project, commit: str, end: str) -> Mapping[str, Answer]:
+    parent = full_commit(project.clone, f"{commit}^")
+
+    def changed(kind: str) -> set[str]:
+        options = ("--no-renames", "--name-only", "-z", f"--diff-filter={kind}")
+        names = git(project.clone, "diff", *options, parent, commit).decode()
+        return {name for name in names.split("\0") if name}
+
+    def is_shown() -> Answer:
+        files, after = changed("d"), project.all_results(commit)
+        ran = {test.split("::")[0] for test in after}
+        brought = {name for name in files if is_test_file(Path(name))} | (files & ran)
+        if not brought:
+            return Answer(State.NO_TEST, "the commit brings no test")
+        support = {name for name in files if is_test_code(Path(name))}
+        gone = {name for name in changed("D") if is_test_code(Path(name))}
+        before = project.results(parent, commit, support | brought, gone)
+        return shown(brought, project.all_results(parent), before, after)
+
+    def others_hold() -> Answer:
+        answer = hold(project.all_results(parent), project.all_results(commit))
+        older = {name for name in changed("a") if is_test_code(Path(name))}
+        if answer.state is not State.YES or not older:
+            return answer
+        text = f"{answer.text}. But it also changes older tests, in:"
+        return replace(answer, text=text, details=tuple(sorted(older)))
+
+    def is_alone() -> Answer:
+        tree = project.without(commit, end)
+        if isinstance(tree, tuple):
+            text = "a later repair changes the same lines, so it needs a hand:"
+            return Answer(State.NO, text, tree)
+        own = _passed(project.all_results(commit)) - _passed(
+            project.all_results(parent)
+        )
+        answer = hold(project.all_results(end), project.results(tree), own)
+        return replace(answer, text=f"no conflict; {answer.text}")
+
+    return {
+        "Is the fault shown?": _guarded(is_shown),
+        "Do the other tests hold?": _guarded(others_hold),
+        "Can it be refused alone?": _guarded(is_alone),
+    }
+
+
+def commits_between(repository: Path, start: str, end: str) -> list[str]:
+    before, last = full_commit(repository, start), full_commit(repository, end)
+    rows = git(repository, "rev-list", "--reverse", "--parents", f"{before}..{last}")
+    commits = []
+    for row in rows.decode().splitlines():
+        commit, *parents = row.split()
+        if parents != [before]:
+            raise ValueError(f"not one straight line of commits from {start} to {end}")
+        commits.append(before := commit)
+    if not commits:
+        raise ValueError(f"no commit between {start} and {end}")
+    return commits
+
+
+def read_lines(file: Path, commits: Sequence[str]) -> dict[str, Mapping[str, str]]:
+    """The three plain sentences for each commit."""
+
+    found: dict[str, Mapping[str, str]] = {}
+    for name, lines in tomllib.loads(file.read_text()).items():
+        matches = [commit for commit in commits if commit.startswith(name)]
+        if len(matches) != 1 or matches[0] in found:
+            raise ValueError(f"{file.name}: {name!r} is not one commit of the branch")
+        if not isinstance(lines, dict) or not set(lines) <= set(LINES):
+            raise ValueError(f"{file.name}: {name!r} may have only {', '.join(LINES)}")
+        found[matches[0]] = {key: str(line) for key, line in lines.items()}
+    return found
+
+
+def check_repairs(
+    project: Project, commits: Sequence[str], lines: Mapping[str, Mapping[str, str]]
+) -> list[Repair]:
+    """Answer the three questions for each commit, the oldest first."""
+
+    return [
+        Repair(
+            commit,
+            git(project.clone, "log", "-1", "--format=%s", commit).decode().strip(),
+            lines.get(commit, {}),
+            check_repair(project, commit, commits[-1]),
+        )
+        for commit in commits
+    ]
+
+
+def page(repairs: Sequence[Repair], name: str, start: str) -> str:
+    # Everything from the project is text: rule 9.
+    templates = Environment(
+        loader=FileSystemLoader(Path(__file__).parent), autoescape=True
+    )
+    return templates.get_template("page.html").render(
+        repairs=repairs, name=name, start=start
+    )

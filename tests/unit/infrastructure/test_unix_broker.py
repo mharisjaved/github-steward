@@ -409,14 +409,20 @@ def test_server_ready_callback_is_optional(tmp_path: Path) -> None:
         except BaseException as exc:
             errors.append(exc)
 
-    thread = Thread(target=serve)
+    # A daemon, so that a failure here cannot keep the whole test run alive.
+    thread = Thread(target=serve, daemon=True)
     thread.start()
+    client = UnixBrokerClient(socket_path=path)
     for _ in range(200):
-        if path.exists():
+        try:
+            result = client.MintReadToken("work-1")
             break
-        time.sleep(0.01)
-    assert path.exists()
-    result = UnixBrokerClient(socket_path=path).MintReadToken("work-1")
+        except UnixBrokerProtocolError as exc:
+            # The file is there a moment before the server listens.
+            assert exc.code == "BROKER_UNAVAILABLE"
+            time.sleep(0.01)
+    else:
+        pytest.fail("the server never answered")
     assert result.repository_id == 123456
     _finish(thread, errors, path)
 

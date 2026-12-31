@@ -37,6 +37,7 @@ class PublicGitHubEvidenceAdapter:
 
     def __init__(self, client: GitHubReadPort) -> None:
         self._client = client
+        self._end_asked: set[str] = set()
 
     def read_anchor(self, target: RepositoryTarget) -> RecordedGitHubResponse:
         response = self._client.get(_pull(target))
@@ -168,6 +169,10 @@ class PublicGitHubEvidenceAdapter:
         raw: list[RecordedGitHubResponse] = []
         last_page = 0
         named = False
+        # Every list is read twice, and both readings must agree. So of two readings in a
+        # row only one asks for the page after a short last one.
+        ask_after_short = path not in self._end_asked
+        self._end_asked ^= {path}
         current: str | None = path
         while current is not None:
             response = self._client.get(current)
@@ -176,7 +181,10 @@ class PublicGitHubEvidenceAdapter:
                 raise AcquisitionError(
                     AcquisitionOutcome.CONCURRENT_CHANGE, "a page came twice"
                 )
-            if response.next_url and len(page) < PER_PAGE and not has_total:
+            if not has_total and (
+                (response.next_url and len(page) < PER_PAGE)
+                or (page and len(values) < len(raw) * PER_PAGE)
+            ):
                 # GitHub fills every page before the last one.
                 raise AcquisitionError(
                     AcquisitionOutcome.CONCURRENT_CHANGE,
@@ -196,11 +204,14 @@ class PublicGitHubEvidenceAdapter:
             if (
                 current is None
                 and last_page <= len(raw)
-                and len(page) == PER_PAGE
                 and not has_total
+                and (
+                    len(page) == PER_PAGE
+                    or (ask_after_short and (page or len(raw) == 1))
+                )
             ):
-                # A full page that names no next one is the last page, or it lost its
-                # links. Without a total only the next page itself can tell.
+                # A page that names no next one is the last page, or it lost its links.
+                # Without a total only the next page itself can tell.
                 current = f"{path}&page={len(raw) + 1}"
         if last_page > len(raw):
             # The list got shorter meanwhile, or a page is missing.

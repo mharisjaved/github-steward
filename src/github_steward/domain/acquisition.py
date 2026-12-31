@@ -1126,8 +1126,15 @@ def _compare_statuses(
     current_values: Sequence[NormalizedCommitStatus],
     candidate_values: Sequence[NormalizedCommitStatus],
 ) -> _FacetOrder:
-    current_by_id = {item.status_id: item for item in current_values}
     candidate_by_id = {item.status_id: item for item in candidate_values}
+    saved_values = list(current_values)
+    current_values = [
+        replace(item, updated_at=candidate_by_id[item.status_id].updated_at)
+        if item.updated_at.year < 1970 and item.status_id in candidate_by_id
+        else item
+        for item in saved_values
+    ]
+    current_by_id = {item.status_id: item for item in current_values}
     if any(
         _status_semantic_key(current_by_id[identifier])
         != _status_semantic_key(candidate_by_id[identifier])
@@ -1135,6 +1142,9 @@ def _compare_statuses(
     ):
         return _FacetOrder.INCOMPARABLE
     relations: list[_FacetOrder] = []
+    if current_values != saved_values:
+        # Versions before 0.1.0 saved an empty time. The real one takes its place.
+        relations.append(_FacetOrder.ADVANCE)
     contexts = {
         item.context_key for item in (*tuple(current_values), *tuple(candidate_values))
     }
@@ -1334,14 +1344,20 @@ def _compare_reviews(
 ) -> _FacetOrder:
     # GitHub shows an unsent review only to its writer. It is no opinion yet and can be
     # changed or deleted without a trace, so it says nothing about which look is newer.
-    current_values = [item for item in current_values if item.state != "PENDING"]
-    candidate_values = [item for item in candidate_values if item.state != "PENDING"]
+    current_values = [item for item in current_values if _has_a_place(item)]
+    candidate_values = [item for item in candidate_values if _has_a_place(item)]
     if not _review_history_is_orderable(
         current_values
     ) or not _review_history_is_orderable(candidate_values):
         return _FacetOrder.INCOMPARABLE
-    current = {item.review_id: item for item in current_values}
     candidate = {item.review_id: item for item in candidate_values}
+    saved = {item.review_id: item for item in current_values}
+    current = {
+        number: replace(item, submitted_at=candidate[number].submitted_at)
+        if number in candidate and item.submitted_at and item.submitted_at.year < 1970
+        else item
+        for number, item in saved.items()
+    }
     common = set(current) & set(candidate)
     changed = [
         item
@@ -1351,29 +1367,52 @@ def _compare_reviews(
     ]
     if any(not _became_dismissed(current[item], candidate[item]) for item in changed):
         return _FacetOrder.INCOMPARABLE
-    disappeared = set(current) - set(candidate)
+    # A comment never counts, so it can come and go without blocking anything.
+    disappeared = {
+        number
+        for number in set(current) - set(candidate)
+        if current[number].state != "COMMENTED"
+    }
     added = set(candidate) - set(current)
     if disappeared and (added or changed):
         return _FacetOrder.INCOMPARABLE
     if disappeared:
         return _FacetOrder.REGRESS
     if not added:
-        return _FacetOrder.ADVANCE if changed else _FacetOrder.EQUAL
+        # Versions before 0.1.0 saved an empty time. The real one takes its place.
+        return _FacetOrder.ADVANCE if changed or current != saved else _FacetOrder.EQUAL
     additions = [candidate[item] for item in added]
     # Within one second the numbers prove nothing: a review gets its number when it is
     # started. Nothing disappeared, so the look that shows more reviews is the newer one.
     current_times = [cast(datetime, item.submitted_at) for item in current.values()]
-    if current_times and min(
-        cast(datetime, item.submitted_at) for item in additions
-    ) < max(current_times):
+    sent = [
+        cast(datetime, item.submitted_at)
+        for item in additions
+        if item.state != "COMMENTED"
+    ]
+    if sent and current_times and min(sent) < max(current_times):
         return _FacetOrder.INCOMPARABLE
-    return _FacetOrder.ADVANCE
+    # New comments alone are saved, because no later opinion can be older than they are.
+    # But when others are gone, each of two looks could seem newer than the other.
+    if sent or changed or set(current) <= set(candidate):
+        return _FacetOrder.ADVANCE
+    return _FacetOrder.EQUAL
+
+
+def _has_a_place(review: NormalizedReview) -> bool:
+    """A comment never counts, so one without a time needs no place in the order."""
+
+    return review.state != "PENDING" and (
+        review.state != "COMMENTED" or review.submitted_at is not None
+    )
 
 
 def _without_comment_commit(review: NormalizedReview) -> NormalizedReview:
-    """A comment never counts, and GitHub does not always name its commit."""
+    """A comment never counts, and GitHub does not always name its commit or time."""
 
-    return replace(review, commit_id=None) if review.state == "COMMENTED" else review
+    if review.state != "COMMENTED":
+        return review
+    return replace(review, commit_id=None, submitted_at=None)
 
 
 def _became_dismissed(before: NormalizedReview, after: NormalizedReview) -> bool:
@@ -1390,9 +1429,7 @@ def _review_history_is_orderable(values: Sequence[NormalizedReview]) -> bool:
     try:
         normalized = normalize_reviews(values)
         if any(
-            item.commit_id is None
-            and (item.state != "COMMENTED" or item.submitted_at is None)
-            for item in normalized
+            item.commit_id is None and item.state != "COMMENTED" for item in normalized
         ):
             return False
         for head_sha in {item.commit_id for item in normalized if item.commit_id}:

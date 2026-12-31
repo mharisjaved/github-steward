@@ -825,7 +825,11 @@ def test_pagination_rejects_noncontinuation_before_second_request(
             github.get(origin)
     finally:
         github.close()
-    assert raised.value.outcome is AcquisitionOutcome.MALFORMED_RESPONSE
+    assert raised.value.outcome is (
+        AcquisitionOutcome.UNSUPPORTED_UPSTREAM_LIMIT
+        if case == "page-overflow"
+        else AcquisitionOutcome.MALFORMED_RESPONSE
+    )
     assert delegated == [origin]
 
 

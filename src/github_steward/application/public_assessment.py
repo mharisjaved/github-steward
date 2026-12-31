@@ -164,11 +164,13 @@ class PublicPullRequestAssessmentService:
         unit_of_work_factory: UnitOfWorkFactory,
         envelope_factory: EnvelopeFactory,
         clock: Clock,
+        before_commit: Callable[[], None] = lambda: None,
     ) -> None:
         self._clock = clock
         self._pipeline = pipeline
         self._unit_of_work_factory = unit_of_work_factory
         self._envelope_factory = envelope_factory
+        self._before_commit = before_commit
 
     def assess(
         self,
@@ -227,6 +229,8 @@ class PublicPullRequestAssessmentService:
                     unit, view, required_checks, required_statuses, named=named
                 ),
             )
+            # From here on the answer can be saved, so it must also be told.
+            self._before_commit()
             unit.commit()
         return PublicAssessmentResult(
             target,

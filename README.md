@@ -1,7 +1,10 @@
 # GitHub Steward
 
 GitHub Steward reads a pull request and answers one question: is it ready for a
-person to review? The answer is always one of three:
+person to review?
+
+It saves you from opening a pull request that is still a draft, has a failed check, or waits
+for its author. The answer comes with its reasons and is always one of three:
 
 | Answer | Meaning |
 | --- | --- |
@@ -9,51 +12,43 @@ person to review? The answer is always one of three:
 | `not ready` | Something specific stands in the way. Each reason is listed. |
 | `cannot tell` | The facts could not be read reliably, or no check has reported. It never guesses. |
 
+Two ways to use it, both for public repositories:
+
+- **[One command](#try-it)** on your computer, for one pull request.
+- **[By itself](#run-it-by-itself)** on GitHub, each time your tests finish. No server needed.
+
 It only reads. It never comments, approves, merges or changes anything on GitHub.
 `ready` means ready to be looked at. It does not mean correct, safe, or fit to merge.
-
-## Where it is going
-
-The goal is **a trusted gate before `main`**: AI agents look for hidden faults, plain code proves
-them, and a person decides.
-
-| Part | State |
-| --- | --- |
-| Check a public pull request with one command ([spec](docs/specs/0001-check-public-pr.md)) | In version 0.1.0 |
-| Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | In version 0.1.0 |
-| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Done once by hand, for version 0.1.0: one prompt searches, plain code proves, the owner decides. The prompt finds about half: 11 of 22 known faults |
-| Explain an answer in plain language with an LLM (Release 2, [spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
-
-A first trial of the idea found a wrong `ready` in Steward itself. [How that went](docs/findings.md).
-
-[Version 0.1.0](docs/releases/0.1.0.md): what was checked before it, and how many known faults are open.
+What was checked, and how many known faults are open: [version 0.1.1](docs/releases/0.1.1.md).
 
 ## Try it
 
 You need [uv](https://docs.astral.sh/uv/) and Docker. Docker Desktop needs its host
 networking setting on.
 
-Each version has a tag. This gets exactly version 0.1.0:
+Each version has a tag. This gets exactly version 0.1.1:
 
 ```bash
-git clone --branch v0.1.0 https://github.com/mharisjaved/github-steward.git
+git clone --branch v0.1.1 https://github.com/mharisjaved/github-steward.git
 cd github-steward
 ```
 
-Without `--branch v0.1.0` you get the newest state of `main`. Then:
+Without `--branch v0.1.1` you get the newest state of `main`. Then:
 
 ```bash
 uv sync --frozen
 docker compose up --detach --wait
 export GITHUB_STEWARD_DATABASE_URL=postgresql+psycopg://steward@127.0.0.1:55432/steward
-uv run alembic upgrade head      # again after every update
+uv run alembic upgrade head
 uv run github-steward check-public-pr --owner OWNER --repo REPOSITORY --pull NUMBER
 ```
+
+Run `uv run alembic upgrade head` again after every update of Steward.
 
 The answer is one line of JSON with the reasons, the checks that were counted and
 the exact commit that was judged. It is also saved in the database. The command
 exits with 0 when it reached an answer and saved it, with 2 for wrong arguments, and
-with 1 for any other failure.
+with 1 for any other failure. When the signal SIGTERM stops it, the code is 143.
 
 By default, everything that reported on the current commit must have passed. Neutral and
 skipped checks count as passed. To
@@ -98,11 +93,8 @@ jobs:
 ```
 
 It can only read. It never downloads or runs code from the pull request. To pin it, replace
-`main` with a version such as `v0.1.0`, or with a commit id, which nobody can move. What it does exactly, and what it misses, is in
+`main` with a version such as `v0.1.1`, or with a commit id, which nobody can move. What it does exactly, and what it misses, is in
 [the spec](docs/specs/0003-run-by-itself.md).
-
-More depth: the [architecture](docs/architecture.md), the
-[reasons behind it](docs/decisions/README.md) and the [security position](docs/security.md).
 
 ## How it works
 
@@ -118,10 +110,14 @@ The code keeps these apart: `domain` holds the rules, `application` the steps,
 `ports` the interfaces, and `adapters` GitHub, PostgreSQL and the web. An automatic
 check (`lint-imports`) stops the inner layers from depending on the outer ones.
 
+To understand it in depth, read in this order: the [architecture](docs/architecture.md) in
+pictures, a [walk through the code](docs/code-walk.md) along one check, the
+[reasons behind it](docs/decisions/README.md) and the [security position](docs/security.md).
+
 ## Limits
 
 - Public repositories only. The command uses no login, and GitHub allows 60
-  such requests an hour. One check takes at least 17, so about three an hour. Long lists
+  such requests an hour. One check takes at least 19, so about three an hour. Long lists
   take more. If the
   setting `GITHUB_STEWARD_TOKEN` holds a GitHub token, that token's higher limit counts.
 - It cannot know about a required check that never reported, because GitHub does not
@@ -140,6 +136,24 @@ check (`lint-imports`) stops the inner layers from depending on the outer ones.
   a limit per visitor in front of them before they do.
 
 It is not a finished product and has not been used in production.
+
+## Where it is going
+
+The goal is **a trusted gate before `main`**: AI agents look for hidden faults, plain code proves
+them, and a person decides.
+
+| Part | State |
+| --- | --- |
+| Check a public pull request with one command ([spec](docs/specs/0001-check-public-pr.md)) | In version 0.1.0 |
+| Let GitHub start that check by itself ([spec](docs/specs/0003-run-by-itself.md)) | In version 0.1.0 |
+| Check everything on `dev` before a release ([spec](docs/specs/0004-check-a-release.md)) | Done by hand for each version: one prompt searches, plain code proves, the owner decides. The prompt finds about half: 11 of 22 known faults |
+| Prove each repair on a branch, for the tests you name in a Python project with pytest ([spec](docs/specs/0005-prove-repairs.md)) | Built, not released. One command writes one local page: is the fault shown, do the other tests hold, can it be refused alone |
+| Explain an answer in plain language with an LLM (Release 2, [spec](docs/specs/0002-explain-the-answer.md)) | Draft, after the goal |
+
+A first trial of the idea found a wrong `ready` in Steward itself. [How that went](docs/findings.md).
+
+[Version 0.1.1](docs/releases/0.1.1.md): what is repaired, what was checked before it, and how many known
+faults are open. Before it: [0.1.0](docs/releases/0.1.0.md).
 
 ## Development
 

@@ -3,6 +3,9 @@
 One sentence: Steward reads the facts about a pull request twice, lets fixed rules judge
 them, and saves the facts together with the answer.
 
+This page is the system in pictures. To read the code itself, take the
+[walk through the code](code-walk.md): the words, one check in eight stops, and what to skip.
+
 ## 1. The whole picture
 
 **What runs today.** You start a check by hand.
@@ -66,20 +69,33 @@ sequenceDiagram
     C->>G: seven kinds of facts, pass 2
     C->>G: pull request, look 3
     alt all looks and both passes match
-        C->>P: open a transaction, save the facts
-        C->>R: facts, rules, time
+        C->>P: open a transaction, save rules and facts
+        C->>P: are they newer than the saved ones?
+        C->>R: facts, rules, time, doubt about the order
         R-->>C: answer and reasons
         C->>P: save the answer, commit
         C-->>D: the answer
     else something differs
         C->>G: start again, once
-        C-->>D: still different: cannot tell
+        C-->>D: still different: cannot tell, nothing saved
     end
 ```
 
 The seven kinds: files, commits, reviews, requested reviewers, check suites, check
-runs and commit statuses. With one page each, that is 3 + 2 × 7 = 17 requests.
-[Why twice?](decisions/0002-read-everything-twice.md)
+runs and commit statuses. [Why twice?](decisions/0002-read-everything-twice.md)
+
+### How many requests
+
+| Case | Requests |
+| --- | --- |
+| Ordinary: every list fits on one page | 3 looks + 2 passes × 7 kinds + 2 looks behind the end = 19 |
+| A list has another page | 2 more for each page, one in each pass |
+| The last page of the reviews or of the statuses is exactly full (100 entries) | 1 more for that list |
+| Something changed during the first try | Up to the same again |
+
+The looks behind the end are there because GitHub gives no total for the reviews and the statuses. A page
+without a next one can be the end, or it has lost its link. Only asking for the next page tells. Both passes must
+agree, so one of the two is enough. A full page is the likelier place for a next one, so there both passes ask.
 
 ## 3. How the answer is decided
 
@@ -94,7 +110,7 @@ flowchart TD
 
 | Doubt | Blocker |
 | --- | --- |
-| incomplete or changing facts, facts older than 10 minutes, GitHub refused or failed, a result that can be read two ways, no check reported at all, a cancelled workflow, facts that cannot be put in order | closed, draft, changes requested on the current commit, a required check or status that is missing, running or failed, a workflow that waits for approval, has not finished or could not start |
+| incomplete or changing facts, facts older than 10 minutes, GitHub refused or failed, a result that can be read two ways, no check reported at all, a workflow that was cancelled while no check shows it, facts that cannot be put in order | closed, draft, changes requested on the current commit, a required check or status that is missing, running or failed, a workflow that waits for approval, has not finished or could not start |
 
 Workflows count only when no check or status is named. The full list is `PreparednessReasonCode` in `domain/preparedness.py`.
 [Why three answers?](decisions/0003-fixed-rules-three-answers.md)
@@ -103,9 +119,9 @@ Workflows count only when no check or status is named. The full list is `Prepare
 
 ```mermaid
 flowchart TD
-    infra["infrastructure<br/>holds the GitHub App key"] --> adapters
+    infra["infrastructure<br/>clock<br/>token broker: not started"] --> adapters
     infra --> ports
-    adapters["adapters<br/>GitHub, PostgreSQL, web"] --> app
+    adapters["adapters<br/>GitHub, PostgreSQL<br/>web: not started"] --> app
     app["application<br/>the steps"] --> ports["ports<br/>interfaces"]
     app --> domain
     ports --> domain["domain<br/>rules and values"]
@@ -113,20 +129,8 @@ flowchart TD
 
 Arrows show who uses whom; every layer may also use `domain`. `cli.py` sits outside and joins the pieces. The build fails if an
 inner layer imports an outer one. [Why?](decisions/0001-one-program-strict-layers.md)
-
-| To understand | Read |
-| --- | --- |
-| The rule | `domain/preparedness.py`, function `assess_preparedness` |
-| Reading twice | `application/preparedness.py`, class `CoherentRecordedAcquisitionService` |
-| "Is this newer?" | `domain/acquisition.py`, function `compare_source_order` |
-| The public reader | `adapters/github/public_evidence.py` and `wire_format.py` |
-| The command's steps | `application/public_assessment.py` |
-| The run on GitHub | `action.yml` and `ops/run-on-github.sh` |
-| The job queue | `adapters/postgres/runtime.py` |
-| Receiving webhooks | `application/webhook_ingress.py` |
-| The worker and the reconciler | `application/runtime.py` |
-| Sign-in | `application/operator_sessions.py` |
-| Known faults, proof check and score | `release_check/`, beside `src` |
+"Not started" means written and tested, but nothing starts it yet. Which file does what is in the
+[walk through the code](code-walk.md).
 
 ## 5. The life of a job (full service only)
 

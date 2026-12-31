@@ -1,0 +1,462 @@
+"""The rules of docs/specs/0005-prove-repairs.md, on small made-up projects."""
+
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from tests.sample_project import git, make_project, project
+
+from release_check.__main__ import main
+from release_check.copies import RunFailed
+from release_check.copies import git as read_git
+from release_check.repairs import (
+    UNSTEADY,
+    Answer,
+    Project,
+    Repair,
+    State,
+    check_repair,
+    commits_between,
+    hold,
+    page,
+    read_lines,
+    shown,
+)
+
+__all__ = ["project"]
+
+SHOWN = "Is the fault shown?"
+OTHERS = "Do the other tests hold?"
+ALONE = "Can it be refused alone?"
+CODE, NEW = "src/sample/__init__.py", "tests/unit/test_new.py"
+OLD_TEST = "from sample import double\n\ndef test_two():\n    assert double(2) == 4\n"
+GOOD_TEST = (
+    "from sample import double\n\ndef test_three():\n    assert double(3) == 6\n"
+)
+# The slow plugins of this repository are not needed in the made-up projects.
+SETTINGS = "[pytest]\naddopts = -p no:hypothesispytest -p no:pytest_cov\n"
+MARK = "SKIP = __import__('pytest').mark.skip\n"
+
+TESTS = ("tests",)
+
+type Planted = Mapping[str, Mapping[str, Answer]]
+
+
+def commit(project: Path, title: str, files: Mapping[str, str]) -> str:
+    for name, text in files.items():
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(text)
+    git(project, "add", ".")
+    git(project, "commit", "-qm", title)
+    return read_git(project, "rev-parse", "HEAD").decode().strip()
+
+
+def repair(project: Path, last: str = "return 2 * n") -> str:
+    """The code without its fault, with a test for it."""
+
+    code = (project / CODE).read_text().replace("return 7 if n == 3 else 2 * n", last)
+    return commit(project, "repair", {CODE: code, NEW: GOOD_TEST})
+
+
+def good(project: Path) -> str:
+    done = repair(project)
+    commit(project, "next", {"NOTES": "one more\n"})
+    return done
+
+
+def just(files: Mapping[str, str]) -> Callable[[Path], str]:
+    return lambda project: commit(project, "planted", files)
+
+
+def only_new_code(project: Path) -> str:
+    """Before it, the test compares nothing: the function does not exist yet."""
+
+    code = (project / CODE).read_text() + "def triple(n):\n    return 3 * n\n"
+    test = "import sample\n\ndef test_a():\n    assert sample.triple(2) == 6\n"
+    return commit(project, "planted", {CODE: code, NEW: test})
+
+
+def breaks_another(project: Path) -> str:
+    return repair(project, last="return 6")
+
+
+def weakens_another(project: Path) -> str:
+    weaker = OLD_TEST.replace("double(2) == 4", "double(2)")
+    (project / "tests/unit/test_old.py").write_text(weaker)
+    return repair(project, last="return 6")
+
+
+def only_a_test(project: Path) -> str:
+    """It would crash before if it ran without the other tests, which load the module."""
+
+    loads = "import sample.shapes\n\ndef test_load(): pass\n"
+    shapes = {"src/sample/shapes.py": "SIX = 6\n", "tests/unit/test_shapes.py": loads}
+    commit(project, "shapes", shapes)
+    test = "import sample\n\ndef test_six():\n    assert sample.shapes.SIX == 6\n"
+    return commit(project, "planted", {NEW: test})
+
+
+def stops_early(project: Path) -> str:
+    """The project ends its test run at the first failure, before the old test."""
+
+    stop = (
+        "import pytest\n\n@pytest.hookimpl(trylast=True)\n"
+        "def pytest_runtest_logreport(report):\n"
+        "    if report.failed: SESSION[0].shouldfail = 'enough'\n\n"
+        "SESSION = []\ndef pytest_sessionstart(session): SESSION.append(session)\n"
+    )
+    fails = "def test_a():\n    assert False\n"
+    commit(project, "stop", {"conftest.py": stop, "tests/unit/test_a.py": fails})
+    return breaks_another(project)
+
+
+def with_company(project: Path) -> str:
+    """A good repair that also brings a helper and a test for another system."""
+
+    commit(project, "helper", {"tests/test_settings.py": "VALUE = 1\n"})
+    (project / "tests/test_settings.py").write_text("VALUE = 2\n")
+    other = f"{MARK}@SKIP\ndef test_other_system(): pass\n"
+    (project / "tests/unit/test_other.py").write_text(other)
+    return repair(project)
+
+
+def removes_another(project: Path) -> str:
+    git(project, "rm", "-q", "tests/unit/test_old.py")
+    return commit(project, "planted", {"NOTES": "x"})
+
+
+def same_lines_later(project: Path) -> str:
+    first = repair(project)
+    code = (project / CODE).read_text().replace("return 2 * n", "return n + n")
+    commit(project, "second", {CODE: code})
+    return first
+
+
+def needed_later(project: Path) -> str:
+    first = commit(project, "first", {"src/sample/more.py": "SIX = 6\n"})
+    test = "from sample.more import SIX\n\ndef test_six():\n    assert SIX == 6\n"
+    commit(project, "second", {"tests/unit/test_six.py": test})
+    return first
+
+
+def hangs(project: Path) -> str:
+    slow = "import time\n" + GOOD_TEST + "    time.sleep(60)\n"
+    code = (project / CODE).read_text().replace("7 if n == 3 else ", "")
+    return commit(project, "planted", {CODE: code, NEW: slow})
+
+
+def unsteady(project: Path) -> str:
+    mark = project.parent / "mark"
+    test = (
+        "import pathlib\n\ndef test_a():\n"
+        f"    mark = pathlib.Path({str(mark)!r})\n"
+        "    seen = mark.exists(); mark.touch(); assert seen\n"
+    )
+    return commit(project, "planted", {NEW: test})
+
+
+def looks_around(project: Path) -> str:
+    """Its test passes when it sees no key, no ignored file and only its own Python."""
+
+    (project / ".git/info/exclude").write_text("secret.txt\n")
+    (project / "secret.txt").write_text("made-up")
+    test = (
+        "import os, pathlib, shutil, sys\n\ndef test_a():\n"
+        "    assert 'made-up' not in os.environ.values()\n"
+        "    assert not pathlib.Path('secret.txt').exists()\n"
+        "    assert shutil.which('python') == sys.executable\n"
+    )
+    # A project may leave its tests out of what it hands to others.
+    return commit(
+        project, "planted", {NEW: test, ".gitattributes": "tests export-ignore\n"}
+    )
+
+
+def installed_from_its_folder(project: Path) -> str:
+    """Its own Python finds the code in the project's folder, as after `uv sync`."""
+
+    (project / ".git/info/exclude").write_text(".venv\n")
+    command = [sys.executable, "-m", "venv", "--without-pip", str(project / ".venv")]
+    subprocess.run(command, check=True)
+    (packages,) = (project / ".venv/lib").glob("python*/site-packages")
+    with_pytest = Path(pytest.__file__).parents[1]
+    (packages / "own.pth").write_text(f"{project / 'code'}\n{with_pytest}\n")
+    commit(project, "old", {"code/thing.py": "N = 1\n"})
+    test = (
+        "import subprocess, sys, thing\n\ndef test_a():\n    assert thing.N == 2\n\n"
+        # Without the environment of the test run, it must be the same code.
+        "def test_b():\n    show = [sys.executable, '-c', 'import thing; print(thing.N)']\n"
+        "    assert subprocess.check_output(show, env={}) == b'2\\n'\n"
+    )
+    return commit(project, "planted", {"code/thing.py": "N = 2\n", NEW: test})
+
+
+def loads_from_the_folder(project: Path) -> str:
+    test = (
+        f"import sys\nsys.path.insert(0, {str(project / 'code')!r})\n"
+        "import thing\n\ndef test_a():\n    assert thing.N == 2\n"
+    )
+    return commit(project, "planted", {"code/thing.py": "N = 2\n", NEW: test})
+
+
+PLANTS: Mapping[str, Callable[[Path], str]] = {
+    "passed before": just({NEW: OLD_TEST}),
+    "no test": just({"README": "words\n"}),
+    "only a set-up": just({"tests/conftest.py": "VALUE = 1\n"}),
+    "empty test file": just({NEW: "VALUE = 1\n"}),
+    "broken test file": just({NEW: "import nothing\n"}),
+    "skipped": just({NEW: f"{MARK}@SKIP\ndef test_a(): pass\n"}),
+    "fails after": just({NEW: "def test_a():\n    assert False\n"}),
+    "cannot start before": just(
+        {
+            "src/sample/more.py": "",
+            NEW: "import sample.more\n\ndef test_a(): pass\n",
+        }
+    ),
+    "good": good,
+    "with company": with_company,
+    "only new code": only_new_code,
+    "only a test": only_a_test,
+    "stops early": stops_early,
+    "weakens another": weakens_another,
+    "breaks another": breaks_another,
+    "removes another": removes_another,
+    "same lines later": same_lines_later,
+    "needed later": needed_later,
+    "hangs": hangs,
+    "unsteady": unsteady,
+    "looks around": looks_around,
+    "installed from its folder": installed_from_its_folder,
+    "loads from the folder": loads_from_the_folder,
+}
+
+
+def _everything(folder: Path) -> dict[str, tuple[int, int, bytes]]:
+    return {
+        str(path.relative_to(folder)): (
+            path.stat().st_mtime_ns,
+            path.stat().st_ctime_ns,
+            path.read_bytes() if path.is_file() else b"",
+        )
+        for path in sorted(folder.rglob("*"))
+    }
+
+
+@pytest.fixture(scope="module")
+def planted(tmp_path_factory: pytest.TempPathFactory) -> Planted:
+    """The answers for all planted commits. At the same time, because each needs many runs."""
+
+    together = tmp_path_factory.mktemp("planted")
+
+    def answers(name: str) -> Mapping[str, Answer]:
+        place = together / name.replace(" ", "-")
+        project, work = make_project(place / "project"), place / "work"
+        first = {"tests/unit/test_old.py": OLD_TEST, "pytest.ini": SETTINGS}
+        commit(project, "a test", first)
+        number = PLANTS[name](project)
+        own = project / ".venv/bin/python"
+        python = None if own.exists() else Path(sys.executable)
+        work.mkdir()
+        before = _everything(project)
+        studied = Project(project, work, TESTS, python, 5 if name == "hangs" else 60)
+        found = check_repair(studied, number, "HEAD")
+        # Rule 6, for each of them.
+        assert _everything(project) == before
+        return found
+
+    with pytest.MonkeyPatch.context() as patch, ThreadPoolExecutor(6) as pool:
+        patch.setenv("GS_TEST_DATABASE_ADMIN_URL", "made-up")
+        patch.setenv("SOME_TOKEN", "made-up")
+        return dict(zip(PLANTS, pool.map(answers, PLANTS), strict=True))
+
+
+def states(answers: Mapping[str, Answer]) -> tuple[State, ...]:
+    return tuple(answers[question].state for question in (SHOWN, OTHERS, ALONE))
+
+
+def test_1_a_crash_before_is_said_openly(planted: Planted) -> None:
+    answer = planted["only new code"][SHOWN]
+    assert answer.state is State.YES
+    assert answer.text == (
+        "crashes before it, passes with it: 1 test. "
+        "This can also just mean that the code is new."
+    )
+    # One failed comparison among the crashes is enough.
+    before = {"t.py::a": "error", "t.py::b": "compared"}
+    after = dict.fromkeys(before, "passed")
+    assert shown({"t.py"}, {}, before, after).text.startswith("fails before it")
+
+
+def test_1_a_good_repair_may_have_company(planted: Planted) -> None:
+    assert planted["with company"][SHOWN].state is State.YES
+
+
+def test_1_3_4_a_good_repair(planted: Planted) -> None:
+    answers = planted["good"]
+    assert states(answers) == (State.YES, State.YES, State.YES)
+    assert answers[SHOWN].details == (f"{NEW}::test_three fails before it",)
+    assert "1 test" in answers[OTHERS].text
+
+
+@pytest.mark.parametrize(
+    ("name", "state", "reason"),
+    [
+        ("passed before", State.NO, "passed before as well"),
+        ("only a test", State.NO, "passed before as well"),
+        ("no test", State.NO_TEST, "brings no test"),
+        ("only a set-up", State.NO_TEST, "brings no test"),
+        ("empty test file", State.UNKNOWN, "no test ran"),
+        ("broken test file", State.NO, "does not pass with it"),
+        ("skipped", State.UNKNOWN, "does not pass with it"),
+        ("fails after", State.NO, "does not pass with it"),
+        ("cannot start before", State.UNKNOWN, "no clear result"),
+    ],
+)
+def test_2_a_commit_that_shows_no_fault(
+    planted: Planted, name: str, state: State, reason: str
+) -> None:
+    answer = planted[name][SHOWN]
+    assert answer.state is state and reason in answer.text
+
+
+@pytest.mark.parametrize(
+    ("name", "end"), [("breaks another", "fails"), ("removes another", "does not run")]
+)
+def test_3_a_lost_test_is_named_beside_its_commit(
+    planted: Planted, name: str, end: str
+) -> None:
+    answer = planted[name][OTHERS]
+    assert answer.state is State.NO
+    assert answer.details == (f"tests/unit/test_old.py::test_two {end}",)
+
+
+def test_3_an_older_test_that_changes_is_named(planted: Planted) -> None:
+    answer = planted["weakens another"][OTHERS]
+    assert "changes older tests" in answer.text
+    assert answer.details == ("tests/unit/test_old.py",)
+
+
+def test_3_4_nothing_to_compare_is_not_a_yes() -> None:
+    assert hold({}, {}).state is State.NO_TEST
+    assert hold({"a": "passed"}, {}, {"a"}).state is State.NO_TEST
+
+
+def test_4_a_later_repair_changes_the_same_lines(planted: Planted) -> None:
+    answer = planted["same lines later"][ALONE]
+    assert answer.state is State.NO
+    assert answer.details == (CODE,)
+
+
+def test_4_a_later_repair_needs_this_one(planted: Planted) -> None:
+    answer = planted["needed later"][ALONE]
+    assert answer.state is State.NO and "1 of 2 tests" in answer.text
+    assert answer.details == ("tests/unit/test_six.py::test_six does not run",)
+
+
+def test_5_a_test_that_hangs_shows_nothing(planted: Planted) -> None:
+    answers = planted["hangs"]
+    assert states(answers) == (State.UNKNOWN,) * 3
+    assert answers[SHOWN].text == "no result after 5 seconds"
+
+
+def test_5_a_run_that_stops_early_does_not_count(planted: Planted) -> None:
+    assert states(planted["stops early"]) == (State.UNKNOWN,) * 3
+
+
+def test_5_a_test_that_was_unsteady_is_not_forgotten() -> None:
+    before = {"a": "passed", "b": UNSTEADY}
+    assert hold(before, {"a": "passed", "b": "compared"}).state is State.UNKNOWN
+    assert hold(before, {"a": "passed", "b": "passed"}).state is State.YES
+
+
+def test_5_a_test_that_ends_differently_shows_nothing(planted: Planted) -> None:
+    assert planted["unsteady"][SHOWN].state is State.UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "fault", [RunFailed("no luck"), OSError("disk full"), KeyError()]
+)
+def test_5_a_fault_in_the_tool_is_never_a_yes(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: Exception
+) -> None:
+    def fail(*_: object, **__: object) -> None:
+        raise fault
+
+    number = repair(project)
+    monkeypatch.setattr("release_check.repairs.run_tests", fail)
+    (tmp_path / "work").mkdir()
+    studied = Project(project, tmp_path / "work", TESTS, Path(sys.executable))
+    assert states(check_repair(studied, number, "HEAD")) == (State.UNKNOWN,) * 3
+
+
+def test_6_7_no_key_and_no_ignored_file_gets_out(planted: Planted) -> None:
+    answers = planted["looks around"]
+    assert "passed before as well" in answers[SHOWN].text
+    assert answers[ALONE].state is State.YES
+
+
+def test_8_the_copy_is_tested_and_not_the_folder(planted: Planted) -> None:
+    answer = planted["installed from its folder"][SHOWN]
+    assert answer.state is State.YES and "2 tests" in answer.text
+    answers = planted["loads from the folder"]
+    assert states(answers)[:2] == (State.UNKNOWN,) * 2
+    assert "not in the copy" in answers[SHOWN].text
+
+
+def test_9_everything_from_the_project_is_text() -> None:
+    bad = "<script>alert(1)</script>"
+    answer = Answer(State.NO, bad, (bad,))
+    text = page([Repair("a" * 40, bad, {"before": bad}, {SHOWN: answer})], bad, bad)
+    assert bad not in text and text.count("&lt;script&gt;alert(1)") == 7
+
+
+def test_the_command_writes_the_page(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit(project, "settings", {"pytest.ini": SETTINGS})
+    number = repair(project)
+    lines, target = tmp_path / "lines.toml", tmp_path / "page.html"
+    lines.write_text(f'["{number[:7]}"]\nbefore = "wrong <b> for 3"\n')
+    command = ["repairs", str(project), "HEAD^", "HEAD", "--lines", str(lines)]
+    command += ["--python", sys.executable, "--page"]
+    # Never all tests by itself: one of them could reach a real service.
+    assert main([*command, str(target)]) == 1
+    assert main([*command, str(target), "--tests", ""]) == 1
+    assert "touch nothing real" in capsys.readouterr().err
+    assert not target.exists()
+    command[1:1] = ["--tests", "tests"]
+    assert main([*command, str(target)]) == 0
+    assert "Is the fault shown?       yes" in capsys.readouterr().out
+    assert "wrong &lt;b&gt; for 3" in target.read_text()
+    assert main([*command, str(project / "page.html")]) == 1
+    assert not (project / "page.html").exists()
+    assert main([*command, str(tmp_path / "nothing/page.html")]) == 1
+
+
+def test_a_project_without_pytest_is_refused(project: Path, tmp_path: Path) -> None:
+    with pytest.raises(RunFailed, match="no Python with pytest"):
+        Project(project, tmp_path, TESTS)
+
+
+def test_only_one_straight_line_of_commits(project: Path) -> None:
+    start = read_git(project, "rev-parse", "HEAD").decode().strip()
+    with pytest.raises(ValueError, match="no commit between"):
+        commits_between(project, start, "HEAD")
+    git(project, "switch", "-qc", "side")
+    commit(project, "side", {"SIDE": "x"})
+    git(project, "switch", "-q", "-")
+    commit(project, "main", {"MAIN": "x"})
+    git(project, "merge", "-q", "side", "-m", "merge")
+    with pytest.raises(ValueError, match="straight line"):
+        commits_between(project, start, "HEAD")
+
+
+@pytest.mark.parametrize("text", ["[aa]\nbefore = 'x'", "[ab]\nwrong = 'x'", "ab = 1"])
+def test_lines_for_something_else_are_refused(tmp_path: Path, text: str) -> None:
+    file = tmp_path / "lines.toml"
+    file.write_text(text)
+    with pytest.raises(ValueError, match=r"lines\.toml"):
+        read_lines(file, ["ab" * 20, "cd" * 20])

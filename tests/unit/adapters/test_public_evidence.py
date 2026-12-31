@@ -76,7 +76,7 @@ def _authenticated(github: FakeGitHub) -> CoherentAcquisitionResult:
         return _acquire(adapter)
 
 
-def test_public_reader_supplies_all_evidence_in_seventeen_requests() -> None:
+def test_public_reader_supplies_all_evidence_in_nineteen_requests() -> None:
     github = FakeGitHub()
     view = _public(github).view
     assert view.anchor.repository_id == REPOSITORY_ID
@@ -86,7 +86,7 @@ def test_public_reader_supplies_all_evidence_in_seventeen_requests() -> None:
     assert view.commit_statuses[0].head_sha == HEAD
     assert [item.login for item in view.requested_reviewers.users] == ["reviewer"]
     assert view.check_suite_count == 31
-    assert len(github.requests) == 17
+    assert len(github.requests) == 19
 
 
 @pytest.mark.parametrize("read", [_public, _authenticated])
