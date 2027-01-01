@@ -285,6 +285,12 @@ def _count(tests: set[str], word: str = "test") -> str:
     return f"{len(tests)} {word}{'' if len(tests) == 1 else 's'}"
 
 
+def _files(*runs: Results) -> set[str]:
+    """Where pytest found tests. A file that cannot be loaded has only a result."""
+
+    return {test.split("::")[0] for run in runs for test in run if "::" in test}
+
+
 def _passed(results: Results) -> set[str]:
     return {test for test, end in results.items() if end == "passed"}
 
@@ -413,15 +419,14 @@ def _questions(
         # The older code runs first. Otherwise what the newer code leaves in a database
         # could make the older code fail, which looks like the fault.
         earlier, files = project.all_results(parent), changed("d")
-        known = {test.split("::")[0] for test in earlier}
-        support = {n for n in files if n in known or is_test_code(Path(n))}
+        support = {n for n in files if n in _files(earlier) or is_test_code(Path(n))}
         gone = {name for name in changed("D") if is_test_code(Path(name))}
         before: Results = {}
         if support:
             before = project.results(parent, commit, support, gone)
         after = project.all_results(commit)
-        ran = {test.split("::")[0] for test in after}
-        brought = {name for name in files if is_test_file(Path(name))} | (files & ran)
+        brought = {name for name in files if is_test_file(Path(name))}
+        brought |= files & _files(earlier, after)
         if not brought:
             return Answer(State.NO_TEST, "the commit brings no test")
         # Only a run tells that a new file with an unusual name has tests.
@@ -433,7 +438,7 @@ def _questions(
         earlier, later = project.all_results(parent), project.all_results(commit)
         answer = replace(hold(earlier, later), facts=new_names(earlier, later))
         # Pytest knows which files have tests. A project can give them any name.
-        ran = {test.split("::")[0] for test in {*earlier, *later}}
+        ran = _files(earlier, later)
         older = {n for n in changed("a") if n in ran or is_test_code(Path(n))}
         # What a new one of these does, it does to all tests beside and below it.
         older |= {n for n in changed("d") if Path(n).name == "conftest.py"}

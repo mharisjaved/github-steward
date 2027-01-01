@@ -38,7 +38,7 @@ One commit is one repair and brings its own test.
 3. A test that passed on the commit before and fails now is named beside the commit that broke it. So is one
    that no longer runs. A commit that changes older tests, or adds or changes a `conftest.py`, gets a `yes`
    that names them, because a weaker test also passes. A test file is one in which pytest found a test,
-   whatever its name. Where a file lost names of tests and got others, the page says how many, and how many
+   whatever its name. Code of the program with examples for `doctest` is not: its examples run, and no more. Where a file lost names of tests and got others, the page says how many, and how many
    of the new ones pass. It does not say that they are the same tests, and a `no` stays. A test
    that was skipped, as a whole or in part, and fails now counts as broken. With nothing to
    compare, the answer is `no test`.

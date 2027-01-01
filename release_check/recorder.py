@@ -14,6 +14,7 @@ from importlib.metadata import distributions
 from pathlib import Path
 
 import pytest
+from _pytest.doctest import DoctestItem
 
 ELSEWHERE = "code from elsewhere"
 
@@ -24,6 +25,7 @@ _results: dict[str, str] = {}
 _compared: set[str] = set()
 _finished: set[str] = set()
 _ended_here: set[str] = set()
+_in_the_program: set[str] = set()
 _stopped: list[str] = []
 
 
@@ -64,6 +66,13 @@ def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     _ended_here.add(item.nodeid)
+    file = Path(item.nodeid.split("::")[0])
+    if (
+        isinstance(item, DoctestItem)
+        and file.suffix == ".py"
+        and not is_test_code(file)
+    ):
+        _in_the_program.add(item.nodeid)
     report = yield
     # Only now, because pytest puts the failure of a `unittest` in here itself.
     if call.excinfo and _failed_at_its_comparison(call.excinfo, item):
@@ -83,8 +92,12 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         outcome = "setup"
     else:
         outcome = "compared" if report.nodeid in _compared else "error"
-    before = _results.get(report.nodeid, "passed")
-    _results[report.nodeid] = max(before, outcome, key=ENDINGS.index)
+    name = report.nodeid
+    if name in _in_the_program:
+        # Not the name of a file: an example in the program does not make it a test file.
+        name = f"doctest {name}"
+    before = _results.get(name, "passed")
+    _results[name] = max(before, outcome, key=ENDINGS.index)
 
 
 def pytest_collectreport(report: pytest.CollectReport) -> None:

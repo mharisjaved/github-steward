@@ -44,7 +44,7 @@ GOOD_TEST = (
 SETTINGS = "[pytest]\naddopts = -p no:hypothesispytest -p no:pytest_cov\n"
 MARK = "SKIP = __import__('pytest').mark.skip\n"
 
-TESTS = ("tests", "polls")
+TESTS = ("tests", "polls", "src")
 
 # An address, a word and a taken-over name, as a person may give them.
 GIVEN = (
@@ -442,6 +442,22 @@ def with_unittest(project: Path) -> str:
     return read_git(project, "rev-parse", "HEAD").decode().strip()
 
 
+def with_examples_in_the_code(project: Path) -> str:
+    """The two files of the code belong together. Nothing is repaired."""
+
+    settings = SETTINGS.replace("addopts =", "addopts = --doctest-modules")
+    example = '"""\n>>> 1 + 1\n2\n"""\nfrom sample.factor import FACTOR\n\n'
+    code = example + "def times(n): return n * FACTOR"
+    both = {"src/sample/times.py": code, "src/sample/factor.py": "FACTOR = 2\n"}
+    commit(project, "examples", {"pytest.ini": settings, **both})
+    both = {
+        "src/sample/times.py": f"{code} // 10",
+        "src/sample/factor.py": "FACTOR = 20\n",
+    }
+    test = "from sample.times import times\n\ndef test_a():\n    assert times(2) == 4\n"
+    return commit(project, "planted", {**both, NEW: test})
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -476,6 +492,7 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "gives tests to others": gives_tests_to_others,
     "skips a part": skips_a_part,
     "with unittest": with_unittest,
+    "with examples in the code": with_examples_in_the_code,
     "same lines later": same_lines_later,
     "needed later": needed_later,
     "hangs": hangs,
@@ -675,6 +692,14 @@ def test_3_a_file_that_cannot_be_loaded_has_no_new_name(planted: Planted) -> Non
     assert "new in the same file" not in page(
         [Repair("a" * 40, "", {}, {OTHERS: answer})], "", ""
     )
+
+
+def test_1_3_code_with_examples_is_no_test_file(planted: Planted) -> None:
+    answers = planted["with examples in the code"]
+    assert answers[SHOWN].state is State.NO
+    assert "passed before as well" in answers[SHOWN].text
+    assert answers[OTHERS].state is State.YES and not answers[OTHERS].details
+    assert answers[OTHERS].text.endswith("2 tests")
 
 
 def test_3_4_nothing_to_compare_is_not_a_yes() -> None:
