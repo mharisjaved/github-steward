@@ -44,6 +44,11 @@ the commit that was judged, and whether it was saved.
    passed. If the newest passed and an older one did not, the answer is `cannot tell`:
    GitHub does not say whether the newer one replaces it. In 70 real pull requests, 18 had
    shared names and none was in this situation.
+   GitHub ignores the case of a status name, but how it does so is only known for A to Z.
+   So names that differ in anything else are different statuses, and none hides another.
+   If a status similar to a named one (`PRÜFUNG` beside `prüfung`) has another state, or is
+   the only one of the two that reported, the answer is `cannot tell`. If both are named,
+   each of them must have passed, as when nothing is named.
    A workflow on GitHub that never started a job shows no check, so the state of each
    workflow counts too. Not finished, waiting for approval, and failed before its first
    check are `not ready`. Cancelled or not passed, while no check shows it, is `cannot tell`,
@@ -52,7 +57,8 @@ the commit that was judged, and whether it was saved.
    If nothing is named and nothing reported, the answer is `cannot tell`: no failure is
    not the same as a pass.
 6. A review that is only a comment never counts, also when GitHub does not name its
-   commit or its time. Any other sent review without a commit gives `cannot tell`.
+   commit, its time or its writer, as for a deleted account. Any other sent review without
+   a commit gives `cannot tell`, and so does any other review without a writer.
    A dismissed review no longer counts for its reviewer. When a reviewer's last review was
    dismissed, that reviewer no longer counts at all, also when an older request for changes
    was never dismissed. GitHub does the same: in 12 public pull requests looked at on
@@ -67,6 +73,10 @@ the commit that was judged, and whether it was saved.
    time from GitHub is newer. So is a reading that shows one more review, also when that
    review was sent in the same second as a saved one, and a check, a status or a review with
    a real time in place of a time before 1970 that an older version saved.
+   Another base branch can change the files and commits while the newest commit stays. GitHub
+   gives these lists no time, so they are newer only when the pull request itself has a newer
+   `updated_at`. With an equal or an older one the answer is `cannot tell`, also when only
+   the commit of the base branch moved on.
    With a token, GitHub also shows the review that its owner has not sent yet. It does not
    count, even without a commit, and starting, changing or deleting it does not change the
    answer. Once sent, it counts like any other. Checks that run at the same moment each

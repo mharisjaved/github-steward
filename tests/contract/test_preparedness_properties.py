@@ -231,16 +231,14 @@ def test_conflicting_duplicate_requested_reviewer_ids_fail_closed(
             RequestedReviewers((), values)
 
 
-def test_status_context_identity_is_casefold_only_without_trim_or_normalization() -> (
-    None
-):
+def test_status_context_identity_ignores_only_the_case_of_a_to_z() -> None:
     sharp_s = _status(context="Straße")
     upper = _status(2, context="STRASSE")
     spaced = _status(3, context=" Straße ")
     composed = _status(4, context="é")
     decomposed = _status(5, context="e\u0301")
-    assert sharp_s.context_key == upper.context_key == "strasse"
-    assert spaced.context_key == " strasse "
+    assert (sharp_s.context_key, upper.context_key) == ("straße", "strasse")
+    assert spaced.context_key == " straße "
     assert composed.context_key != decomposed.context_key
     assert "context" not in sharp_s.as_mapping()
 
@@ -271,6 +269,25 @@ def test_status_facet_digest_and_source_order_ignore_display_casing() -> None:
     current = _view(commit_statuses=(upper,))
     candidate = replace(current, commit_statuses=(lower,))
     assert compare_source_order(current, candidate) is SourceOrderRelation.REPLAY
+
+
+def test_a_shorter_name_that_an_older_version_saved_is_the_same_status() -> None:
+    now = _view(commit_statuses=(_status(context="Maße"),))
+    mapping = now.as_mapping()
+    facets = cast(dict[str, object], mapping["facets"])
+    statuses = cast(list[dict[str, object]], facets["commit_statuses"])
+    statuses[0]["context_key"] = "masse"
+    saved = CoherentAnalysisView.from_mapping(mapping)
+    assert compare_source_order(saved, now) is SourceOrderRelation.REPLAY
+    newer = _view(
+        commit_statuses=(
+            _status(context="Maße"),
+            _status(2, context="Maße", updated_at=NOW + timedelta(seconds=1)),
+        )
+    )
+    assert compare_source_order(saved, newer) is SourceOrderRelation.PROGRESSION
+    another = _view(commit_statuses=(_status(context="docs"),))
+    assert compare_source_order(saved, another) is SourceOrderRelation.INCOMPARABLE
 
 
 def test_status_latest_selection_uses_updated_at_then_numeric_id() -> None:
@@ -686,6 +703,69 @@ def test_same_head_unordered_file_or_commit_change_is_incomparable() -> None:
     )
 
 
+_LOOKS = st.builds(
+    lambda seconds, base, files, commits, asked, status, rank, suites: _view(
+        anchor=_anchor(updated_at=NOW + timedelta(seconds=seconds), base_sha=base * 40),
+        files_digest=files * 64,
+        commits_digest=commits * 64,
+        requested_reviewers=RequestedReviewers([RequestedUser(asked, "octo")]),
+        commit_statuses=[_status(number) for number in range(1, status + 1)],
+        check_runs=[
+            _check(
+                status=["queued", "in_progress", "completed"][rank],
+                conclusion="success" if rank == 2 else None,
+                completed_at=NOW if rank == 2 else None,
+            )
+        ],
+        check_suite_count=suites,
+    ),
+    st.integers(-1, 1),
+    *[st.sampled_from("cd")] * 3,
+    st.integers(1, 2),
+    st.integers(1, 2),
+    st.sampled_from([2, 2, 1, 0]),
+    st.integers(1, 2),
+)
+
+
+@settings(derandomize=True, max_examples=1000, deadline=None)
+@given(_LOOKS, _LOOKS)
+def test_of_two_looks_at_one_commit_never_each_is_newer_than_the_other(
+    one: CoherentAnalysisView, other: CoherentAnalysisView
+) -> None:
+    both_ways = [compare_source_order(one, other), compare_source_order(other, one)]
+    assert both_ways.count(SourceOrderRelation.PROGRESSION) < 2
+    lists_differ = (one.files_digest, one.commits_digest) != (
+        other.files_digest,
+        other.commits_digest,
+    )
+    if lists_differ and one.anchor.updated_at >= other.anchor.updated_at:
+        # Only a newer time of the pull request itself orders its files and commits.
+        assert both_ways[0] is SourceOrderRelation.INCOMPARABLE
+
+
+@pytest.mark.parametrize("changed", ["files_digest", "commits_digest"])
+@pytest.mark.parametrize(
+    ("seconds", "relation"),
+    [
+        (1, SourceOrderRelation.PROGRESSION),
+        (0, SourceOrderRelation.INCOMPARABLE),
+        (-1, SourceOrderRelation.INCOMPARABLE),
+    ],
+)
+def test_files_and_commits_of_another_base_need_a_newer_pull_request(
+    changed: str, seconds: int, relation: SourceOrderRelation
+) -> None:
+    other_base = _anchor(base_sha="e" * 40, updated_at=NOW + timedelta(seconds=seconds))
+    look = _view(**{"anchor": other_base, changed: "9" * 64})
+    assert compare_source_order(_view(), look) is relation
+    # A newer pull request does not excuse another fact that went backwards.
+    backwards = _view(
+        **{"anchor": other_base, changed: "9" * 64, "commit_statuses": ()}
+    )
+    assert compare_source_order(_view(), backwards) is SourceOrderRelation.INCOMPARABLE
+
+
 def test_requested_reviewer_change_requires_strict_anchor_advance() -> None:
     current = _view()
     reviewers = RequestedReviewers((RequestedUser(1, "octo"),), ())
@@ -751,7 +831,7 @@ def test_individual_mapping_contracts_round_trip_and_reject_derived_key_drift() 
 
     status_mapping = status.as_mapping()
     status_mapping["context_key"] = "CI/Test"
-    with pytest.raises(EvidenceNormalizationError, match=r"casefold\(\)"):
+    with pytest.raises(EvidenceNormalizationError, match="capital letters"):
         NormalizedCommitStatus.from_mapping(status_mapping)
 
 
@@ -1114,6 +1194,21 @@ def test_a_comment_without_commit_and_time_has_no_place_in_the_order() -> None:
     before = _view(reviews=(timeless,))
     assert compare_source_order(before, before) is SourceOrderRelation.REPLAY
     assert compare_source_order(before, both) is SourceOrderRelation.PROGRESSION
+
+
+def test_only_a_comment_can_get_another_writer() -> None:
+    for state, relation in (
+        ("COMMENTED", SourceOrderRelation.REPLAY),
+        ("APPROVED", SourceOrderRelation.INCOMPARABLE),
+        ("CHANGES_REQUESTED", SourceOrderRelation.INCOMPARABLE),
+        ("DISMISSED", SourceOrderRelation.INCOMPARABLE),
+    ):
+        one, other = (
+            _view(reviews=(_review(1, state, reviewer_id=reviewer),))
+            for reviewer in (10, 11)
+        )
+        assert compare_source_order(one, other) is relation
+        assert compare_source_order(other, one) is relation
 
 
 def test_review_facet_history_progression_regression_and_ambiguity() -> None:

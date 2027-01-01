@@ -37,6 +37,8 @@ from github_steward.adapters.postgres.metadata import (
 from github_steward.application import preparedness
 from github_steward.application.public_assessment import REASON_MEANINGS
 from github_steward.application.public_report import markdown_report
+from github_steward.domain import acquisition
+from github_steward.domain import preparedness as judgement
 from github_steward.domain.preparedness import PreparednessReasonCode
 
 # Saved answers for one pull request are ordered, so every test needs its own.
@@ -424,6 +426,43 @@ def test_any_other_review_without_a_commit_cannot_be_told(
     assert "REVIEW_AMBIGUITY" in _codes(run()[1])
 
 
+@pytest.mark.parametrize("seen_before", [False, True])
+@pytest.mark.parametrize("without", [(), TIME_AND_COMMIT])
+def test_a_comment_of_a_deleted_account_does_not_count(
+    run: Run, github: FakeGitHub, seen_before: bool, without: tuple[str, ...]
+) -> None:
+    comment, approval = review(5, 8, "COMMENTED"), review(6, 9, "APPROVED", minute=1)
+    github.reviews = [comment, approval]
+    if seen_before:
+        assert run()[1]["answer"] == "ready"
+    comment |= dict.fromkeys(("user", *without))
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    github.reviews.append(review(7, 9, "CHANGES_REQUESTED", minute=2))
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+
+
+@pytest.mark.parametrize(
+    "state", ["APPROVED", "CHANGES_REQUESTED", "DISMISSED", "PENDING"]
+)
+def test_any_other_review_of_a_deleted_account_cannot_be_told(
+    run: Run, github: FakeGitHub, state: str
+) -> None:
+    github.reviews = [review(5, 8, state) | {"user": None}, review(6, 9, "APPROVED")]
+    _, output, _ = run()
+    assert (output["answer"], output["saved"]) == ("cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
+def test_a_comment_of_a_deleted_account_still_belongs_to_this_pull_request(
+    run: Run, github: FakeGitHub
+) -> None:
+    comment = review(5, 8, "COMMENTED") | {"user": None}
+    github.reviews = [comment | {"pull_request_url": "https://api.github.com/x"}]
+    assert run()[1]["answer"] == "cannot tell"
+
+
 @pytest.mark.parametrize("without", [("submitted_at",), ("commit_id", "submitted_at")])
 def test_a_comment_without_a_time_does_not_block_a_later_check(
     run: Run, github: FakeGitHub, without: tuple[str, ...]
@@ -711,6 +750,178 @@ def test_named_requirements_replace_the_default_rule(
         "not ready",
         ["REQUIRED_CHECK_MISSING"],
     )
+
+
+@pytest.mark.parametrize(
+    ("failed", "passed"),
+    [("Maße", "Masse"), ("prüfung ß", "PRÜFUNG SS"), ("\u212aelvin", "kelvin")],
+)
+@pytest.mark.parametrize("state", ["failure", "error", "pending"])
+def test_a_status_is_not_hidden_by_another_name(
+    run: Run, github: FakeGitHub, failed: str, passed: str, state: str
+) -> None:
+    github.statuses = [
+        commit_status(2, passed, "success"),
+        commit_status(1, failed, state),
+    ]
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+    github.statuses.insert(0, commit_status(3, failed, "success"))
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+
+
+def test_capital_letters_do_not_make_another_status(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.statuses = [
+        commit_status(2, "ci/docs", "success"),
+        commit_status(1, "CI/Docs", "failure"),
+    ]
+    _, output, _ = run()
+    assert output["answer"] == "ready"
+    assert output["statuses"] == [{"name": "ci/docs", "outcome": "SATISFIED"}]
+    assert run("--require-status", "Ci/Docs")[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("states", "answer"),
+    [
+        # GitHub may take both names for one, and then the newer one counts.
+        ({"prüfung": "success", "PRÜFUNG": "failure"}, "cannot tell"),
+        ({"prüfung": "failure", "PRÜFUNG": "success"}, "cannot tell"),
+        ({"PRÜFUNG": "success"}, "cannot tell"),
+        ({"prüfung": "success", "PRÜFUNG": "success"}, "ready"),
+        ({"prüfung": "failure", "PRÜFUNG": "failure"}, "not ready"),
+        ({"prüfung": "success", "tests": "failure"}, "ready"),
+        ({"tests": "success"}, "not ready"),
+    ],
+)
+def test_a_named_status_with_a_similar_name_beside_it(
+    run: Run, github: FakeGitHub, states: dict[str, str], answer: str
+) -> None:
+    github.statuses = [
+        commit_status(number, name, state)
+        for number, (name, state) in enumerate(states.items(), start=1)
+    ]
+    _, output, _ = run("--require-status", "Prüfung")
+    assert output["answer"] == answer
+    assert ("STATUS_AMBIGUITY" in _codes(output)) == (answer == "cannot tell")
+
+
+@pytest.mark.parametrize("state", ["failure", "error", "pending"])
+def test_a_similar_name_can_have_another_length(
+    run: Run, github: FakeGitHub, state: str
+) -> None:
+    github.statuses = [
+        commit_status(2, "Maße", state),
+        commit_status(1, "Masse", "success"),
+    ]
+    for name in ("Masse", "Maße"):
+        _, output, _ = run("--require-status", name)
+        assert (output["answer"], _codes(output)) == (
+            "cannot tell",
+            ["STATUS_AMBIGUITY"],
+        )
+
+
+def test_only_the_last_state_of_a_similar_name_counts(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.statuses = [
+        commit_status(3, "PRÜFUNG", "success"),
+        commit_status(2, "PRÜFUNG", "failure"),
+        commit_status(1, "prüfung", "success"),
+    ]
+    assert run("--require-status", "prüfung")[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("states", "answer"),
+    [
+        ({"prüfung": "success", "PRÜFUNG": "failure"}, "not ready"),
+        ({"prüfung": "failure", "PRÜFUNG": "success"}, "not ready"),
+        ({"PRÜFUNG": "success"}, "not ready"),
+        ({"prüfung": "success", "PRÜFUNG": "success"}, "ready"),
+    ],
+)
+def test_two_similar_names_that_are_both_named_must_both_have_passed(
+    run: Run, github: FakeGitHub, states: dict[str, str], answer: str
+) -> None:
+    github.statuses = [
+        commit_status(number, name, state)
+        for number, (name, state) in enumerate(states.items(), start=1)
+    ]
+    both = ("--require-status", "prüfung", "--require-status", "PRÜFUNG")
+    assert run(*both)[1]["answer"] == answer
+
+
+def test_a_shorter_status_name_that_an_older_version_saved_blocks_no_later_check(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before: list[object] = [
+        commit_status(2, "Masse", "success"),
+        commit_status(1, "Maße", "failure"),
+    ]
+    github.statuses = before
+    with monkeypatch.context() as older:
+        for module in (acquisition, judgement):
+            older.setattr(module, "status_context_key", str.casefold, raising=False)
+        assert run()[1]["answer"] == "ready"  # The fault, saved as it was then.
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+    github.statuses = [commit_status(3, "Maße", "success"), *before]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    # An older look must not take the place of the newer one.
+    github.statuses = before
+    assert "EVIDENCE_COHERENCE_UNCERTAIN" in _codes(run()[1])
+
+
+def _change_the_base(github: FakeGitHub, changed: str, updated_at: str) -> None:
+    """Another base branch: the newest commit stays, the lists can become others."""
+
+    base: Any = github.pull["base"]
+    github.pull["base"] = base | {"ref": "release", "sha": "e" * 40}
+    github.pull["updated_at"] = updated_at
+    if changed == "files":
+        github.set_files(2)
+    else:
+        github.commits = [{"sha": "d" * 40}, *github.commits]
+        github.pull["commits"] = len(github.commits)
+
+
+@pytest.mark.parametrize("changed", ["files", "commits"])
+def test_another_base_branch_does_not_block_later_checks(
+    run: Run, github: FakeGitHub, changed: str
+) -> None:
+    assert run()[1]["answer"] == "ready"
+    before = github.pull, github.files, github.commits
+    github.pull = dict(github.pull)
+    _change_the_base(github, changed, "2026-12-26T12:00:00Z")
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    after = github.pull, github.files, github.commits
+    # An older look that arrives late must not take the place of the newer one.
+    github.pull, github.files, github.commits = before
+    assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
+    github.pull, github.files, github.commits = after
+    assert run()[1]["answer"] == "ready"
+    github.reviews = [review(1, 5, "CHANGES_REQUESTED")]
+    assert _codes(run()[1]) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
+
+
+@pytest.mark.parametrize("changed", ["files", "commits"])
+def test_another_base_without_a_newer_time_cannot_be_told(
+    run: Run, github: FakeGitHub, changed: str
+) -> None:
+    assert run()[1]["answer"] == "ready"
+    _change_the_base(github, changed, "2026-12-26T10:00:00Z")
+    for _ in range(2):
+        assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
+    # The next change of the pull request shows the order.
+    github.pull["updated_at"] = "2026-12-26T10:00:01Z"
+    assert run()[1]["answer"] == "ready"
 
 
 def test_a_change_during_reading_cannot_be_told(run: Run, github: FakeGitHub) -> None:

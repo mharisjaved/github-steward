@@ -10,6 +10,7 @@ from enum import StrEnum
 from typing import Final, cast
 from uuid import UUID, uuid5
 
+from github_steward.domain.acquisition import status_context_key
 from github_steward.domain.canonical import (
     DIGEST_FORMAT,
     MAX_SAFE_INTEGER,
@@ -230,9 +231,9 @@ class RequiredStatus:
 
     def __post_init__(self) -> None:
         _nonempty_text(self.context, "status context")
-        calculated = self.context.casefold()
+        calculated = status_context_key(self.context)
         if self.context_key not in ("", calculated):
-            raise DomainValidationError("context_key must equal context.casefold()")
+            raise DomainValidationError("context_key did not fit the status context")
         object.__setattr__(self, "context_key", calculated)
 
     def as_mapping(self) -> dict[str, object]:
@@ -291,9 +292,9 @@ class CommitStatusEvidence:
         _nonempty_text(self.context, "status context")
         _nonempty_text(self.state, "status state")
         _utc_datetime(self.updated_at, "status updated_at")
-        calculated = self.context.casefold()
+        calculated = status_context_key(self.context)
         if self.context_key not in ("", calculated):
-            raise DomainValidationError("context_key must equal context.casefold()")
+            raise DomainValidationError("context_key did not fit the status context")
         object.__setattr__(self, "context_key", calculated)
 
 
@@ -1175,6 +1176,14 @@ def _reduce_statuses(
         ):
             latest[status.context_key] = status
 
+    # GitHub may take two names for one that differ in the case of other letters than
+    # A to Z. A name that nobody judges must not disagree with one that is judged.
+    named = {requirement.context_key for requirement in required}
+    others: dict[str, set[str]] = {}
+    for key, status in latest.items():
+        if key not in named:
+            others.setdefault(key.casefold(), set()).add(status.state)
+
     summary: list[dict[str, object]] = []
     blockers: set[PreparednessReasonCode] = set()
     state_reasons = {
@@ -1185,7 +1194,11 @@ def _reduce_statuses(
     for requirement in required:
         selected = latest.get(requirement.context_key)
         item = requirement.as_mapping()
-        if selected is None:
+        similar = others.get(requirement.context_key.casefold(), set())
+        if similar - {selected.state if selected else None}:
+            ambiguous = True
+            item["outcome"] = PreparednessReasonCode.STATUS_AMBIGUITY.value
+        elif selected is None:
             blockers.add(PreparednessReasonCode.REQUIRED_STATUS_MISSING)
             item["outcome"] = PreparednessReasonCode.REQUIRED_STATUS_MISSING.value
         else:
