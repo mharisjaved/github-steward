@@ -1,5 +1,6 @@
 """The rules of docs/specs/0005-prove-repairs.md, on small made-up projects."""
 
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -294,6 +295,21 @@ def weakens_from_outside(project: Path) -> str:
     return repair(project, last="return 6")
 
 
+def installed_as_a_copy(project: Path) -> str:
+    """Its own Python has an older copy of the code, as after `pip install .`."""
+
+    (project / ".git/info/exclude").write_text(".venv\n")
+    command = [sys.executable, "-m", "venv", "--without-pip", str(project / ".venv")]
+    subprocess.run(command, check=True)
+    (packages,) = (project / ".venv/lib").glob("python*/site-packages")
+    (packages / "own.pth").write_text(f"{Path(pytest.__file__).parents[1]}\n")
+    code = {"lib/thing/__init__.py": "", "lib/thing/number.py": "N = 1\n"}
+    test = "from thing import number\n\ndef test_one():\n    assert number.N == 1\n"
+    commit(project, "old", {**code, "tests/unit/test_one.py": test})
+    shutil.copytree(project / "lib/thing", packages / "thing")
+    return commit(project, "planted", {"lib/thing/number.py": "N = 2\n"})
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -328,6 +344,7 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "unsteady": unsteady,
     "looks around": looks_around,
     "installed from its folder": installed_from_its_folder,
+    "installed as a copy": installed_as_a_copy,
     "loads from the folder": loads_from_the_folder,
 }
 
@@ -666,9 +683,12 @@ def test_7_what_newer_code_leaves_behind_does_not_look_like_a_fault(
 def test_8_the_copy_is_tested_and_not_the_folder(planted: Planted) -> None:
     answer = planted["installed from its folder"][SHOWN]
     assert answer.state is State.YES and "2 tests" in answer.text
-    answers = planted["loads from the folder"]
-    assert states(answers)[:2] == (State.UNKNOWN,) * 2
-    assert "not in the copy" in answers[SHOWN].text
+
+
+@pytest.mark.parametrize("name", ["loads from the folder", "installed as a copy"])
+def test_8_code_from_elsewhere_shows_nothing(planted: Planted, name: str) -> None:
+    answer = planted[name][OTHERS]
+    assert answer.state is State.UNKNOWN and "not in the copy" in answer.text
 
 
 def test_9_everything_from_the_project_is_text() -> None:

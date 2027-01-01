@@ -56,7 +56,8 @@ One commit is one repair and brings its own test.
    secret is refused, and one that could change what the runs show, such as `PYTEST_ADDOPTS`. It is a
    refusal and not a warning, because a warning comes after the tests have the secret.
 8. The code that is tested is the copy. An installed link to the project's folder, as `uv sync` makes, is
-   turned to the copy. If a test loads code from the folder all the same, the run does not count.
+   turned to the copy. If a test loads code from the folder all the same, or a module among the installed
+   packages that the copy has as well, the run does not count.
 9. Titles, test names and messages from the project are shown as text, never as HTML.
 
 `--tests PATH` is required and can be repeated: name the tests that touch nothing real, because others could

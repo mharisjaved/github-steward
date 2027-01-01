@@ -8,7 +8,7 @@ import json
 import os
 import signal
 import sys
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 
 import pytest
@@ -94,15 +94,33 @@ def pytest_configure() -> None:
     signal.signal(signal.SIGTERM, signal.default_int_handler)
 
 
-def _code_from(project: Path) -> str | None:
-    """A loaded file of the project that is not one of its installed packages."""
+def _names(file: Path, root: Path) -> Iterator[Path]:
+    """As which paths `import` could look for this module or package, below `root`."""
 
+    folder = file.parent.parent if file.name == "__init__.py" else file.parent
+    while folder.is_relative_to(root) and not (folder / "__init__.py").exists():
+        yield file.relative_to(folder)
+        folder = folder.parent
+
+
+def _code_from(project: Path, copy: Path) -> str | None:
+    """A loaded file with code of the project that is not the file in the copy."""
+
+    own = {name for file in copy.rglob("*.py") for name in _names(file, copy)}
     for module in list(sys.modules.values()):
         file = getattr(module, "__file__", None)
-        if isinstance(file, str):
-            path = Path(file).resolve()
-            if path.is_relative_to(project) and "site-packages" not in path.parts:
-                return str(path)
+        if not isinstance(file, str):
+            continue
+        path = Path(file)
+        for packages in path.parents:
+            if packages.name in ("site-packages", "dist-packages"):
+                # The project can be installed without a link, as an older copy.
+                if path.relative_to(packages) in own & set(_names(path, packages)):
+                    return file
+                break
+        else:
+            if path.resolve().is_relative_to(project):
+                return file
     return None
 
 
@@ -114,6 +132,6 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     if stopped or unfinished or hasattr(session.config, "workerinput"):
         return
     project = os.environ.get("RELEASE_CHECK_PROJECT")
-    if project and (file := _code_from(Path(project))):
+    if project and (file := _code_from(Path(project), session.config.rootpath)):
         _results[ELSEWHERE] = file
     Path(os.environ["RELEASE_CHECK_RESULTS"]).write_text(json.dumps(_results))
