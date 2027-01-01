@@ -91,7 +91,7 @@ that counted, and whether the answer was saved.
     so a wrong setting does not use up requests. If the check stops without an
     answer, by hand or by the signal SIGTERM, the report says so. From the moment an answer is
     saved, such a stop waits until the answer and the whole report are written. A second stop
-    does not wait.
+    ends the command at once, wherever it is, so the answer may be untold and the report cut off.
 11. Text from GitHub, such as the name of a check, cannot steer the terminal, and it cannot start a line
     of its own. What a terminal cannot show becomes a replacement character, and a long name is cut.
 12. Some facts change no answer, but a person should hear them. If one is certain, the text in a terminal

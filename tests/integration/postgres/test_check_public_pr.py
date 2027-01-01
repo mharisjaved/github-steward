@@ -8,6 +8,9 @@ import os
 import pty
 import re
 import signal
+import subprocess
+import sys
+import termios
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -42,7 +45,6 @@ from github_steward.adapters.postgres.metadata import (
 from github_steward.application import preparedness
 from github_steward.application.public_assessment import (
     REASON_MEANINGS,
-    PublicAssessmentResult,
 )
 from github_steward.application.public_report import markdown_report
 from github_steward.domain.acquisition import MAX_CHECK_RUNS, MAX_CHECK_SUITES
@@ -1850,10 +1852,12 @@ def usual_signals() -> Iterator[None]:
         signal.SIGINT: signal.signal(signal.SIGINT, signal.default_int_handler),
     }
     yield
-    after = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
     for number, handler in before.items():
         signal.signal(number, handler)
-    assert after == (signal.SIG_DFL, signal.default_int_handler)
+
+
+def _signal_handlers() -> tuple[object, object]:
+    return signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
 
 
 @pytest.mark.usefixtures("usual_signals")
@@ -1895,19 +1899,40 @@ def test_a_stop_after_saving_waits_until_the_report_is_complete(
         assert isinstance(stopped.value, KeyboardInterrupt)
 
 
-@pytest.mark.usefixtures("usual_signals")
-def test_a_second_stop_does_not_wait_for_the_report(
-    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The reader of a pipe may never come, so there must be a way out.
-    def twice(_: object) -> str:
-        signal.raise_signal(signal.SIGINT)
-        signal.raise_signal(signal.SIGINT)
-        raise AssertionError("the second stop was not heard")
+# The command in a process of its own. It tells in the file with the number argv[3] that
+# the first stop can come: during the first request, or when the answer is saved.
+IN_ITS_OWN_PROCESS = """
+import os, sys, time
+from tests.github_wire import FakeGitHub
+from github_steward import cli
+from github_steward.adapters.github.public_rest import PublicGitHubRestClient
 
-    monkeypatch.setattr(cli, "markdown_report", twice)
-    with pytest.raises(KeyboardInterrupt):
-        run("--report", str(tmp_path / "report.md"))
+github = FakeGitHub(int(sys.argv[1]))
+
+def now():
+    os.write(int(sys.argv[3]), b"x")
+
+def reading(request):
+    now()
+    time.sleep(60)
+
+check = cli._check
+
+def checked(*arguments):
+    result = check(*arguments)
+    now()
+    return result
+
+if sys.argv[2] == "before the answer":
+    github._answer = reading
+else:
+    cli._check = checked
+cli.PublicGitHubRestClient = lambda token: PublicGitHubRestClient(
+    token=token, transport=github.transport()
+)
+command = ["check-public-pr", "--owner", "example", "--repo", "project", "--pull", "7"]
+sys.exit(cli.main([*command, *sys.argv[4:]]))
+"""
 
 
 @contextmanager
@@ -1916,9 +1941,10 @@ def _full_pipe(path: Path) -> Iterator[int]:
 
     os.mkfifo(path)
     reader = os.open(path, os.O_RDWR | os.O_NONBLOCK)
-    with suppress(BlockingIOError):
-        while True:
-            os.write(reader, b"x" * 65_536)
+    for size in (65_536, 1):
+        with suppress(BlockingIOError):
+            while True:
+                os.write(reader, b"x" * size)
     try:
         yield reader
     finally:
@@ -1926,64 +1952,63 @@ def _full_pipe(path: Path) -> Iterator[int]:
 
 
 @contextmanager
-def _stop_until_it_ends(reader: int, blocked: Event) -> Iterator[list[int]]:
-    """Once `blocked` is set, stop again and again. After five, empty the pipe."""
+def _held_terminal() -> Iterator[int]:
+    """A terminal after Ctrl+S: it takes nothing until somebody lets it go on."""
 
-    ended = Event()
-    sent: list[int] = []
-
-    def stops() -> None:
-        blocked.wait(20)
-        while not ended.wait(0.3):
-            if len(sent) < 5:
-                sent.append(signal.SIGINT)
-                os.kill(os.getpid(), signal.SIGINT)
-            else:
-                with suppress(BlockingIOError):
-                    os.read(reader, 1_000_000)
-
-    other = Thread(target=stops)
-    other.start()
+    screen, terminal = pty.openpty()
+    termios.tcflow(terminal, termios.TCOOFF)
     try:
-        with pytest.raises((KeyboardInterrupt, SystemExit)):
-            yield sent
-        ended.set()
+        yield terminal
     finally:
-        ended.set()
-        other.join()
+        os.close(terminal)
+        os.close(screen)
 
 
 @pytest.mark.usefixtures("usual_signals")
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
 @pytest.mark.parametrize("first", ["before the answer", "after saving"])
-def test_a_second_stop_ends_a_report_that_nobody_reads(
-    run: Run,
-    github: FakeGitHub,
+@pytest.mark.parametrize("where", ["pipe", "terminal"])
+def test_a_second_stop_ends_the_command_wherever_it_waits(
+    postgres_database_url: str,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    number: signal.Signals,
     first: str,
+    where: str,
 ) -> None:
-    blocked = Event()
-    if first == "before the answer":
+    started, telling = os.pipe()
+    report = tmp_path / "report"
+    output = _held_terminal() if where == "terminal" else _full_pipe(tmp_path / "out")
+    with _full_pipe(report), output as unread:
+        arguments = [str(next(REPOSITORY_IDS)), first, str(telling)]
+        arguments += ["--report", str(report)]
+        command = subprocess.Popen(
+            [sys.executable, "-c", IN_ITS_OWN_PROCESS, *arguments],
+            cwd=Path(__file__).parents[3],
+            env={**os.environ, "GITHUB_STEWARD_DATABASE_URL": postgres_database_url},
+            stdin=subprocess.DEVNULL,
+            stdout=unread,
+            stderr=unread,
+            pass_fds=[telling],
+        )
+        os.close(telling)
+        try:
+            assert os.read(started, 1) == b"x"
+            sent = 0
+            while sent < 6 and command.poll() is None:
+                time.sleep(0.3)
+                command.send_signal(number)
+                sent += 1
+                with suppress(subprocess.TimeoutExpired):
+                    command.wait(1)
+        finally:
+            command.kill()
+            command.wait()
+            os.close(started)
+    # A shell shows 130 or 143 for it.
+    assert (sent, command.returncode) == (2, -number)
 
-        def stop(_: httpx.Request) -> httpx.Response:
-            blocked.set()
-            signal.raise_signal(signal.SIGTERM)
-            raise AssertionError("the signal was not handled")
 
-        github._answer = stop  # type: ignore[method-assign, assignment]
-    else:
-
-        def writing(result: PublicAssessmentResult) -> str:
-            blocked.set()
-            return markdown_report(result)
-
-        monkeypatch.setattr(cli, "markdown_report", writing)
-    pipe = tmp_path / "pipe"
-    with _full_pipe(pipe) as reader, _stop_until_it_ends(reader, blocked) as sent:
-        run("--report", str(pipe))
-    assert len(sent) == (1 if first == "before the answer" else 2)
-
-
+@pytest.mark.usefixtures("usual_signals")
 def test_the_answer_has_left_the_command_when_a_stop_no_longer_waits(
     run: Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1996,6 +2021,8 @@ def test_the_answer_has_left_the_command_when_a_stop_no_longer_waits(
             patch.setattr("sys.stdout", output)
             command = ["check-public-pr", "--owner", "example", "--repo", "project"]
             assert cli.main([*command, "--pull", "7"]) == 0
+        # Without a stop, everything is as the caller had it.
+        assert _signal_handlers() == (signal.SIG_DFL, signal.default_int_handler)
         with suppress(BlockingIOError):
             told = os.read(reader, 65_536)
     os.close(reader)
@@ -2003,31 +2030,6 @@ def test_the_answer_has_left_the_command_when_a_stop_no_longer_waits(
 
 
 @pytest.mark.usefixtures("usual_signals")
-def test_a_second_stop_ends_an_answer_that_nobody_reads(
-    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    blocked = Event()
-
-    def writing(result: PublicAssessmentResult) -> str:
-        blocked.set()
-        return markdown_report(result)
-
-    monkeypatch.setattr(cli, "markdown_report", writing)
-    pipe, report = tmp_path / "pipe", tmp_path / "report.md"
-    command = ["check-public-pr", "--owner", "example", "--repo", "project"]
-    with (
-        _full_pipe(pipe) as reader,
-        _stop_until_it_ends(reader, blocked) as sent,
-        monkeypatch.context() as patch,
-        # Closing it must not wait either: Python does that when it ends.
-        open(pipe, "w", encoding="utf-8") as output,
-    ):
-        patch.setattr("sys.stdout", output)
-        cli.main([*command, "--pull", "7", "--report", str(report)])
-    assert len(sent) == 2
-    assert report.read_text("utf-8").endswith("It does not mean safe to merge.\n\n")
-
-
 def test_a_check_that_is_told_to_end_says_so_in_its_report(
     run: Run, github: FakeGitHub, tmp_path: Path
 ) -> None:
@@ -2038,14 +2040,10 @@ def test_a_check_that_is_told_to_end_says_so_in_its_report(
 
     github._answer = end  # type: ignore[method-assign, assignment]
     report = tmp_path / "report.md"
-    before = signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    try:
-        with pytest.raises(SystemExit) as stopped:
-            run("--report", str(report))
-        assert stopped.value.code == 128 + signal.SIGTERM
-        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
-    finally:
-        signal.signal(signal.SIGTERM, before)
+    with pytest.raises(SystemExit) as stopped:
+        run("--report", str(report))
+    assert stopped.value.code == 128 + signal.SIGTERM
+    assert _signal_handlers() == (signal.SIG_DFL, signal.SIG_DFL)
     assert report.read_text("utf-8").startswith("## Pull request 7: no answer\n")
 
 

@@ -9,7 +9,7 @@ import shutil
 import signal
 import sys
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from threading import current_thread, main_thread
 from typing import Any, NoReturn
 
@@ -252,8 +252,7 @@ def _main_check(arguments: argparse.Namespace, hold: Callable[[], None]) -> int:
     try:
         # Opened first and only once: a wrong path must not cost GitHub requests.
         path = os.devnull if arguments.report is None else arguments.report
-        # Without a buffer, closing it after a stop cannot wait for a reader again.
-        report = open(path, "ab", buffering=0)  # noqa: SIM115
+        report = open(path, "a", encoding="utf-8")  # noqa: SIM115
     except OSError:
         _say_no_answer("INVALID_REQUEST", person)
         print(_REPORT_FAILED, file=sys.stderr)
@@ -277,20 +276,20 @@ def _main_check(arguments: argparse.Namespace, hold: Callable[[], None]) -> int:
         hold()
         try:
             with report:
-                text = (
+                report.write(
                     f"## Pull request {target.pull_number}: no answer\n\n"
                     "- the check stopped before it could give one\n\n"
                     if result is None
                     else markdown_report(result)
                 )
-                rest = memoryview(text.encode("utf-8"))
-                while rest:
-                    # A pipe can take less than all of it.
-                    rest = rest[report.write(rest) :]
         except OSError:
             print(_REPORT_FAILED, file=sys.stderr)
             written = False
-        _pass_on_what_was_printed()
+        if sys.stdout is not None:
+            # Python keeps it until its own end for a pipe or a file, where a stop could
+            # lose it. If it is full or closed, Python tries again then, and says so.
+            with suppress(OSError):
+                sys.stdout.flush()
     if not written:
         return 1
     return 0 if result is not None and result.assessment is not None else 1
@@ -318,24 +317,6 @@ def _answer(
         return None
 
 
-def _pass_on_what_was_printed() -> None:
-    """Python keeps it until the end for a pipe or a file, where a stop could lose it."""
-
-    if sys.stdout is None:
-        return
-    try:
-        sys.stdout.flush()
-    except OSError:
-        # Python tries again when it ends, and says then that the output is full or closed.
-        pass
-    except BaseException:
-        # A second stop. Python must not wait for the same reader again when it ends.
-        nowhere = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(nowhere, sys.stdout.fileno())
-        os.close(nowhere)
-        raise
-
-
 def _say_no_answer(outcome: str, person: bool) -> None:
     """The reason in words follows on the error output."""
 
@@ -354,7 +335,8 @@ def _end_like_by_hand() -> Iterator[Callable[[], None]]:
     """Let SIGTERM stop the check as Ctrl+C does, so that the report is written.
 
     After the given function is called, the first stop waits until the end of the block.
-    A second one never does: whoever reads the report may never come.
+    A second one is left to the system, which ends the process wherever it is: whoever
+    reads the answer or the report may never come.
     """
 
     held = False
@@ -371,7 +353,9 @@ def _end_like_by_hand() -> Iterator[Callable[[], None]]:
 
     def stop(number: int, _: object) -> None:
         stops.append(number)
-        if not held or len(stops) > 1:
+        for each in replaced:
+            signal.signal(each, signal.SIG_DFL)
+        if not held:
             end(number)
 
     # Python allows this only in the main thread. A caller's own choice stays.
@@ -389,8 +373,10 @@ def _end_like_by_hand() -> Iterator[Callable[[], None]]:
     try:
         yield hold
     finally:
-        for number in replaced:
-            signal.signal(number, usual[number])
+        # After a stop this stays with the system: Python can still wait when it ends.
+        if not stops:
+            for number in replaced:
+                signal.signal(number, usual[number])
     if stops:
         end(stops[0])
 
