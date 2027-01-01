@@ -39,7 +39,8 @@ One commit is one repair and brings its own test.
    that no longer runs. A commit that changes older tests, or adds or changes a `conftest.py`, gets a `yes`
    that names them, because a weaker test also passes. A test file is one in which pytest found a test,
    whatever its name. Where a file lost names of tests and got others, the page says how many, and how many
-   of the new ones pass. It does not say that they are the same tests, and a `no` stays. With nothing to
+   of the new ones pass. It does not say that they are the same tests, and a `no` stays. A test
+   that was skipped, as a whole or in part, and fails now counts as broken. With nothing to
    compare, the answer is `no test`.
 4. A repair can be refused alone when Git takes it out of the end of the branch without a conflict, and
    every test passes that passed there, except those that began to pass with this repair.

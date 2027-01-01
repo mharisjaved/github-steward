@@ -336,8 +336,11 @@ def hold(earlier: Results, later: Results, own: Set[str] = frozenset()) -> Answe
     """Rules 3 and 4: does everything that passed still pass, except `own`?"""
 
     held = _passed(earlier) - own
-    if lost := held - _passed(later):
-        text = f"{len(lost)} of {_count(held)} no longer pass:"
+    # Only a part of it can have been skipped, and the rest was fine.
+    skipped = {test for test, end in earlier.items() if end == "skipped"} - own
+    worse = {t for t in skipped if later.get(t) in ("compared", "error", "setup")}
+    if lost := held - _passed(later) | worse:
+        text = f"{len(lost)} of {_count(held | worse)} no longer pass:"
         return _not_passed(text, lost, later)
     unsteady = {test for test, end in earlier.items() if end == UNSTEADY}
     if doubt := unsteady - own - _passed(later):

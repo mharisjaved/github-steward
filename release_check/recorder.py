@@ -17,6 +17,9 @@ import pytest
 
 ELSEWHERE = "code from elsewhere"
 
+# Of several reports about one test, the worst one counts.
+ENDINGS = ("passed", "skipped", "compared", "error", "setup")
+
 _results: dict[str, str] = {}
 _compared: set[str] = set()
 _finished: set[str] = set()
@@ -79,9 +82,7 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     else:
         outcome = "compared" if report.nodeid in _compared else "error"
     before = _results.get(report.nodeid, "passed")
-    # A failure while cleaning up spoils the result, whatever the test itself said.
-    if before == "passed" or outcome == "setup":
-        _results[report.nodeid] = outcome
+    _results[report.nodeid] = max(before, outcome, key=ENDINGS.index)
 
 
 def pytest_collectreport(report: pytest.CollectReport) -> None:

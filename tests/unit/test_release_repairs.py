@@ -409,6 +409,22 @@ def same_name_as_a_package(project: Path) -> str:
     return repair(project)
 
 
+def skips_a_part(project: Path) -> str:
+    """The first part of the old test is skipped, and the repair breaks the second."""
+
+    parts = (
+        "import pytest\nfrom sample import double\n\ndef test_parts(subtests):\n"
+        "    with subtests.test('a'):\n        pytest.skip('only elsewhere')\n"
+        "    with subtests.test('b'):\n        assert double(%d) == %d\n"
+    )
+    commit(project, "parts", {"tests/unit/test_parts.py": parts % (2, 4)})
+    git(project, "rm", "-q", "tests/unit/test_old.py")
+    zero = {"tests/unit/test_zero.py": "def test_zero(): pass\n"}
+    commit(project, "only the parts", zero)
+    (project / "tests/unit/test_also.py").write_text(parts % (3, 7))
+    return repair(project, last="return 6")
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -441,6 +457,7 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "names more tests": names_more_tests,
     "runs in another process": runs_in_another_process,
     "gives tests to others": gives_tests_to_others,
+    "skips a part": skips_a_part,
     "same lines later": same_lines_later,
     "needed later": needed_later,
     "hangs": hangs,
@@ -547,6 +564,13 @@ def test_2_a_commit_that_shows_no_fault(
 ) -> None:
     answer = planted[name][SHOWN]
     assert answer.state is state and reason in answer.text
+
+
+def test_2_3_a_skipped_part_does_not_hide_a_failed_one(planted: Planted) -> None:
+    answers = planted["skips a part"]
+    assert states(answers)[:2] == (State.NO, State.NO)
+    assert answers[SHOWN].details == ("tests/unit/test_also.py::test_parts fails",)
+    assert answers[OTHERS].details == ("tests/unit/test_parts.py::test_parts fails",)
 
 
 @pytest.mark.parametrize(
