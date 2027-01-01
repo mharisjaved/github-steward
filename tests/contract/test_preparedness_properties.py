@@ -1488,9 +1488,6 @@ class PipelineFakeUnit:
         self.observations = SimpleNamespace(append=state.observations.append)
         self.views = SimpleNamespace(insert=state.views.append)
         self.assessments = SimpleNamespace(insert=state.assessments.append)
-        self.inbox = SimpleNamespace()
-        self.work = SimpleNamespace()
-        self.audits = SimpleNamespace()
 
     def __enter__(self) -> Self:
         return self
