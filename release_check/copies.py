@@ -78,9 +78,12 @@ def own_python(copy: Path, folder: Path) -> str:
 
     if not (copy / "uv.lock").is_file():
         return sys.executable
+    uv = shutil.which("uv")
+    if uv is None:
+        raise RunFailed("the program uv was not found")
     # Nothing in it leads back to this repository.
     done = subprocess.run(
-        ["uv", "sync", "--frozen", "--no-install-project", "--quiet"],
+        [uv, "sync", "--frozen", "--no-install-project", "--quiet"],
         cwd=copy,
         env={
             **{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
