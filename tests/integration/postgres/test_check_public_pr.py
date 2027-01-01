@@ -2170,7 +2170,7 @@ def test_a_person_sees_what_stands_in_the_way(see: See, github: FakeGitHub) -> N
 def test_a_person_is_told_to_wait_only_when_nothing_else_is_in_the_way(
     see: See, github: FakeGitHub
 ) -> None:
-    advice = "Try again when everything has finished.\n"
+    advice = "Try again when everything has finished, or has the approval that it waits for.\n"
     github.set_runs(check_run(1, "lint", status="in_progress", conclusion=None))
     assert see()[1].endswith(f"Judged commit: {HEAD}\n{advice}")
     github.pull["draft"] = True
@@ -2585,3 +2585,19 @@ def test_a_person_reads_merged_where_the_json_says_closed(
     if checks:
         closed = {"code": "PR_CLOSED", "meaning": "the pull request is closed"}
         assert output["reasons"] == [closed]
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion"),
+    [("completed", "action_required"), ("waiting", None), ("in_progress", None)],
+)
+def test_a_person_is_not_told_only_to_wait_when_an_approval_can_be_missing(
+    see: See, github: FakeGitHub, status: str, conclusion: str | None
+) -> None:
+    # GitHub holds back the workflows of a newcomer until a maintainer approves them.
+    github.suites.append(check_suite(2, status, conclusion))
+    _, shown = see()
+    assert "- a workflow has not finished or waits for approval\n" in shown
+    assert shown.splitlines()[-1] == (
+        "Try again when everything has finished, or has the approval that it waits for."
+    )

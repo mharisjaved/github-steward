@@ -156,7 +156,9 @@ def _next_step(
     if codes == {_R.EVIDENCE_RATE_LIMITED}:
         return ["GitHub did not say when the limit ends. Try again later."]
     if codes <= _STILL_RUNNING:
-        return ["Try again when everything has finished."]
+        return [
+            "Try again when everything has finished, or has the approval that it waits for."
+        ]
     if codes <= _MAY_PASS_SOON:
         return ["Try again in a moment."]
     return []
