@@ -406,7 +406,8 @@ def _questions(
         # The older code runs first. Otherwise what the newer code leaves in a database
         # could make the older code fail, which looks like the fault.
         earlier, files = project.all_results(parent), changed("d")
-        support = {name for name in files if is_test_code(Path(name))}
+        known = {test.split("::")[0] for test in earlier}
+        support = {n for n in files if n in known or is_test_code(Path(n))}
         gone = {name for name in changed("D") if is_test_code(Path(name))}
         before: Results = {}
         if support:
@@ -416,7 +417,7 @@ def _questions(
         brought = {name for name in files if is_test_file(Path(name))} | (files & ran)
         if not brought:
             return Answer(State.NO_TEST, "the commit brings no test")
-        # Only a run tells that a file with an unusual name has tests.
+        # Only a run tells that a new file with an unusual name has tests.
         if brought - support:
             before = project.results(parent, commit, support | brought, gone)
         return shown(brought, earlier, before, after)

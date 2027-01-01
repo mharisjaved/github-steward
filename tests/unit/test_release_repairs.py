@@ -225,7 +225,7 @@ def loads_from_the_folder(project: Path) -> str:
     return commit(project, "planted", {"code/thing.py": "N = 2\n", NEW: test})
 
 
-def keeps_newer_data(project: Path) -> tuple[str, str]:
+def keeps_newer_data(project: Path, files: tuple[str, str]) -> tuple[str, str]:
     """Two commits that repair nothing. What a newer version stores stays there, as in a
     database that all runs share, and an older version cannot read it."""
 
@@ -240,10 +240,12 @@ def keeps_newer_data(project: Path) -> tuple[str, str]:
         )
         return {"src/sample/store.py": text}
 
-    test = "from sample.store import opens\n\ndef test_opens():\n    assert opens()\n"
-    commit(project, "store", code(1))
-    first = commit(project, "first", {**code(2), NEW: test})
-    return first, commit(project, "second", {**code(3), "tests/test_b.py": test})
+    test = "from sample.store import opens\n\ndef test_{}():\n    assert opens()\n"
+    old = dict.fromkeys(files, "def test_old(): pass\n")
+    commit(project, "store", {**code(1), **old})
+    first = commit(project, "first", {**code(2), files[0]: test.format("a")})
+    second = {**code(3), files[1]: test.format("b")}
+    return first, commit(project, "second", second)
 
 
 def stops_as_if_all_was_well(project: Path) -> str:
@@ -770,11 +772,15 @@ def test_7_an_unsafe_setting_is_refused_without_its_value(
     assert "planted" not in message and not target.exists()
 
 
+@pytest.mark.parametrize(
+    "files", [(NEW, "tests/test_b.py"), ("polls/tests.py", "polls/tests.py")]
+)
 def test_7_what_newer_code_leaves_behind_does_not_look_like_a_fault(
-    project: Path, tmp_path: Path
+    project: Path, tmp_path: Path, files: tuple[str, str]
 ) -> None:
-    commit(project, "settings", {"pytest.ini": SETTINGS})
-    commits = keeps_newer_data(project)
+    settings = SETTINGS + "python_files = tests.py test_*.py\n"
+    commit(project, "settings", {"pytest.ini": settings})
+    commits = keeps_newer_data(project, files)
     (tmp_path / "work").mkdir()
     studied = Project(project, tmp_path / "work", TESTS, Path(sys.executable))
     found = [item.answers[SHOWN] for item in check_repairs(studied, commits, {})]
