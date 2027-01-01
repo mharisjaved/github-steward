@@ -16,8 +16,7 @@ from github_steward.adapters.canonicalization.rfc8785 import (
     MIN_SAFE_INTEGER,
     canonicalize,
 )
-from github_steward.domain.canonical import validate_digest_timestamp
-from github_steward.domain.errors import CanonicalizationError, DomainValidationError
+from github_steward.domain.errors import CanonicalizationError
 
 
 class ExampleEnum(Enum):
@@ -110,34 +109,3 @@ def test_a_sign_that_postgresql_cannot_save_is_refused(value: object) -> None:
     with pytest.raises(CanonicalizationError):
         canonicalize(value)
     assert canonicalize("a\x01b") == b'"a\\u0001b"'
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "2026-07-30T12:34:56.000000Z",
-        "2000-02-29T00:00:00.999999Z",
-    ],
-)
-def test_exact_digest_timestamp_policy_accepts(value: str) -> None:
-    assert validate_digest_timestamp(value) == value
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "2026-07-30t12:34:56.000000z",
-        "2026-07-30T12:34:56Z",
-        "2026-07-30T12:34:56.000Z",
-        "2026-07-30T12:34:56.000000+00:00",
-        "2026-07-30T12:34:60.000000Z",
-        "2026-02-29T12:34:56.000000Z",
-        # The year with full-width digits.
-        "\uff12\uff10\uff12\uff16-07-30T12:34:56.000000Z",
-        "2026-07-30T\uff11\uff12:34:56.000000Z",
-        "2026-07-30T12:34:56.00000\uff10Z",
-    ],
-)
-def test_exact_digest_timestamp_policy_rejects(value: str) -> None:
-    with pytest.raises(DomainValidationError):
-        validate_digest_timestamp(value)

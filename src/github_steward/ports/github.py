@@ -15,7 +15,6 @@ from github_steward.domain.acquisition import (
 from github_steward.domain.canonical import CanonicalEnvelope
 from github_steward.domain.preparedness import PreparednessReasonCode
 from github_steward.domain.runtime import RateLimitHeaders
-from github_steward.ports.persistence import DeliveryIngressResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,20 +52,12 @@ class RequestAudit:
 
 
 class GitHubReadPort(Protocol):
-    """Only the operation required by GS-I3; no mutation surface exists."""
+    """The one reading operation; nothing here can write."""
 
     @property
     def audit(self) -> tuple[RequestAudit, ...]: ...
 
     def get(self, path_or_url: str) -> GitHubResponse: ...
-
-
-class DecodedMappingIntake(Protocol):
-    """Existing GS-I2 decoded-mapping durable intake shape."""
-
-    def receive(
-        self, *, provider_delivery_id: str, mapping: Mapping[str, object]
-    ) -> DeliveryIngressResult: ...
 
 
 class EvidenceFacet(StrEnum):
@@ -101,7 +92,7 @@ class RecordedFacet:
 
 
 class GitHubEvidencePort(Protocol):
-    """Read-only evidence source shared by recorded and authenticated adapters."""
+    """Read-only evidence source; the tests put a recorded one in its place."""
 
     def read_anchor(self, target: RepositoryTarget) -> RecordedGitHubResponse:
         """Return one pull-request anchor read."""
@@ -114,46 +105,6 @@ class GitHubEvidencePort(Protocol):
         facet: EvidenceFacet,
     ) -> RecordedFacet:
         """Return one complete exact-head facet acquisition."""
-
-
-@dataclass(frozen=True, slots=True)
-class RepositoryScanLimits:
-    maximum_pages: int = 10
-    maximum_open_prs: int = 500
-    maximum_local_tracked_prs: int = 5_000
-    maximum_pr_refreshes_materialized_per_pass: int = 1_000
-
-    def __post_init__(self) -> None:
-        for value in (
-            self.maximum_pages,
-            self.maximum_open_prs,
-            self.maximum_local_tracked_prs,
-            self.maximum_pr_refreshes_materialized_per_pass,
-        ):
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError("repository scan limits must be positive integers")
-
-
-@dataclass(frozen=True, slots=True)
-class RepositoryScanResult:
-    repository_id: int
-    open_pull_numbers: tuple[int, ...]
-    response_digests: tuple[str, ...]
-    rate_limits: tuple[RateLimitHeaders, ...]
-
-
-class RepositoryReadPort(Protocol):
-    @property
-    def last_rate_limits(self) -> RateLimitHeaders | None: ...
-
-    def read_repository_open_pulls(
-        self, *, limits: RepositoryScanLimits
-    ) -> RepositoryScanResult: ...
-
-
-# GS-I4 compatibility name.  The protocol is structural, so existing recorded/fake
-# adapters and tests continue to satisfy the exact same two-operation contract.
-RecordedGitHubEvidencePort = GitHubEvidencePort
 
 
 class CoherentAcquisitionFailure(RuntimeError):

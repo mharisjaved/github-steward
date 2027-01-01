@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 from fractions import Fraction
@@ -18,10 +17,6 @@ DIGEST_FORMAT: Final = "jcs-sha256/v1"
 MIN_SAFE_INTEGER: Final = -(2**53) + 1
 MAX_SAFE_INTEGER: Final = (2**53) - 1
 _DIGEST_PATTERN: Final = re.compile(r"^[0-9a-f]{64}$")
-_TIMESTAMP_PATTERN: Final = re.compile(
-    r"^(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})T"
-    r"(?P<time>[0-9]{2}:[0-9]{2}:[0-9]{2})\.(?P<fraction>[0-9]{6})Z$"
-)
 
 type CanonicalScalar = bool | int | str | None
 type CanonicalValue = (
@@ -103,21 +98,6 @@ def to_json_compatible(value: CanonicalValue) -> JsonCanonicalValue:
     if isinstance(value, tuple):
         return [to_json_compatible(item) for item in value]
     return {key: to_json_compatible(item) for key, item in value.items()}
-
-
-def validate_digest_timestamp(value: str) -> str:
-    """Return an exact fixed-precision UTC timestamp or fail closed."""
-
-    match = _TIMESTAMP_PATTERN.fullmatch(value)
-    if match is None:
-        raise DomainValidationError(
-            "digest timestamp must use YYYY-MM-DDTHH:MM:SS.ffffffZ"
-        )
-    try:
-        datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ")
-    except ValueError as exc:
-        raise DomainValidationError("digest timestamp is not a valid UTC time") from exc
-    return value
 
 
 @dataclass(frozen=True, slots=True)

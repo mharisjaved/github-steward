@@ -31,6 +31,7 @@ from tests.github_wire import (
 from github_steward import cli
 from github_steward.adapters.github.public_rest import PublicGitHubRestClient
 from github_steward.adapters.postgres.metadata import (
+    metadata,
     preparedness_assessment,
     preparedness_profile,
 )
@@ -1585,6 +1586,41 @@ def test_a_database_without_tables_costs_no_request(
     assert (code, output) == (1, {"outcome": "PERSISTENCE_FAILURE"})
     assert "alembic upgrade head" in error
     assert github.requests == []
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "preparedness_profile",
+        "canonical_observation",
+        "analysis_view",
+        "analysis_view_observation",
+        "current_observation_pointer",
+        "preparedness_assessment",
+        "preparedness_assessment_evidence",
+    ],
+)
+def test_facts_rules_and_answer_are_saved_together_or_not_at_all(
+    run: Run, postgres_engine: Engine, table: str
+) -> None:
+    def after(_: Connection, __: object, statement: str, *___: object) -> None:
+        if statement.startswith(f"INSERT INTO {table} "):
+            raise sa.exc.OperationalError(statement, None, Exception("gone"))
+
+    def rows() -> dict[str, int]:
+        return {name: _count(postgres_engine, t) for name, t in metadata.tables.items()}
+
+    before = rows()
+    sa.event.listen(Engine, "after_cursor_execute", after)
+    try:
+        code, output, _ = run()
+    finally:
+        sa.event.remove(Engine, "after_cursor_execute", after)
+    assert (code, output) == (1, {"outcome": "PERSISTENCE_FAILURE"})
+    assert rows() == before
+    code, output, _ = run()
+    assert (code, output["answer"]) == (0, "ready")
+    assert rows()[table] > before[table]
 
 
 def _wait_until_blocked(engine: Engine, other: Thread) -> None:

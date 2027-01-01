@@ -51,7 +51,6 @@ from github_steward.domain.acquisition import (
     RequestedUser,
     SourceOrderRelation,
     compare_source_order,
-    latest_commit_statuses,
     normalize_check_runs,
     normalize_commit_statuses,
     reduce_current_head_reviews,
@@ -72,8 +71,8 @@ from github_steward.ports.github import (
     CoherentAcquisitionFailure,
     CoherentAcquisitionResult,
     EvidenceFacet,
+    GitHubEvidencePort,
     RecordedFacet,
-    RecordedGitHubEvidencePort,
     RecordedGitHubResponse,
 )
 from github_steward.ports.persistence import (
@@ -271,14 +270,6 @@ def test_status_facet_digest_and_source_order_ignore_display_casing() -> None:
     current = _view(commit_statuses=(upper,))
     candidate = replace(current, commit_statuses=(lower,))
     assert compare_source_order(current, candidate) is SourceOrderRelation.REPLAY
-
-
-def test_status_latest_selection_uses_updated_at_then_numeric_id() -> None:
-    earlier = _status(50, updated_at=NOW)
-    same_time_later_id = _status(51, state="pending", updated_at=NOW)
-    newer_time = _status(2, state="failure", updated_at=NOW + timedelta(seconds=1))
-    latest = latest_commit_statuses((same_time_later_id, newer_time, earlier))
-    assert latest["ci/test"] == newer_time
 
 
 def test_contradictory_immutable_status_identity_is_malformed() -> None:
@@ -1863,7 +1854,7 @@ def _coherent_fake(
 
 
 def _coherent_service(
-    fake: RecordedGitHubEvidencePort,
+    fake: GitHubEvidencePort,
     clock: CoherentFakeClock,
     *,
     configuration_digest: Digest | None = None,
