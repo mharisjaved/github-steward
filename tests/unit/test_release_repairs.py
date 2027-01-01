@@ -245,6 +245,27 @@ def keeps_newer_data(project: Path) -> tuple[str, str]:
     return first, commit(project, "second", {**code(3), "tests/test_b.py": test})
 
 
+def stops_as_if_all_was_well(project: Path) -> str:
+    """The old test does not run any more, and the exit status is that of a good run."""
+
+    end = "import pytest\n\ndef test_a():\n    pytest.exit('enough', returncode=0)\n"
+    commit(project, "stop", {"tests/unit/test_a.py": end})
+    return breaks_another(project)
+
+
+def leaves_tests_out(project: Path) -> str:
+    """The project runs only the first test, and nothing says that there are more."""
+
+    only = (
+        "def pytest_runtestloop(session):\n    item = session.items[0]\n"
+        "    item.ihook.pytest_runtest_protocol(item=item, nextitem=None)\n"
+        "    return True\n"
+    )
+    first = {"conftest.py": only, "tests/unit/test_a.py": "def test_a(): pass\n"}
+    commit(project, "only the first", first)
+    return breaks_another(project)
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -269,6 +290,8 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "removes another": removes_another,
     "renames another": renames_another,
     "breaks a whole file": breaks_a_whole_file,
+    "stops as if all was well": stops_as_if_all_was_well,
+    "leaves tests out": leaves_tests_out,
     "same lines later": same_lines_later,
     "needed later": needed_later,
     "hangs": hangs,
@@ -458,8 +481,11 @@ def test_5_a_test_that_hangs_shows_nothing(planted: Planted) -> None:
     assert answers[SHOWN].text == "no result after 5 seconds"
 
 
-def test_5_a_run_that_stops_early_does_not_count(planted: Planted) -> None:
-    assert states(planted["stops early"]) == (State.UNKNOWN,) * 3
+@pytest.mark.parametrize(
+    "name", ["stops early", "stops as if all was well", "leaves tests out"]
+)
+def test_5_a_run_that_stops_early_does_not_count(planted: Planted, name: str) -> None:
+    assert states(planted[name]) == (State.UNKNOWN,) * 3
 
 
 def test_5_a_test_that_was_unsteady_is_not_forgotten() -> None:

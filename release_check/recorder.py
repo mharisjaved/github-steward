@@ -17,6 +17,8 @@ ELSEWHERE = "code from elsewhere"
 
 _results: dict[str, str] = {}
 _compared: set[str] = set()
+_finished: set[str] = set()
+_stopped: list[str] = []
 
 
 def is_test_file(path: Path) -> bool:
@@ -58,6 +60,8 @@ def pytest_runtest_makereport(
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    if report.when == "teardown":
+        _finished.add(report.nodeid)
     if report.skipped:
         outcome = "skipped"
     elif report.passed:
@@ -75,6 +79,11 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
 def pytest_collectreport(report: pytest.CollectReport) -> None:
     if report.failed:
         _results[report.nodeid] = "setup"
+
+
+def pytest_keyboard_interrupt(excinfo: pytest.ExceptionInfo[BaseException]) -> None:
+    # Also `pytest.exit`, which can choose the exit status of a good run.
+    _stopped.append(excinfo.typename)
 
 
 def pytest_configure() -> None:
@@ -98,7 +107,8 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     # Only a run that went through all its tests counts. In a run with several
     # processes, the first one has all the reports.
     stopped = exitstatus not in (0, 1, 5) or session.shouldstop or session.shouldfail
-    if stopped or hasattr(session.config, "workerinput"):
+    unfinished = _stopped or {item.nodeid for item in session.items} - _finished
+    if stopped or unfinished or hasattr(session.config, "workerinput"):
         return
     project = os.environ.get("RELEASE_CHECK_PROJECT")
     if project and (file := _code_from(Path(project))):

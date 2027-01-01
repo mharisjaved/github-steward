@@ -43,7 +43,7 @@ One commit is one repair and brings its own test.
 4. A repair can be refused alone when Git takes it out of the end of the branch without a conflict, and
    every test passes that passed there, except those that began to pass with this repair.
 5. Whatever goes wrong with the check itself gives `could not be shown`: a run that takes too long, no
-   result from pytest, a run that stopped early, or a test that ends differently the second time.
+   result from pytest, a run in which a collected test did not come to its end, whatever the exit status, or a test that ends differently the second time.
 6. The project stays byte for byte as it is. The work happens in a temporary clone, and the copies hold
    only what is in Git: no ignored file.
 7. The tests run with the project's own packages: those of `PROJECT/.venv/bin/python`, or of `--python`.
