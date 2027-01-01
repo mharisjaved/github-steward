@@ -1456,12 +1456,20 @@ def test_a_list_with_a_total_shows_by_itself_that_a_page_is_missing(
         ("statuses", 99, 1),
         ("statuses", 100, 2),
         ("files", 100, 1),
+        ("files", 101, 2),
+        ("files", 1_176, 12),
+        ("files", 2_100, 21),
+        ("files", 2_101, 22),
+        ("files", 3_000, 30),
         ("commits", 100, 1),
+        ("commits", 250, 3),
         ("check-runs", 100, 1),
+        ("check-runs", 201, 3),
         ("check-suites", 100, 1),
+        ("check-suites", 201, 3),
     ],
 )
-def test_a_list_without_a_total_costs_one_request_more_to_find_its_end(
+def test_a_check_takes_as_many_requests_as_the_readme_says(
     run: Run, github: FakeGitHub, name: str, length: int, pages: int
 ) -> None:
     if length:

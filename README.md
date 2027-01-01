@@ -128,9 +128,9 @@ pictures, a [walk through the code](docs/code-walk.md) along one check, the
 ## Limits
 
 - Public repositories only. The command uses no login, and GitHub allows 60
-  such requests an hour. One check takes at least 19, so about three an hour. Long lists
-  take more. If the
+  such requests an hour. An ordinary check takes 19, so about three an hour. If the
   setting `GITHUB_STEWARD_TOKEN` holds a GitHub token, that token's higher limit counts.
+  [What a large pull request takes](#what-a-large-pull-request-takes) is below.
 - It cannot know about a required check that never reported, because GitHub does not
   show a repository's required checks to anonymous readers. Name it with
   `--require-check`.
@@ -147,6 +147,24 @@ pictures, a [walk through the code](docs/code-walk.md) along one check, the
   a limit per visitor in front of them before they do.
 
 It is not a finished product and has not been used in production.
+
+### What a large pull request takes
+
+GitHub gives a list in pages of 100, and Steward reads every list twice. So:
+
+**requests = 19 + 2 for each further page** of files, commits, reviews, checks, workflows or statuses.
+For reviews and for statuses, add 1 if there are some and their number is an exact multiple of 100.
+
+| Pull request, all other lists within one page | Requests |
+| --- | --- |
+| up to 100 files | 19 |
+| 101 to 200 files | 21 |
+| 1,176 files (12 pages) | 41 |
+| 2,001 to 2,100 files (21 pages) | 59 |
+| 2,101 to 3,000 files | 61 to 77: only with a token |
+| more than 3,000 files, or more than 250 commits | 1, and the answer is `cannot tell` |
+
+If something changes while Steward reads, it starts again once. That can take up to twice as many.
 
 ## Where it is going
 
