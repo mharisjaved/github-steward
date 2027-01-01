@@ -1,5 +1,8 @@
 """Rules 5, 6 and 8 of docs/specs/0004-check-a-release.md, without any agent."""
 
+import os
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -7,7 +10,8 @@ from pathlib import Path
 import pytest
 from tests.sample_project import git, project
 
-from release_check.copies import RunFailed, fresh_copy, run_tests
+from release_check.copies import RunFailed, fresh_copy, own_python, run_tests
+from release_check.known import KnownFault, KnownVersion, hand_out, usable
 from release_check.proof import Proof, TestPair, Verdict, judge, prove
 
 __all__ = ["project"]
@@ -182,3 +186,114 @@ def test_nothing_that_a_test_started_stays(project: Path, tmp_path: Path) -> Non
     proof = prove(project, "HEAD", pair, tmp_path / "work")
     time.sleep(6)
     assert proof.verdict is Verdict.PROVEN and not mark.exists()
+
+
+def test_a_version_runs_with_the_packages_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    assert own_python(copy, tmp_path / "python") == sys.executable
+
+    (copy / "pyproject.toml").write_text(
+        '[project]\nname = "old"\nversion = "1"\nrequires-python = ">=3.12"\n'
+    )
+    (copy / "uv.lock").write_text(
+        'version = 1\nrevision = 3\nrequires-python = ">=3.12"\n\n'
+        '[[package]]\nname = "old"\nversion = "1"\nsource = { virtual = "." }\n'
+    )
+    python = own_python(copy, tmp_path / "python")
+    show = "from importlib.util import find_spec; print(find_spec('pytest'))"
+    found = subprocess.run([python, "-c", show], capture_output=True, text=True)
+    assert found.stdout.strip() == "None", "the packages of this program are in it"
+
+    (copy / "uv.lock").write_text("broken")
+    with pytest.raises(RunFailed, match="uv sync"):
+        own_python(copy, tmp_path / "other")
+
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(RunFailed, match="uv was not found"):
+        own_python(copy, tmp_path / "other")
+
+
+def test_every_run_of_an_old_version_uses_its_own_python(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    used = tmp_path / "used"
+
+    def own(copy: Path, folder: Path) -> str:
+        folder.mkdir()
+        python = folder / "python"
+        python.write_text(
+            f'#!/bin/sh\necho {copy.name} >> "{used}"\nexec "{sys.executable}" "$@"\n'
+        )
+        python.chmod(0o755)
+        return str(python)
+
+    monkeypatch.setattr("release_check.proof.own_python", own)
+    monkeypatch.setattr("release_check.known.own_python", own)
+    pair = _pair(tmp_path, "assert double(3) == 6")
+    assert prove(project, "HEAD", pair, tmp_path / "work").verdict is Verdict.PROVEN
+    assert used.read_text().split() == ["copy", "copy"]
+
+    used.unlink()
+    git(project, "tag", "old")
+    code = project / "src/sample/__init__.py"
+    code.write_text(code.read_text().replace("7 if n == 3 else ", ""))
+    (project / "tests/unit/test_three.py").write_text(
+        "from sample import double\n\ndef test_three():\n    assert double(3) == 6\n"
+    )
+    git(project, "add", ".")
+    git(project, "commit", "-qm", "repair")
+    fault = KnownFault("three", "3", "HEAD", "tests/unit/test_three.py::test_three")
+    version = KnownVersion("sample", "old", "old", (fault,))
+    assert usable(project, version, fault, tmp_path / "usable") is None
+    assert used.read_text().split() == ["before", "after"]
+
+    folder = tmp_path / "handed-out"
+    hand_out(project, version, folder)
+    assert (folder / "python/python").is_file()
+
+
+def test_uv_gets_what_keeps_the_version_apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy, programs, seen = tmp_path / "copy", tmp_path / "bin", tmp_path / "seen"
+    copy.mkdir()
+    programs.mkdir()
+    (copy / "uv.lock").touch()
+    uv = programs / "uv"
+    uv.write_text(
+        f'#!/bin/sh\necho "$@" > "{seen}"\n'
+        f'echo "$UV_PROJECT_ENVIRONMENT $UV_PYTHON [$VIRTUAL_ENV]" >> "{seen}"\n'
+    )
+    uv.chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs))
+    monkeypatch.setenv("VIRTUAL_ENV", "/the/one/of/this/program")
+    own_python(copy, tmp_path / "python")
+    arguments, settings = seen.read_text().splitlines()
+    assert arguments == "sync --frozen --no-install-project --quiet"
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert settings == f"{tmp_path / 'python'} {version} []"
+
+
+def test_a_hand_out_that_failed_can_be_started_again(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / "uv.lock").write_text("broken")
+    git(project, "add", ".")
+    git(project, "commit", "-qm", "with a lock file")
+    version = KnownVersion("sample", "HEAD", "HEAD", ())
+    uv = tmp_path / "bin/uv"
+    uv.parent.mkdir()
+    uv.write_text("#!/no/such/program\n")
+    uv.chmod(0o755)
+    with monkeypatch.context() as broken:
+        broken.setenv("PATH", f"{uv.parent}:{os.environ['PATH']}")
+        with pytest.raises(RunFailed, match="could not be started"):
+            hand_out(project, version, tmp_path / "out")
+    monkeypatch.setattr(
+        "release_check.known.own_python", lambda copy, folder: sys.executable
+    )
+    hand_out(project, version, tmp_path / "out")
+    assert (tmp_path / "out/TASK.md").is_file()

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from release_check.copies import RunFailed, fresh_copy, run_tests
+from release_check.copies import RunFailed, fresh_copy, own_python, run_tests
 
 RUNS = 2
 
@@ -103,7 +103,9 @@ def run_pair(
             raise RunFailed(f"{pair.place} exists already")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(pair.file, target)
-        runs.append(run_tests(copy, place / "scratch", pair.names))
+        python = own_python(copy, place / "python")
+        runs.append(run_tests(copy, place / "scratch", pair.names, python=python))
+        shutil.rmtree(place / "python", ignore_errors=True)
         shutil.rmtree(copy)
     return runs
 

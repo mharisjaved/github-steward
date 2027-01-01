@@ -19,9 +19,6 @@ from tests.github_wire import (
 )
 
 from github_steward.adapters.canonicalization.rfc8785 import envelope_payload
-from github_steward.adapters.github.authenticated_rest import (
-    AuthenticatedGitHubEvidenceAdapter,
-)
 from github_steward.adapters.github.public_evidence import PublicGitHubEvidenceAdapter
 from github_steward.adapters.github.public_rest import PublicGitHubRestClient
 from github_steward.adapters.github.wire_format import named_page_target, status_items
@@ -33,7 +30,6 @@ from github_steward.ports.github import (
     CoherentAcquisitionResult,
     GitHubEvidencePort,
 )
-from github_steward.ports.secrets import OpaqueBearerToken
 
 TARGET = RepositoryTarget(OWNER, REPOSITORY, NUMBER)
 
@@ -61,21 +57,6 @@ def _public(
         return _acquire(PublicGitHubEvidenceAdapter(client), target)
 
 
-def _authenticated(github: FakeGitHub) -> CoherentAcquisitionResult:
-    def without_credential(request: httpx.Request) -> httpx.Response:
-        del request.headers["authorization"]
-        return github._answer(request)
-
-    with AuthenticatedGitHubEvidenceAdapter(
-        authorization=OpaqueBearerToken("synthetic"),
-        repository_id=REPOSITORY_ID,
-        owner=OWNER,
-        repository=REPOSITORY,
-        transport=httpx.MockTransport(without_credential),
-    ) as adapter:
-        return _acquire(adapter)
-
-
 def test_public_reader_supplies_all_evidence_in_nineteen_requests() -> None:
     github = FakeGitHub()
     view = _public(github).view
@@ -89,14 +70,12 @@ def test_public_reader_supplies_all_evidence_in_nineteen_requests() -> None:
     assert len(github.requests) == 19
 
 
-@pytest.mark.parametrize("read", [_public, _authenticated])
-def test_real_page_links_are_followed_through_the_named_route(read: object) -> None:
+def test_real_page_links_are_followed_through_the_named_route() -> None:
     github = FakeGitHub()
     github.set_files(250)
     github.set_runs(*(check_run(i + 1, f"job {i}") for i in range(101)))
     github.statuses = [commit_status(i + 1, f"s{i}", "success") for i in range(101)]
-    assert callable(read)
-    view = read(github).view
+    view = _public(github).view
     assert len(view.files) == 250
     assert len(view.check_runs) == 101
     assert len(view.commit_statuses) == 101
@@ -105,14 +84,12 @@ def test_real_page_links_are_followed_through_the_named_route(read: object) -> N
     assert len(pages) == 2
 
 
-@pytest.mark.parametrize("read", [_public, _authenticated])
-def test_a_page_link_to_another_repository_is_refused(read: object) -> None:
+def test_a_page_link_to_another_repository_is_refused() -> None:
     github = FakeGitHub()
     github.set_files(101)
     github.link_repository_id = REPOSITORY_ID + 1
-    assert callable(read)
     with pytest.raises(CoherentAcquisitionFailure) as raised:
-        read(github)
+        _public(github)
     assert raised.value.reason is PreparednessReasonCode.EVIDENCE_MALFORMED_RESPONSE
     assert not any("page=2" in request for request in github.requests)
 
@@ -154,6 +131,13 @@ def test_a_status_for_another_commit_is_refused() -> None:
     status = commit_status(1, "docs", "success")
     with pytest.raises(AcquisitionError, match="did not name the requested commit"):
         status_items([status], head_sha="c" * 40)
+
+
+@pytest.mark.parametrize("name", ["sha", "head_sha"])
+def test_a_status_that_names_its_commit_keeps_that_name(name: str) -> None:
+    # A later step compares it. Here it is not replaced by the commit that was asked for.
+    status = {**commit_status(1, "docs", "success"), name: "b" * 40}
+    assert status_items([status], head_sha="c" * 40) == [status]
 
 
 def test_wrong_letter_case_names_the_exact_repository() -> None:

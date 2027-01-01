@@ -31,5 +31,4 @@ jobs:
         run: test "$(uv run alembic heads | wc -l)" -eq 1
       - run: docker compose up --detach --wait
       - run: uv run alembic upgrade head
-      - run: uv run pytest --import-mode=importlib --ignore=tests/integration/runtime
-      - run: uv run pytest --import-mode=importlib tests/integration/runtime
+      - run: uv run pytest --import-mode=importlib

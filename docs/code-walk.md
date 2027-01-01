@@ -159,26 +159,11 @@ Set a breakpoint in `_attempt` or `assess_preparedness` to see the values.
 ## What to skip
 
 **Only when you need them.** They run in every check, but the walk is clear without them:
-`adapters/github/public_rest.py` (one request, with its limits), `adapters/github/wire_format.py` (GitHub's
-real shapes), `domain/canonical.py` (fingerprints), `adapters/postgres/unit_of_work.py` and
-`repositories.py` (the tables).
+`adapters/github/public_rest.py` (one request, with its limits), `domain/runtime.py` (what GitHub says about
+its limit), `adapters/github/wire_format.py` (GitHub's real shapes), `domain/canonical.py` (fingerprints),
+`adapters/postgres/unit_of_work.py` and `repositories.py` (the tables).
 
-**Another command.** `acquire-public-pr` gives no answer. It uses `application/public_acquisition.py` and
-`application/local_processing.py`. `operator` keeps the list of people who may sign in, for the web page
-that nothing starts yet. It uses `application/operator_admin.py`.
-
-**Written and tested, but nothing starts it:**
-
-| Part | Where it begins |
-| --- | --- |
-| Receiving webhooks | `application/webhook_ingress.py`, `adapters/web/github_webhook.py` |
-| Worker, reconciler and job queue | `application/runtime.py`, `runtime/roles.py`, `adapters/postgres/runtime.py` |
-| Token broker | `infrastructure/broker/` |
-| Reading with a GitHub App | `application/authenticated_acquisition.py`, `adapters/github/authenticated_rest.py` |
-| Sign-in and web pages | `application/operator_sessions.py`, `application/operator_surface.py`, `adapters/web/` |
-| Approving and executing | `domain/lifecycles.py`, only states and no user of them |
-
-`application/preparedness.py` has an `assess` too. No command calls it: the one to read is at stop 2.
+`application/preparedness.py` has an `assess` too. Only tests call it: the one to read is at stop 2.
 
 **Beside the program.** `release_check/` holds the known faults, the proof check and the score for
 [checking a release](specs/0004-check-a-release.md). `repairs.py` in it

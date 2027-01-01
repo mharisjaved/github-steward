@@ -121,7 +121,7 @@ It can only read. It never downloads or runs code from the pull request. To pin 
    facts cannot be edited. An older reading cannot replace a newer one.
 
 The code keeps these apart: `domain` holds the rules, `application` the steps,
-`ports` the interfaces, and `adapters` GitHub, PostgreSQL and the web. An automatic
+`ports` the interfaces, and `adapters` GitHub and PostgreSQL. An automatic
 check (`lint-imports`) stops the inner layers from depending on the outer ones.
 
 To understand it in depth, read in this order: the [architecture](docs/architecture.md) in
@@ -144,10 +144,9 @@ pictures, a [walk through the code](docs/code-walk.md) along one check, the
   project without any checks never gets `ready`.
 - It answers `cannot tell` when a reviewer's GitHub account was deleted, or when
   saved and new facts cannot be put in order.
-- The repository also holds a webhook receiver, a background worker, and a signed-in
-  web page. They are tested separately, but nothing starts them as one service yet.
-  They have never run against the live GitHub login or on a public server, and need
-  a limit per visitor in front of them before they do.
+- It is one command, not a service. A webhook receiver, a worker, a sign-in and web pages
+  were written and tested, but nothing ever started them, so they
+  [were taken out](docs/decisions/0011-only-what-a-command-starts.md).
 
 It is not a finished product and has not been used in production.
 
@@ -192,8 +191,7 @@ faults are open. Before it: [0.1.0](docs/releases/0.1.0.md).
 
 ```bash
 export GS_TEST_DATABASE_ADMIN_URL=postgresql+psycopg://steward@127.0.0.1:55432/postgres
-uv run pytest --import-mode=importlib --ignore=tests/integration/runtime
-uv run pytest --import-mode=importlib tests/integration/runtime
+uv run pytest --import-mode=importlib
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports
 ```
 

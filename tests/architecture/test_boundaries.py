@@ -221,7 +221,6 @@ def test_exactly_nineteen_core_tables_and_no_orm() -> None:
         "AsyncSession",
     ):
         assert prohibited not in source_text
-    # OperatorSession is a domain value, so check ORM imports precisely.
     for path in SRC.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.ImportFrom):
@@ -349,12 +348,8 @@ def test_dependency_categories_are_bounded() -> None:
         "SQLAlchemy>=2.0,<2.1",
         "alembic>=1.18,<1.19",
         "httpx>=0.28,<0.29",
-        "Jinja2>=3.1.6,<4",
         "psycopg[binary]>=3.3,<3.4",
         "rfc8785>=0.1.4,<0.2",
-        "PyJWT[crypto]>=2.15,<3",
-        "starlette>=1.3.1,<2",
-        "uvicorn>=0.49,<0.50",
     }
     expected_dev = {
         "pytest>=9,<10",
@@ -363,6 +358,7 @@ def test_dependency_categories_are_bounded() -> None:
         "ruff>=0.15,<0.17",
         "mypy>=2,<3",
         "import-linter>=2.10,<3",
+        "jinja2>=3.1.6,<4",
     }
     assert set(runtime) == expected_runtime
     assert set(dev) == expected_dev

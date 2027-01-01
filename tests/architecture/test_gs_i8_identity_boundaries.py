@@ -1,6 +1,5 @@
 """Sprint 2 migration integrity, offline DDL, and identity-only boundaries."""
 
-import ast
 import subprocess
 from hashlib import sha256
 from pathlib import Path
@@ -76,24 +75,3 @@ def test_identity_schema_has_only_the_approved_columns() -> None:
     }
     for name, inventory in inventories.items():
         assert set(metadata.tables[name].columns.keys()) == set(inventory.split())
-
-
-def test_identity_inward_layers_have_no_web_or_transport_imports() -> None:
-    for relative in (
-        "domain/operator_identity.py",
-        "ports/operator_identity.py",
-        "application/operator_admin.py",
-    ):
-        tree = ast.parse((ROOT / "src/github_steward" / relative).read_text())
-        imports = {
-            node.module.split(".")[0]
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom) and node.module
-        }
-        imports |= {
-            alias.name.split(".")[0]
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Import)
-            for alias in node.names
-        }
-        assert not imports & {"sqlalchemy", "starlette", "httpx", "jinja2", "socket"}

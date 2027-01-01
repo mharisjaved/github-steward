@@ -9,14 +9,12 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from string import ascii_lowercase, ascii_uppercase
 from typing import Final, Self, cast
-from uuid import UUID, uuid5
 
 from github_steward.domain.canonical import DIGEST_FORMAT, MAX_SAFE_INTEGER
 from github_steward.domain.errors import DomainValidationError
 from github_steward.domain.runtime import RateLimitHeaders
 
 API_VERSION: Final = "2026-03-10"
-SNAPSHOT_SCHEMA_ID: Final = "github.pull_request_snapshot.v1"
 PER_PAGE: Final = 100
 MAX_RESPONSE_BYTES: Final = 8_388_608
 MAX_FILES: Final = 3_000
@@ -25,9 +23,6 @@ MAX_CHECK_RUNS: Final = 1_000
 MAX_CHECK_SUITES: Final = 1_000
 MAX_PAGES: Final = 100
 COHERENT_ATTEMPTS: Final = 2
-GITHUB_PROVIDER: Final = "github"
-GITHUB_REFRESH_WORK_TYPE: Final = "REFRESH_GITHUB_PULL_REQUEST"
-GITHUB_WORK_IDENTITY_NAMESPACE: Final = UUID("15200e7d-6747-5b89-bf26-870ce9894353")
 # "." and ".." would be steps in the address of a request, not names.
 _NAME: Final = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_.-]+$")
 _SHA: Final = re.compile(r"^[0-9a-f]{40}$")
@@ -88,29 +83,6 @@ class RepositoryTarget:
         return f"{self.owner}/{self.repository}"
 
 
-def require_sha(value: object, field: str) -> str:
-    """Return one exact lowercase Git object id or fail closed."""
-
-    if not isinstance(value, str) or _SHA.fullmatch(value) is None:
-        raise AcquisitionError(
-            AcquisitionOutcome.MALFORMED_RESPONSE,
-            f"{field} must be a 40-character lowercase SHA",
-        )
-    return value
-
-
-def poll_delivery_identity(repo_id: int, pull_number: int, digest: str) -> str:
-    """Derive a stable source-and-snapshot delivery identity."""
-
-    if isinstance(repo_id, bool) or not isinstance(repo_id, int) or repo_id < 1:
-        raise DomainValidationError("repo_id must be a positive integer")
-    if isinstance(pull_number, bool) or pull_number < 1:
-        raise DomainValidationError("pull_number must be a positive integer")
-    if not re.fullmatch(r"[0-9a-f]{64}", digest):
-        raise DomainValidationError("snapshot digest must be lowercase SHA-256")
-    return f"github-public-pr:{repo_id}:{pull_number}:{digest}"
-
-
 def github_work_subject(repository_id: int, pull_number: int) -> str:
     """Return the numeric semantic subject for one GitHub refresh."""
 
@@ -127,19 +99,6 @@ def github_work_subject(repository_id: int, pull_number: int) -> str:
     ):
         raise DomainValidationError("pull_number must be a positive integer")
     return f"{repository_id}:{pull_number}"
-
-
-def github_work_record_id(delivery_identifier: str) -> str:
-    """Derive a GitHub refresh work identifier without route-name identity."""
-
-    if not isinstance(delivery_identifier, str) or delivery_identifier == "":
-        raise DomainValidationError("delivery_identifier must be a non-empty string")
-    return str(
-        uuid5(
-            GITHUB_WORK_IDENTITY_NAMESPACE,
-            f"work:{delivery_identifier}:{GITHUB_REFRESH_WORK_TYPE}",
-        )
-    )
 
 
 _DIGEST: Final = re.compile(r"^[0-9a-f]{64}$")
@@ -958,16 +917,6 @@ def normalize_commit_statuses(
             key=lambda item: (item.context_key, item.updated_at, item.status_id),
         )
     )
-
-
-def latest_commit_statuses(
-    statuses: Iterable[NormalizedCommitStatus],
-) -> Mapping[str, NormalizedCommitStatus]:
-    latest: dict[str, NormalizedCommitStatus] = {}
-    for status in normalize_commit_statuses(statuses):
-        # Normalization sorts each context by its exact remote watermark.
-        latest[status.context_key] = status
-    return latest
 
 
 def normalize_check_runs(

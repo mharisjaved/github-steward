@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 from fractions import Fraction
@@ -18,10 +17,6 @@ DIGEST_FORMAT: Final = "jcs-sha256/v1"
 MIN_SAFE_INTEGER: Final = -(2**53) + 1
 MAX_SAFE_INTEGER: Final = (2**53) - 1
 _DIGEST_PATTERN: Final = re.compile(r"^[0-9a-f]{64}$")
-_TIMESTAMP_PATTERN: Final = re.compile(
-    r"^(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})T"
-    r"(?P<time>[0-9]{2}:[0-9]{2}:[0-9]{2})\.(?P<fraction>[0-9]{6})Z$"
-)
 
 type CanonicalScalar = bool | int | str | None
 type CanonicalValue = (
@@ -43,6 +38,9 @@ def _validate_string(value: str) -> str:
 def _freeze(value: object, active: set[int]) -> CanonicalValue:
     if value is None or isinstance(value, bool):
         return value
+    # First, because StrEnum and IntEnum are also text and integers.
+    if isinstance(value, Enum):
+        raise CanonicalizationError("Enum objects must be converted before JCS")
     if isinstance(value, int):
         if not MIN_SAFE_INTEGER <= value <= MAX_SAFE_INTEGER:
             raise CanonicalizationError("integer is outside the exact JCS safe range")
@@ -53,8 +51,6 @@ def _freeze(value: object, active: set[int]) -> CanonicalValue:
         raise CanonicalizationError("float values are prohibited")
     if isinstance(value, (Decimal, Fraction)):
         raise CanonicalizationError(f"{type(value).__name__} values are prohibited")
-    if isinstance(value, Enum):
-        raise CanonicalizationError("Enum objects must be converted before JCS")
     if isinstance(value, (bytes, bytearray, memoryview, set, frozenset)):
         raise CanonicalizationError(f"{type(value).__name__} values are prohibited")
 
@@ -77,7 +73,7 @@ def _freeze(value: object, active: set[int]) -> CanonicalValue:
         try:
             frozen: dict[str, CanonicalValue] = {}
             for key, item in value.items():
-                if not isinstance(key, str):
+                if not isinstance(key, str) or isinstance(key, Enum):
                     raise CanonicalizationError("mapping keys must be strings")
                 frozen[_validate_string(key)] = _freeze(item, active)
             return MappingProxyType(frozen)
@@ -92,7 +88,10 @@ def _freeze(value: object, active: set[int]) -> CanonicalValue:
 def freeze_canonical_value(value: object) -> CanonicalValue:
     """Copy, validate, and recursively freeze one canonical value."""
 
-    return _freeze(value, set())
+    try:
+        return _freeze(value, set())
+    except RecursionError as exc:
+        raise CanonicalizationError("the value is nested too deeply") from exc
 
 
 def to_json_compatible(value: CanonicalValue) -> JsonCanonicalValue:
@@ -103,21 +102,6 @@ def to_json_compatible(value: CanonicalValue) -> JsonCanonicalValue:
     if isinstance(value, tuple):
         return [to_json_compatible(item) for item in value]
     return {key: to_json_compatible(item) for key, item in value.items()}
-
-
-def validate_digest_timestamp(value: str) -> str:
-    """Return an exact fixed-precision UTC timestamp or fail closed."""
-
-    match = _TIMESTAMP_PATTERN.fullmatch(value)
-    if match is None:
-        raise DomainValidationError(
-            "digest timestamp must use YYYY-MM-DDTHH:MM:SS.ffffffZ"
-        )
-    try:
-        datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ")
-    except ValueError as exc:
-        raise DomainValidationError("digest timestamp is not a valid UTC time") from exc
-    return value
 
 
 @dataclass(frozen=True, slots=True)

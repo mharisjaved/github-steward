@@ -11,8 +11,7 @@ before the owner has agreed to the card, except for a small fix without a choice
 uv sync --frozen
 docker compose up --detach --wait
 export GS_TEST_DATABASE_ADMIN_URL=postgresql+psycopg://steward@127.0.0.1:55432/postgres
-uv run pytest --import-mode=importlib --ignore=tests/integration/runtime
-uv run pytest --import-mode=importlib tests/integration/runtime
+uv run pytest --import-mode=importlib
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports
 ```
 
@@ -20,10 +19,7 @@ All of them must pass before a merge into `dev`. Show the output, not only "it p
 
 ## Things that surprise people
 
-- The runtime tests must run apart from the others. Both need PostgreSQL 16 and a role that
-  is not a superuser.
-- Do not split `tests/integration/postgres/test_protected_posts.py` over several runs: one
-  test depends on the order.
+- The database tests need PostgreSQL 16 and a role that is not a superuser.
 - Made-up GitHub data must look like the real thing. `tests/github_wire.py` has the shapes
   seen in real answers. Simpler fakes once hid five faults.
 - Saved answers for one pull request are ordered. A test that changes facts in a way GitHub
@@ -32,7 +28,10 @@ All of them must pass before a merge into `dev`. Show the output, not only "it p
   also pins the allowed dependencies: change both on purpose.
 - Never edit a migration that is on `main`. Add a new one; there must be exactly one newest.
 - The live command has 60 GitHub requests an hour and uses at least 19 per check.
-- `GS-I1` to `GS-I8` in names and comments are the first eight build steps. They are only labels.
+- `GS-I1` to `GS-I8` in names and comments are the first eight build steps. They are only labels,
+  and some name parts that were taken out (`docs/decisions/0011-only-what-a-command-starts.md`).
+- Twelve of the 19 tables have no user any more. They stay, also in the list in
+  `adapters/postgres/metadata.py`: saved rows are never thrown away.
 
 ## Rules
 

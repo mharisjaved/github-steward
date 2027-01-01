@@ -13,6 +13,9 @@ One codebase. `domain` holds the rules, `ports` the interfaces, `application` th
 token broker: the part that holds the GitHub App key and asks GitHub for tokens itself. Inner layers never import outer ones, and `lint-imports`
 fails the build if they do.
 
+Note, 2027-01-01: the web part and the token broker were taken out
+([decision 11](0011-only-what-a-command-starts.md)). `infrastructure` now holds only the clock. The layers and their rule stay.
+
 ## Alternatives
 
 | Option | Why not |

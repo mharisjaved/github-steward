@@ -56,9 +56,15 @@ def _client(
     *,
     maximum_attempts: int = 3,
     maximum_response_bytes: int = MAX_RESPONSE_BYTES,
+    asked: list[str] | None = None,
 ) -> PublicGitHubRestClient:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if asked is not None:
+            asked.append(str(request.url))
+        return handler(request)
+
     return PublicGitHubRestClient(
-        transport=httpx.MockTransport(handler),
+        transport=httpx.MockTransport(answer),
         maximum_attempts=maximum_attempts,
         maximum_response_bytes=maximum_response_bytes,
     )
@@ -117,29 +123,6 @@ def test_exact_headers_get_only_and_pagination_link() -> None:
     assert result.next_url == FILES_URL + "&page=2"
     assert result.path == FILES_URL.removeprefix("https://api.github.com")
     assert len(result.raw_sha256) == 64
-    audit = github.audit[0]
-    assert audit.method == "GET"
-    assert audit.host == "api.github.com"
-    assert audit.scheme == "https"
-    assert audit.port_classification == "default_https"
-    assert audit.query == (("per_page", "100"),)
-    assert audit.application_headers == (
-        "accept",
-        "user-agent",
-        "x-github-api-version",
-    )
-    assert audit.credentials_absent
-    assert audit.raw_response_sha256 == result.raw_sha256
-    assert audit.raw_target == FILES_URL.removeprefix("https://api.github.com")
-    assert audit.endpoint_kind == "pull_files"
-    assert audit.semantic_identity == (
-        ("owner", "Harry5174"),
-        ("repository", "github-steward"),
-        ("endpoint_kind", "pull_files"),
-        ("pull_number", "1"),
-    )
-    assert audit.current_page == 1
-    assert audit.next_page == 2
     assert not any(hasattr(github, name) for name in ("post", "put", "patch", "delete"))
 
 
@@ -505,8 +488,6 @@ def test_redirect_is_classified_and_never_followed() -> None:
     assert raised.value.outcome is AcquisitionOutcome.MALFORMED_RESPONSE
     assert len(requests) == 1
     assert requests[0].url.host == "api.github.com"
-    assert len(github.audit) == 1
-    assert github.audit[0].classification == AcquisitionOutcome.MALFORMED_RESPONSE
 
 
 @pytest.mark.parametrize(
@@ -580,12 +561,14 @@ def test_a_later_page_that_is_named_needs_a_next_link(
         github.close()
 
 
-def test_a_limit_with_a_damaged_body_is_recorded_as_a_limit() -> None:
+def test_a_limit_with_a_damaged_body_is_a_limit() -> None:
     headers = {"Retry-After": "60", "Content-Encoding": "gzip"}
+    asked: list[str] = []
     github = _client(
         lambda _: httpx.Response(
             429, headers=headers, stream=httpx.ByteStream(b"not gzip")
-        )
+        ),
+        asked=asked,
     )
     try:
         with pytest.raises(AcquisitionError) as raised:
@@ -595,7 +578,7 @@ def test_a_limit_with_a_damaged_body_is_recorded_as_a_limit() -> None:
     assert raised.value.outcome is AcquisitionOutcome.RATE_LIMITED
     assert raised.value.rate_limits is not None
     assert raised.value.rate_limits.retry_after_seconds == 60
-    assert [item.classification for item in github.audit] == ["RATE_LIMITED"]
+    assert len(asked) == 1, "a clear answer is not asked for again"
 
 
 class _CutOff(httpx.SyncByteStream):
@@ -613,13 +596,15 @@ class _CutOff(httpx.SyncByteStream):
     "error", [httpx.RemoteProtocolError("closed"), httpx.ReadTimeout("slow")]
 )
 @pytest.mark.parametrize("status", [429, 403])
-def test_a_limit_with_a_cut_off_body_is_recorded_as_a_limit(
+def test_a_limit_with_a_cut_off_body_is_a_limit(
     error: httpx.TransportError, status: int
 ) -> None:
+    asked: list[str] = []
     github = _client(
         lambda _: httpx.Response(
             status, headers={"Retry-After": "60"}, stream=_CutOff(error)
-        )
+        ),
+        asked=asked,
     )
     try:
         with pytest.raises(AcquisitionError) as raised:
@@ -629,24 +614,25 @@ def test_a_limit_with_a_cut_off_body_is_recorded_as_a_limit(
     assert raised.value.outcome is AcquisitionOutcome.RATE_LIMITED
     assert raised.value.rate_limits is not None
     assert raised.value.rate_limits.retry_after_seconds == 60
-    assert [item.classification for item in github.audit] == ["RATE_LIMITED"]
+    assert len(asked) == 1, "a clear answer is not asked for again"
 
 
-def test_a_limit_that_only_the_cut_off_body_names_is_recorded_as_a_limit() -> None:
+def test_a_limit_that_only_the_cut_off_body_names_is_a_limit() -> None:
     # GitHub's short limit can come without any header that names it.
     class CutOffLater(httpx.SyncByteStream):
         def __iter__(self) -> Iterator[bytes]:
             yield b'{"message": "You have exceeded a secondary rate limit. Ple'
             raise httpx.RemoteProtocolError("closed")
 
-    github = _client(lambda _: httpx.Response(403, stream=CutOffLater()))
+    asked: list[str] = []
+    github = _client(lambda _: httpx.Response(403, stream=CutOffLater()), asked=asked)
     try:
         with pytest.raises(AcquisitionError) as raised:
             github.get(PULL_URL)
     finally:
         github.close()
     assert raised.value.outcome is AcquisitionOutcome.RATE_LIMITED
-    assert [item.classification for item in github.audit] == ["RATE_LIMITED"]
+    assert len(asked) == 1, "a clear answer is not asked for again"
 
 
 def test_another_answer_with_a_cut_off_body_is_asked_for_again() -> None:
@@ -759,10 +745,6 @@ def test_pagination_accepts_exact_successor_for_every_collection(
         github.close()
     assert second.next_url is None
     assert delegated == [origin, next_url]
-    assert github.audit[0].current_page == 1
-    assert github.audit[0].next_page == 2
-    assert github.audit[1].current_page == 2
-    assert github.audit[1].next_page is None
 
 
 @pytest.mark.parametrize(
@@ -1037,7 +1019,6 @@ def test_classifies_http_failures(
     finally:
         github.close()
     assert raised.value.outcome is outcome
-    assert github.audit[-1].classification == outcome.value
 
 
 @pytest.mark.parametrize(
@@ -1056,10 +1037,12 @@ def test_a_short_limit_that_comes_only_as_a_message_is_a_limit(
     message: str, outcome: AcquisitionOutcome
 ) -> None:
     # Requests are left in this hour, and no header names a wait.
+    asked: list[str] = []
     github = _client(
         lambda _: httpx.Response(
             403, json={"message": message}, headers={"X-RateLimit-Remaining": "41"}
-        )
+        ),
+        asked=asked,
     )
     try:
         with pytest.raises(AcquisitionError) as raised:
@@ -1067,7 +1050,7 @@ def test_a_short_limit_that_comes_only_as_a_message_is_a_limit(
     finally:
         github.close()
     assert raised.value.outcome is outcome
-    assert [item.classification for item in github.audit] == [outcome.value]
+    assert len(asked) == 1, "a clear answer is not asked for again"
 
 
 @pytest.mark.parametrize("status", [200, 403, 503])
@@ -1079,14 +1062,15 @@ def test_an_answer_that_cannot_be_unpacked_is_classified(status: int) -> None:
             stream=httpx.ByteStream(b"damaged on the way"),
         )
 
-    github = _client(damaged)
+    asked: list[str] = []
+    github = _client(damaged, asked=asked)
     try:
         with pytest.raises(AcquisitionError, match="could not be unpacked") as raised:
             github.get(PULL_URL)
     finally:
         github.close()
     assert raised.value.outcome is AcquisitionOutcome.MALFORMED_RESPONSE
-    assert [item.classification for item in github.audit] == ["MALFORMED_RESPONSE"]
+    assert len(asked) == 1, "a clear answer is not asked for again"
 
 
 def test_control_a_packed_answer_is_read() -> None:
@@ -1134,10 +1118,7 @@ def test_server_failure_retry_can_recover() -> None:
         assert github.get(PULL_URL).value == {"ok": True}
     finally:
         github.close()
-    assert [item.classification for item in github.audit] == [
-        AcquisitionOutcome.UPSTREAM_SERVER_ERROR.value,
-        AcquisitionOutcome.ACQUIRED.value,
-    ]
+    assert attempts == 2
 
 
 def test_transport_failure_is_bounded_and_classified() -> None:
@@ -1261,22 +1242,22 @@ def test_raw_digest_is_over_authoritative_encoding() -> None:
     assert digests[0] != digests[1]
 
 
-def test_a_token_is_sent_to_github_and_never_recorded() -> None:
+def test_a_token_is_sent_to_github_and_never_shown() -> None:
     seen: list[str | None] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.headers.get("Authorization"))
-        return httpx.Response(200, json={})
+        return httpx.Response(200 if len(seen) == 1 else 401, json={})
 
     with PublicGitHubRestClient(
         token="made-up-token", transport=httpx.MockTransport(handler)
     ) as github:
-        github.get(PULL_URL)
-        audit = github.audit[0]
-    assert seen == ["Bearer made-up-token"]
-    assert not audit.credentials_absent
-    assert "authorization" in audit.application_headers
-    assert "made-up-token" not in repr(audit)
+        response = github.get(PULL_URL)
+        with pytest.raises(AcquisitionError) as raised:
+            github.get(PULL_URL)
+        shown = f"{response!r} {github!r} {raised.value!r} {raised.value}"
+    assert seen == ["Bearer made-up-token"] * 2
+    assert "made-up-token" not in shown
 
 
 @pytest.mark.parametrize("sent", [None, "Bearer other", "made-up-token"])

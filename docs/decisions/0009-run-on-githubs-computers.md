@@ -1,6 +1,8 @@
 # 9. Run on GitHub's computers, with the key of the run
 
 Status: Accepted, 2026-12-26. Adds to [decision 7](0007-release-1-reads-anonymously.md).
+The webhook, worker and web page named below were taken out later
+([decision 11](0011-only-what-a-command-starts.md)).
 
 ## Situation
 

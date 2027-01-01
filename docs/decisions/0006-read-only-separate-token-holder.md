@@ -1,6 +1,7 @@
 # 6. Read only, with one part that holds the keys
 
-Status: Accepted. Not used by Release 1.
+Status: Accepted for "no code that writes to GitHub". The token broker and the web part were taken out
+on 2027-01-01 ([decision 11](0011-only-what-a-command-starts.md)); the text below is as it was decided.
 
 ## Situation
 

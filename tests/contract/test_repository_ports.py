@@ -16,17 +16,9 @@ from github_steward.ports.persistence import (
     AnalysisViewId,
     AnalysisViewRecord,
     AnalysisViewRepository,
-    AuditEventId,
-    AuditEventRecord,
-    AuditEventRepository,
     CanonicalObservationRecord,
     CanonicalObservationRepository,
     CurrentObservationPointerRepository,
-    Delivery,
-    DeliveryId,
-    DeliveryIngressOutcome,
-    DeliveryIngressResult,
-    InboxWorkRepository,
     ObservationVersionId,
     PreparednessAssessmentId,
     PreparednessAssessmentRecord,
@@ -35,19 +27,14 @@ from github_steward.ports.persistence import (
     PreparednessProfileRecord,
     PreparednessProfileRepository,
     UnitOfWork,
-    WorkLeaseRepository,
-    WorkProcessingRepository,
-    WorkRecordId,
 )
 
 NOW = datetime(2026, 7, 30, 12, 0, tzinfo=UTC)
 type ImmutableRecord = (
-    Delivery
-    | CanonicalObservationRecord
+    CanonicalObservationRecord
     | AnalysisViewRecord
     | PreparednessProfileRecord
     | PreparednessAssessmentRecord
-    | AuditEventRecord
 )
 
 
@@ -68,24 +55,14 @@ def test_append_only_ports_expose_no_update_or_delete() -> None:
         "insert",
     }
     assert _public_methods(PreparednessAssessmentRepository) == {"insert"}
-    assert _public_methods(AuditEventRepository) == {"append"}
 
 
-def test_mutable_ports_are_explicitly_cas_and_lease_oriented() -> None:
+def test_the_pointer_is_replaced_only_by_comparison() -> None:
     assert _public_methods(CurrentObservationPointerRepository) == {
         "compare_and_swap",
         "create_if_absent",
         "get",
     }
-    assert _public_methods(WorkLeaseRepository) == {"acquire", "release"}
-    assert _public_methods(WorkProcessingRepository) == {
-        "claim_next",
-        "renew",
-        "complete_success",
-        "complete_failure",
-        "reconcile_expired",
-    }
-    assert _public_methods(InboxWorkRepository) == {"create_delivery_and_work"}
     assert _public_methods(UnitOfWork) == {"commit", "rollback"}
 
 
@@ -95,8 +72,6 @@ def test_immutable_port_records_are_frozen_values() -> None:
         AnalysisViewRecord,
         PreparednessProfileRecord,
         PreparednessAssessmentRecord,
-        AuditEventRecord,
-        Delivery,
     ):
         assert dataclasses.is_dataclass(record)
         assert vars(record)["__dataclass_params__"].frozen
@@ -105,16 +80,6 @@ def test_immutable_port_records_are_frozen_values() -> None:
 @pytest.mark.parametrize(
     "record",
     [
-        Delivery(
-            delivery_id=DeliveryId("delivery-1"),
-            provider="synthetic",
-            provider_delivery_id="provider-1",
-            payload_schema_id="synthetic",
-            payload_schema_version=1,
-            payload={"items": [{"value": 1}]},
-            payload_digest=Digest("9" * 64),
-            received_at=NOW,
-        ),
         CanonicalObservationRecord(
             version_id=ObservationVersionId("observation-1"),
             entity_kind="pull_request",
@@ -165,24 +130,12 @@ def test_immutable_port_records_are_frozen_values() -> None:
                 ("pull_request", ObservationVersionId("observation-1")),
             ),
         ),
-        AuditEventRecord(
-            event_id=AuditEventId("event-1"),
-            event_kind="observation.recorded",
-            actor_or_authority_id="github",
-            occurred_at=NOW,
-            schema_id="github.audit",
-            schema_version=1,
-            payload={"items": [{"value": 1}]},
-            digest=Digest("c" * 64),
-        ),
     ],
     ids=[
-        "delivery",
         "canonical-observation",
         "analysis-view",
         "preparedness-profile",
         "preparedness-assessment",
-        "audit-event",
     ],
 )
 def test_immutable_port_record_payloads_reject_nested_mutation(
@@ -203,16 +156,6 @@ def test_immutable_port_record_payloads_reject_nested_mutation(
 @pytest.mark.parametrize(
     "record_factory",
     [
-        lambda payload: Delivery(
-            delivery_id=DeliveryId("delivery-2"),
-            provider="synthetic",
-            provider_delivery_id="provider-2",
-            payload_schema_id="synthetic",
-            payload_schema_version=1,
-            payload=payload,
-            payload_digest=Digest("9" * 64),
-            received_at=NOW,
-        ),
         lambda payload: CanonicalObservationRecord(
             version_id=ObservationVersionId("observation-2"),
             entity_kind="pull_request",
@@ -259,24 +202,12 @@ def test_immutable_port_record_payloads_reject_nested_mutation(
             digest=Digest("2" * 64),
             evidence_observations=(),
         ),
-        lambda payload: AuditEventRecord(
-            event_id=AuditEventId("event-2"),
-            event_kind="observation.recorded",
-            actor_or_authority_id="github",
-            occurred_at=NOW,
-            schema_id="github.audit",
-            schema_version=1,
-            payload=payload,
-            digest=Digest("f" * 64),
-        ),
     ],
     ids=[
-        "delivery",
         "canonical-observation",
         "analysis-view",
         "preparedness-profile",
         "preparedness-assessment",
-        "audit-event",
     ],
 )
 def test_immutable_port_records_copy_caller_owned_payload(
@@ -298,28 +229,13 @@ def test_immutable_port_records_copy_caller_owned_payload(
     assert len(items) == 1
 
 
-def test_inbox_result_is_typed_and_carries_durable_identities() -> None:
-    result = DeliveryIngressResult(
-        DeliveryIngressOutcome.DUPLICATE_SAME_DIGEST,
-        DeliveryId("delivery"),
-        WorkRecordId("work"),
-    )
-    assert result.outcome is DeliveryIngressOutcome.DUPLICATE_SAME_DIGEST
-    assert result.delivery_id == "delivery"
-    assert result.work_record_id == "work"
-
-
 def test_repositories_never_expose_transaction_control() -> None:
     repositories = (
         CanonicalObservationRepository,
         CurrentObservationPointerRepository,
-        InboxWorkRepository,
-        WorkLeaseRepository,
-        WorkProcessingRepository,
         AnalysisViewRepository,
         PreparednessProfileRepository,
         PreparednessAssessmentRepository,
-        AuditEventRepository,
     )
     for repository in repositories:
         methods = _public_methods(repository)

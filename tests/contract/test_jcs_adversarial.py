@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from enum import Enum
+from enum import Enum, IntEnum, StrEnum
 from fractions import Fraction
 from uuid import UUID
 
@@ -16,8 +17,7 @@ from github_steward.adapters.canonicalization.rfc8785 import (
     MIN_SAFE_INTEGER,
     canonicalize,
 )
-from github_steward.domain.canonical import validate_digest_timestamp
-from github_steward.domain.errors import CanonicalizationError, DomainValidationError
+from github_steward.domain.errors import CanonicalizationError
 
 
 class ExampleEnum(Enum):
@@ -77,6 +77,40 @@ def test_every_unsupported_category_fails(value: object) -> None:
         canonicalize(value)
 
 
+class ExampleTextEnum(StrEnum):
+    VALUE = "value"
+
+
+class ExampleNumberEnum(IntEnum):
+    VALUE = 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        ExampleTextEnum.VALUE,
+        ExampleNumberEnum.VALUE,
+        [ExampleTextEnum.VALUE],
+        {"key": ExampleNumberEnum.VALUE},
+        {ExampleTextEnum.VALUE: 1},
+    ],
+)
+def test_an_enum_that_is_also_text_or_a_number_is_refused(value: object) -> None:
+    with pytest.raises(CanonicalizationError):
+        canonicalize(value)
+
+
+@pytest.mark.parametrize("wrap", [lambda inner: [inner], lambda inner: {"a": inner}])
+def test_a_value_that_is_nested_too_deeply_is_refused(
+    wrap: Callable[[object], object],
+) -> None:
+    value: object = 1
+    for _ in range(100_000):
+        value = wrap(value)
+    with pytest.raises(CanonicalizationError, match="nested too deeply"):
+        canonicalize(value)
+
+
 def test_non_string_mapping_key_fails() -> None:
     with pytest.raises(CanonicalizationError):
         canonicalize({1: "value"})
@@ -110,34 +144,3 @@ def test_a_sign_that_postgresql_cannot_save_is_refused(value: object) -> None:
     with pytest.raises(CanonicalizationError):
         canonicalize(value)
     assert canonicalize("a\x01b") == b'"a\\u0001b"'
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "2026-07-30T12:34:56.000000Z",
-        "2000-02-29T00:00:00.999999Z",
-    ],
-)
-def test_exact_digest_timestamp_policy_accepts(value: str) -> None:
-    assert validate_digest_timestamp(value) == value
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "2026-07-30t12:34:56.000000z",
-        "2026-07-30T12:34:56Z",
-        "2026-07-30T12:34:56.000Z",
-        "2026-07-30T12:34:56.000000+00:00",
-        "2026-07-30T12:34:60.000000Z",
-        "2026-02-29T12:34:56.000000Z",
-        # The year with full-width digits.
-        "\uff12\uff10\uff12\uff16-07-30T12:34:56.000000Z",
-        "2026-07-30T\uff11\uff12:34:56.000000Z",
-        "2026-07-30T12:34:56.00000\uff10Z",
-    ],
-)
-def test_exact_digest_timestamp_policy_rejects(value: str) -> None:
-    with pytest.raises(DomainValidationError):
-        validate_digest_timestamp(value)

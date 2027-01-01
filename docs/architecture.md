@@ -35,22 +35,8 @@ flowchart TD
 
 [Why this way?](decisions/0009-run-on-githubs-computers.md)
 
-**What is written and tested, but not started by anything yet.** GitHub starts a check by
-reporting a change. The reader and the rule are the same ones.
-
-```mermaid
-flowchart TD
-    gh[(GitHub)] -->|webhook: something changed| bell[Webhook receiver]
-    bell -->|saves a job| db[(PostgreSQL)]
-    db -->|hands out the job| worker[Worker with reader and rule]
-    worker -->|saves facts and answer| db
-    worker -->|asks for a short-lived read token| broker[Token broker]
-    db -->|shows answers| web[Signed-in web page]
-    classDef later stroke-dasharray: 5 5
-    class bell,worker,broker,web later
-```
-
-A timer, the reconciler, also looks for changes that no webhook reported.
+There is no service that waits for messages from GitHub. Its parts were written, never started, and
+[taken out](decisions/0011-only-what-a-command-starts.md).
 
 ## 2. One check, step by step
 
@@ -119,9 +105,8 @@ Workflows count only when no check or status is named. The full list is `Prepare
 
 ```mermaid
 flowchart TD
-    infra["infrastructure<br/>clock<br/>token broker: not started"] --> adapters
-    infra --> ports
-    adapters["adapters<br/>GitHub, PostgreSQL<br/>web: not started"] --> app
+    infra["infrastructure<br/>clock"]
+    adapters["adapters<br/>GitHub, PostgreSQL"] --> ports
     app["application<br/>the steps"] --> ports["ports<br/>interfaces"]
     app --> domain
     ports --> domain["domain<br/>rules and values"]
@@ -129,24 +114,9 @@ flowchart TD
 
 Arrows show who uses whom; every layer may also use `domain`. `cli.py` sits outside and joins the pieces. The build fails if an
 inner layer imports an outer one. [Why?](decisions/0001-one-program-strict-layers.md)
-"Not started" means written and tested, but nothing starts it yet. Which file does what is in the
-[walk through the code](code-walk.md).
+Which file does what is in the [walk through the code](code-walk.md).
 
-## 5. The life of a job (full service only)
-
-```mermaid
-stateDiagram-v2
-    [*] --> AVAILABLE
-    AVAILABLE --> PROCESSING: a worker claims it for 5 minutes
-    PROCESSING --> SUCCEEDED: result and "done" saved together
-    PROCESSING --> RETRY_WAIT: passing failure, or the worker disappeared
-    RETRY_WAIT --> PROCESSING: claimed again
-    PROCESSING --> FAILED: permanent reason, or third try
-    SUCCEEDED --> [*]
-    FAILED --> [*]
-```
-
-## 6. The data
+## 5. The data
 
 ```mermaid
 erDiagram
@@ -156,12 +126,7 @@ erDiagram
     preparedness_profile ||--o{ preparedness_assessment : "rules for"
     analysis_view ||--o{ preparedness_assessment : "facts for"
     preparedness_assessment ||--|{ preparedness_assessment_evidence : "rests on"
-    delivery_inbox |o--o| work_record : "causes"
-    scheduled_refresh |o--o{ work_record : "causes"
-    work_record ||--o{ work_attempt : "is tried in"
 ```
-
-A job has exactly one cause. Today every GitHub webhook goes through `scheduled_refresh`.
 
 - **canonical_observation**: one fact as read, never edited.
 - **analysis_view**: all facts of one double reading, sealed with a time.
@@ -169,10 +134,11 @@ A job has exactly one cause. Today every GitHub webhook goes through `scheduled_
 - **preparedness_assessment**: the answer, with fingerprints of its facts and rules.
 - **current_observation_pointer**: which facts are the newest.
 
-Sign-in, GitHub App permissions, audit and security history have eight more tables, defined in
-`adapters/postgres/metadata.py`. [Why never edited?](decisions/0005-facts-are-never-edited.md)
+The database has twelve more tables. They are left from the parts that were taken out; a check neither
+reads nor writes them. All 19 are defined in `adapters/postgres/metadata.py`.
+[Why never edited?](decisions/0005-facts-are-never-edited.md)
 
-## 7. Where the LLM will go
+## 6. Where the LLM will go
 
 ```mermaid
 flowchart LR
@@ -192,6 +158,5 @@ Proposed, not built. [Decision](decisions/0008-llm-explains-never-decides.md),
 ## Limits of this design
 
 - GitHub's 60 anonymous requests an hour are the first limit, not the database.
-- One worker handles one job at a time.
 - Stored facts are never cleaned up, so they only grow.
 - Between two equal readings a change could happen and be undone unseen.

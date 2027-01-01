@@ -1,6 +1,7 @@
 # 7. Release 1 reads without signing in
 
-Status: Accepted, 2026-12-26
+Status: Accepted, 2026-12-26. The broker named below was taken out later
+([decision 11](0011-only-what-a-command-starts.md)).
 
 ## Situation
 

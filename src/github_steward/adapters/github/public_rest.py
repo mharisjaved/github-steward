@@ -26,7 +26,7 @@ from github_steward.domain.acquisition import (
 )
 from github_steward.domain.canonical import MAX_SAFE_INTEGER, MIN_SAFE_INTEGER
 from github_steward.domain.errors import DomainValidationError
-from github_steward.ports.github import GitHubResponse, RequestAudit
+from github_steward.ports.github import GitHubResponse
 
 API_ORIGIN = "https://api.github.com"
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -103,19 +103,6 @@ class _CanonicalEndpoint:
             self.invariant_query,
             self.allowed_query_keys,
         )
-
-    @property
-    def semantic_identity(self) -> tuple[tuple[str, str], ...]:
-        identity = [
-            ("owner", self.owner),
-            ("repository", self.repository),
-            ("endpoint_kind", self.kind.value),
-        ]
-        if self.pull_number is not None:
-            identity.append(("pull_number", str(self.pull_number)))
-        if self.head_sha is not None:
-            identity.append(("head_sha", self.head_sha))
-        return tuple(identity)
 
 
 def _reject_duplicate_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -558,7 +545,7 @@ class PublicGitHubRestClient:
     """Project-owned synchronous client with a GET-only public surface.
 
     A token only raises GitHub's hourly request limit. It is sent to api.github.com
-    and nowhere else, and never appears in the audit or in an error.
+    and nowhere else, and never appears in an error.
     """
 
     def __init__(
@@ -594,7 +581,6 @@ class PublicGitHubRestClient:
         )
         self._maximum_attempts = maximum_attempts
         self._maximum_response_bytes = maximum_response_bytes
-        self._audit: list[RequestAudit] = []
         self._repository_ids: dict[tuple[str, str], int] = {}
 
     def __enter__(self) -> PublicGitHubRestClient:
@@ -610,10 +596,6 @@ class PublicGitHubRestClient:
 
     def close(self) -> None:
         self._client.close()
-
-    @property
-    def audit(self) -> tuple[RequestAudit, ...]:
-        return tuple(self._audit)
 
     def get(self, path_or_url: str) -> GitHubResponse:
         endpoint = self._validated_endpoint(path_or_url)
@@ -638,7 +620,6 @@ class PublicGitHubRestClient:
                         if self._classification(response, bytes(body)) == limited:
                             # Only the body is damaged. The headers, or the part that
                             # arrived, still name the limit.
-                            self._record(endpoint, limited, None, None)
                             self._raise_status(response, limited)
                         raise
                     classification = self._classification(response, raw)
@@ -646,25 +627,16 @@ class PublicGitHubRestClient:
                         response.status_code >= 500
                         and attempt + 1 < self._maximum_attempts
                     ):
-                        self._record(endpoint, classification, raw, None)
                         continue
                     if classification != AcquisitionOutcome.ACQUIRED.value:
-                        self._record(endpoint, classification, raw, None)
                         self._raise_status(response, classification)
-                    try:
-                        parsed = parse_strict_json(raw)
-                        next_endpoint, last_page = _next_link(
-                            response.headers.get("Link"),
-                            endpoint,
-                            self._repository_ids.get(
-                                (endpoint.owner, endpoint.repository)
-                            ),
-                        )
-                    except AcquisitionError as exc:
-                        self._record(endpoint, exc.outcome.value, raw, None)
-                        raise
+                    parsed = parse_strict_json(raw)
+                    next_endpoint, last_page = _next_link(
+                        response.headers.get("Link"),
+                        endpoint,
+                        self._repository_ids.get((endpoint.owner, endpoint.repository)),
+                    )
                     self._remember_repository(endpoint, parsed)
-                    self._record(endpoint, classification, raw, next_endpoint)
                     return GitHubResponse(
                         value=parsed,
                         raw_sha256=hashlib.sha256(raw).hexdigest(),
@@ -681,22 +653,14 @@ class PublicGitHubRestClient:
                     response.close()
             except httpx.TimeoutException as exc:
                 last_timeout = exc
-                self._record(endpoint, AcquisitionOutcome.TIMEOUT.value, None, None)
                 if attempt + 1 == self._maximum_attempts:
                     break
             except httpx.DecodingError as exc:
-                outcome = AcquisitionOutcome.MALFORMED_RESPONSE
-                self._record(endpoint, outcome.value, None, None)
                 raise AcquisitionError(
-                    outcome, "GitHub's answer could not be unpacked"
+                    AcquisitionOutcome.MALFORMED_RESPONSE,
+                    "GitHub's answer could not be unpacked",
                 ) from exc
             except httpx.TransportError as exc:
-                self._record(
-                    endpoint,
-                    AcquisitionOutcome.TRANSPORT_ERROR.value,
-                    None,
-                    None,
-                )
                 if attempt + 1 == self._maximum_attempts:
                     raise AcquisitionError(
                         AcquisitionOutcome.TRANSPORT_ERROR,
@@ -744,43 +708,6 @@ class PublicGitHubRestClient:
                     "GitHub response exceeded the configured size bound",
                 )
         return bytes(body)
-
-    def _record(
-        self,
-        endpoint: _CanonicalEndpoint,
-        classification: str,
-        raw_response: bytes | None,
-        next_endpoint: _CanonicalEndpoint | None,
-    ) -> None:
-        self._audit.append(
-            RequestAudit(
-                method="GET",
-                host="api.github.com",
-                path=endpoint.canonical_path,
-                classification=classification,
-                scheme="https",
-                port_classification="default_https",
-                query=endpoint.query,
-                application_headers=tuple(
-                    sorted(
-                        _APPROVED_HEADERS
-                        if self._token is None
-                        else (*_APPROVED_HEADERS, "authorization")
-                    )
-                ),
-                credentials_absent=self._token is None,
-                raw_response_sha256=(
-                    hashlib.sha256(raw_response).hexdigest()
-                    if raw_response is not None
-                    else None
-                ),
-                raw_target=endpoint.raw_target.decode("ascii"),
-                endpoint_kind=endpoint.kind.value,
-                semantic_identity=endpoint.semantic_identity,
-                current_page=endpoint.page,
-                next_page=(next_endpoint.page if next_endpoint is not None else None),
-            )
-        )
 
     @staticmethod
     def _classification(response: httpx.Response, raw: bytes) -> str:

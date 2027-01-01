@@ -51,7 +51,6 @@ from github_steward.domain.acquisition import (
     RequestedUser,
     SourceOrderRelation,
     compare_source_order,
-    latest_commit_statuses,
     normalize_check_runs,
     normalize_commit_statuses,
     reduce_current_head_reviews,
@@ -72,8 +71,8 @@ from github_steward.ports.github import (
     CoherentAcquisitionFailure,
     CoherentAcquisitionResult,
     EvidenceFacet,
+    GitHubEvidencePort,
     RecordedFacet,
-    RecordedGitHubEvidencePort,
     RecordedGitHubResponse,
 )
 from github_steward.ports.persistence import (
@@ -288,14 +287,6 @@ def test_a_shorter_name_that_an_older_version_saved_is_the_same_status() -> None
     assert compare_source_order(saved, newer) is SourceOrderRelation.PROGRESSION
     another = _view(commit_statuses=(_status(context="docs"),))
     assert compare_source_order(saved, another) is SourceOrderRelation.INCOMPARABLE
-
-
-def test_status_latest_selection_uses_updated_at_then_numeric_id() -> None:
-    earlier = _status(50, updated_at=NOW)
-    same_time_later_id = _status(51, state="pending", updated_at=NOW)
-    newer_time = _status(2, state="failure", updated_at=NOW + timedelta(seconds=1))
-    latest = latest_commit_statuses((same_time_later_id, newer_time, earlier))
-    assert latest["ci/test"] == newer_time
 
 
 def test_contradictory_immutable_status_identity_is_malformed() -> None:
@@ -1592,9 +1583,6 @@ class PipelineFakeUnit:
         self.observations = SimpleNamespace(append=state.observations.append)
         self.views = SimpleNamespace(insert=state.views.append)
         self.assessments = SimpleNamespace(insert=state.assessments.append)
-        self.inbox = SimpleNamespace()
-        self.work = SimpleNamespace()
-        self.audits = SimpleNamespace()
 
     def __enter__(self) -> Self:
         return self
@@ -1958,7 +1946,7 @@ def _coherent_fake(
 
 
 def _coherent_service(
-    fake: RecordedGitHubEvidencePort,
+    fake: GitHubEvidencePort,
     clock: CoherentFakeClock,
     *,
     configuration_digest: Digest | None = None,

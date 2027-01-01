@@ -3,8 +3,6 @@
 import os
 import shlex
 import shutil
-import subprocess
-import sys
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -12,9 +10,11 @@ from pathlib import Path
 
 from release_check.copies import (
     DATABASE_SETTING,
+    RunFailed,
     change_between,
     changed_files,
     fresh_copy,
+    own_python,
     run_tests,
 )
 
@@ -77,10 +77,14 @@ def usable(
         if name.startswith("tests/") and (after / name).is_file():
             (before / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(after / name, before / name)
-    ended = run_tests(before, work / "run-before", [fault.test]).get(fault.test)
+    python = own_python(before, work / "python-before")
+    run = run_tests(before, work / "run-before", [fault.test], python=python)
+    ended = run.get(fault.test)
     if ended not in ("compared", "error"):
         return f"before the repair: {ended or 'missing'}"
-    ended = run_tests(after, work / "run-after", [fault.test]).get(fault.test)
+    python = own_python(after, work / "python-after")
+    run = run_tests(after, work / "run-after", [fault.test], python=python)
+    ended = run.get(fault.test)
     shutil.rmtree(work)
     return None if ended == "passed" else f"after the repair: {ended or 'missing'}"
 
@@ -96,6 +100,13 @@ def hand_out(repository: Path, version: KnownVersion, folder: Path) -> Sequence[
     """Prepare a folder for the agent, with nothing in it that tells the known faults."""
 
     code = fresh_copy(repository, version.before, folder / "code")
+    try:
+        own_python(code, folder / "python")
+    except RunFailed:
+        # So that the same command works once the reason is gone.
+        shutil.rmtree(code)
+        shutil.rmtree(folder / "python", ignore_errors=True)
+        raise
     # Old work records. They name places on the computer of the owner.
     shutil.rmtree(code / ".afef", ignore_errors=True)
     change = change_between(repository, version.start, version.before)
@@ -108,15 +119,4 @@ def hand_out(repository: Path, version: KnownVersion, folder: Path) -> Sequence[
     setting = f"{DATABASE_SETTING}={shlex.quote(database)} " if database else ""
     script.write_text(RUN_TESTS.replace("{setting}", setting))
     script.chmod(0o755)
-    # Its own Python, so that nothing leads back to this repository.
-    subprocess.run(
-        ["uv", "sync", "--frozen", "--no-install-project", "--quiet"],
-        cwd=code,
-        env={
-            **{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
-            "UV_PROJECT_ENVIRONMENT": str(folder.resolve() / "python"),
-            "UV_PYTHON": f"{sys.version_info.major}.{sys.version_info.minor}",
-        },
-        check=True,
-    )
     return changed_files(repository, version.start, version.before)

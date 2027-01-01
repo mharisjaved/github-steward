@@ -1,4 +1,1 @@
-"""Infrastructure boundary package.
-
-GS-I1 intentionally defines no engine factory or process entry point.
-"""
+"""What the program needs from the computer: the clock."""

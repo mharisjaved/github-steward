@@ -19,15 +19,9 @@ from github_steward.adapters.canonicalization.rfc8785 import envelope_payload
 from github_steward.adapters.github.public_evidence import PublicGitHubEvidenceAdapter
 from github_steward.adapters.github.public_rest import PublicGitHubRestClient
 from github_steward.adapters.postgres.unit_of_work import PostgresUnitOfWork
-from github_steward.application.local_processing import SyntheticReceiptService
-from github_steward.application.operator_admin import OperatorAdminService
 from github_steward.application.preparedness import (
     CoherentRecordedAcquisitionService,
     DeterministicPreparednessPipeline,
-)
-from github_steward.application.public_acquisition import (
-    AcquisitionResult,
-    PublicPullRequestAcquisitionService,
 )
 from github_steward.application.public_assessment import (
     PublicAssessmentResult,
@@ -35,13 +29,8 @@ from github_steward.application.public_assessment import (
     public_configuration_digest,
 )
 from github_steward.application.public_report import markdown_report, terminal_text
-from github_steward.domain.acquisition import (
-    AcquisitionError,
-    AcquisitionOutcome,
-    RepositoryTarget,
-)
+from github_steward.domain.acquisition import RepositoryTarget
 from github_steward.domain.errors import DomainValidationError
-from github_steward.domain.operator_identity import OperatorAuthorizationV1, positive_id
 from github_steward.domain.preparedness import RequiredCheck, RequiredStatus
 from github_steward.infrastructure.clock import SystemClock
 
@@ -72,15 +61,13 @@ def _database() -> sa.Engine:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="github-steward")
     commands = parser.add_subparsers(dest="command", required=True)
-    acquire = commands.add_parser("acquire-public-pr")
     check = commands.add_parser(
         "check-public-pr",
         help="say whether one public pull request is ready for human review",
     )
-    for command in (acquire, check):
-        command.add_argument("--owner", required=True)
-        command.add_argument("--repo", required=True)
-        command.add_argument("--pull", required=True, type=int)
+    check.add_argument("--owner", required=True)
+    check.add_argument("--repo", required=True)
+    check.add_argument("--pull", required=True, type=int)
     check.add_argument(
         "--require-check",
         action="append",
@@ -107,24 +94,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="give JSON in a terminal too, as a pipe or a file always gets it",
     )
-    operator = commands.add_parser("operator")
-    operator_commands = operator.add_subparsers(dest="operator_command", required=True)
-    for name in ("grant", "revoke"):
-        subcommand = operator_commands.add_parser(name)
-        subcommand.add_argument("--github-user-id", required=True, type=_positive_id)
-    operator_commands.add_parser("list")
     return parser
-
-
-def _positive_id(raw: str) -> int:
-    try:
-        value = int(raw)
-        positive_id(value)
-    except (ValueError, DomainValidationError) as exc:
-        raise argparse.ArgumentTypeError(
-            "GitHub user ID must be a positive bigint"
-        ) from exc
-    return value
 
 
 def _required_check(raw: str) -> RequiredCheck:
@@ -142,61 +112,6 @@ def _required_status(raw: str) -> RequiredStatus:
         return RequiredStatus(raw)
     except DomainValidationError as exc:
         raise argparse.ArgumentTypeError("status context must not be empty") from exc
-
-
-def _operator_facts(value: OperatorAuthorizationV1) -> dict[str, object]:
-    return {
-        "github_user_id": value.github_user_id,
-        "capability": value.capability.value,
-        "status": value.status.value,
-        "version": value.version,
-        "granted_at": value.granted_at.isoformat(),
-        "revoked_at": value.revoked_at.isoformat() if value.revoked_at else None,
-        "updated_at": value.updated_at.isoformat(),
-    }
-
-
-def _run_operator(command: str, github_user_id: int | None) -> dict[str, object]:
-    engine = _database()
-    try:
-        service = OperatorAdminService(
-            unit_of_work_factory=lambda: PostgresUnitOfWork(engine), clock=SystemClock()
-        )
-        if command == "list":
-            return {"operators": [_operator_facts(value) for value in service.list()]}
-        assert github_user_id is not None
-        value = (
-            service.grant(github_user_id)
-            if command == "grant"
-            else service.revoke(github_user_id)
-        )
-        return {"operator": _operator_facts(value) if value else None}
-    finally:
-        engine.dispose()
-
-
-def _run(target: RepositoryTarget) -> AcquisitionResult:
-    try:
-        engine = _database()
-    except RuntimeError as exc:
-        raise AcquisitionError(
-            AcquisitionOutcome.PERSISTENCE_FAILURE, str(exc)
-        ) from None
-    try:
-        with PublicGitHubRestClient() as github:
-            receipt = SyntheticReceiptService(
-                unit_of_work_factory=lambda: PostgresUnitOfWork(engine),
-                clock=SystemClock(),
-                envelope_factory=envelope_payload,
-            )
-            service = PublicPullRequestAcquisitionService(
-                github=github,
-                receipt=receipt,
-                envelope_factory=envelope_payload,
-            )
-            return service.acquire(target)
-    finally:
-        engine.dispose()
 
 
 def _check(
@@ -382,51 +297,11 @@ def _end_like_by_hand() -> Iterator[Callable[[], None]]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run one bounded command and emit exactly one JSON value on stdout.
-
-    Only `check-public-pr` in a terminal writes text for a person instead.
-    """
+    """Run one check: one JSON value on stdout, or text for a person in a terminal."""
 
     arguments = _parser().parse_args(argv)
-    if arguments.command == "operator":
-        try:
-            output = _run_operator(
-                arguments.operator_command, getattr(arguments, "github_user_id", None)
-            )
-        except (RuntimeError, ValueError, sa.exc.SQLAlchemyError):
-            # Driver exceptions may contain credentials or bind values.
-            print('{"outcome":"PERSISTENCE_FAILURE"}')
-            print(_DATABASE_ADVICE, file=sys.stderr)
-            return 1
-        print(json.dumps(output, separators=(",", ":"), sort_keys=True))
-        return 0
-    if arguments.command == "check-public-pr":
-        with _end_like_by_hand() as hold:
-            return _main_check(arguments, hold)
-    try:
-        target = RepositoryTarget(arguments.owner, arguments.repo, arguments.pull)
-        result = _run(target)
-    except (AcquisitionError, DomainValidationError) as exc:
-        outcome = (
-            exc.outcome.value
-            if isinstance(exc, AcquisitionError)
-            else AcquisitionOutcome.MALFORMED_RESPONSE.value
-        )
-        print(
-            json.dumps(
-                {
-                    "outcome": outcome,
-                    "repository": f"{arguments.owner}/{arguments.repo}",
-                    "pull_request_number": arguments.pull,
-                },
-                separators=(",", ":"),
-                sort_keys=True,
-            )
-        )
-        print(str(exc), file=sys.stderr)
-        return 1
-    print(json.dumps(result.as_mapping(), separators=(",", ":"), sort_keys=True))
-    return 0
+    with _end_like_by_hand() as hold:
+        return _main_check(arguments, hold)
 
 
 if __name__ == "__main__":  # pragma: no cover
