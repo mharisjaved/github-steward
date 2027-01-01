@@ -64,9 +64,11 @@ def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     _ended_here.add(item.nodeid)
+    report = yield
+    # Only now, because pytest puts the failure of a `unittest` in here itself.
     if call.excinfo and _failed_at_its_comparison(call.excinfo, item):
         _compared.add(item.nodeid)
-    return (yield)
+    return report
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:

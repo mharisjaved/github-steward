@@ -425,6 +425,23 @@ def skips_a_part(project: Path) -> str:
     return repair(project, last="return 6")
 
 
+def with_unittest(project: Path) -> str:
+    test = (
+        "import unittest\nfrom sample import double\n\n"
+        "class TestThree(unittest.TestCase):\n"
+        "    def test_three(self):\n        self.assertEqual(double(3), 6)\n"
+        # The assertion of the program itself is still a crash.
+        "    def test_five(self):\n        self.assertEqual(double(5), 10)\n"
+    )
+    repair(project)
+    (project / NEW).write_text(test)
+    code = (project / CODE).read_text().replace("assert n != 5", "assert True")
+    (project / CODE).write_text(code)
+    git(project, "add", ".")
+    git(project, "commit", "-q", "--amend", "-m", "planted")
+    return read_git(project, "rev-parse", "HEAD").decode().strip()
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -458,6 +475,7 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "runs in another process": runs_in_another_process,
     "gives tests to others": gives_tests_to_others,
     "skips a part": skips_a_part,
+    "with unittest": with_unittest,
     "same lines later": same_lines_later,
     "needed later": needed_later,
     "hangs": hangs,
@@ -532,6 +550,15 @@ def test_1_a_crash_before_is_said_openly(planted: Planted) -> None:
 def test_1_a_comparison_counts_in_a_test_file_of_any_name(planted: Planted) -> None:
     answer = planted["weakens one with another name"][SHOWN]
     assert answer.text == "fails before it, passes with it: 1 test"
+
+
+def test_1_a_comparison_of_unittest_counts(planted: Planted) -> None:
+    answer = planted["with unittest"][SHOWN]
+    assert answer.text == "fails before it, passes with it: 2 tests"
+    assert answer.details == (
+        f"{NEW}::TestThree::test_five crashes before it",
+        f"{NEW}::TestThree::test_three fails before it",
+    )
 
 
 def test_1_a_good_repair_may_have_company(planted: Planted) -> None:
