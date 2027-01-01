@@ -6,9 +6,11 @@ result does not tell a failed comparison from a crash, and rule 5 needs the diff
 
 import json
 import os
+import re
 import signal
 import sys
 from collections.abc import Generator, Iterator
+from importlib.metadata import distributions
 from pathlib import Path
 
 import pytest
@@ -114,6 +116,30 @@ def _names(file: Path, root: Path) -> Iterator[Path]:
         folder = folder.parent
 
 
+def _of_another(file: Path, packages: Path, copy: Path) -> bool:
+    """Whether an installed file came with a package that is not the project.
+
+    A project can have a folder with the same name as such a package.
+    """
+
+    def same(name: str) -> str:
+        return re.sub(r"[-_.]+", "-", name).lower()
+
+    own, named = set(), set()
+    for about in (*copy.rglob("pyproject.toml"), *copy.rglob("setup.cfg")):
+        # Every name in there, because one too many only makes this more strict.
+        names = r"""^\s*(?:project\.)?name\s*=\s*["']?([\w.-]+)"""
+        for name in re.findall(names, about.read_text(errors="replace"), re.M):
+            own.add(same(name))
+            named.add(about.parent)
+    if any(setup.parent not in named for setup in copy.rglob("setup.py")):
+        return False  # There, the name can be the result of any code.
+    for package in distributions(path=[str(packages)]):
+        if any(packages / name == file for name in package.files or ()):
+            return same(package.metadata["Name"]) not in own
+    return False
+
+
 def _code_from(project: Path, copy: Path) -> str | None:
     """A loaded file with code of the project that is not the file in the copy."""
 
@@ -126,7 +152,10 @@ def _code_from(project: Path, copy: Path) -> str | None:
         for packages in path.parents:
             if packages.name in ("site-packages", "dist-packages"):
                 # The project can be installed without a link, as an older copy.
-                if path.relative_to(packages) in own & set(_names(path, packages)):
+                name = path.relative_to(packages)
+                if name in own & set(_names(path, packages)) and not _of_another(
+                    path, packages, copy
+                ):
                     return file
                 break
         else:

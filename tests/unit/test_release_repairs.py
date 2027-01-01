@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -297,7 +298,9 @@ def weakens_from_outside(project: Path) -> str:
     return repair(project, last="return 6")
 
 
-def installed_as_a_copy(project: Path) -> str:
+def installed_as_a_copy(
+    project: Path, about: Mapping[str, str] = MappingProxyType({})
+) -> str:
     """Its own Python has an older copy of the code, as after `pip install .`."""
 
     (project / ".git/info/exclude").write_text(".venv\n")
@@ -307,8 +310,13 @@ def installed_as_a_copy(project: Path) -> str:
     (packages / "own.pth").write_text(f"{Path(pytest.__file__).parents[1]}\n")
     code = {"lib/thing/__init__.py": "", "lib/thing/number.py": "N = 1\n"}
     test = "from thing import number\n\ndef test_one():\n    assert number.N == 1\n"
-    commit(project, "old", {**code, "tests/unit/test_one.py": test})
+    commit(project, "old", {**code, **about, "tests/unit/test_one.py": test})
     shutil.copytree(project / "lib/thing", packages / "thing")
+    if about:
+        (packages / "thing_app-1.dist-info").mkdir()
+        (packages / "thing_app-1.dist-info/METADATA").write_text("Name: Thing.App\n")
+        files = "thing/__init__.py,,\nthing/number.py,,\n"
+        (packages / "thing_app-1.dist-info/RECORD").write_text(files)
     return commit(project, "planted", {"lib/thing/number.py": "N = 2\n"})
 
 
@@ -381,6 +389,26 @@ def gives_tests_to_others(project: Path) -> str:
     return repair(project)
 
 
+def installed_under_its_name(project: Path) -> str:
+    about = {"pyproject.toml": '[project]\nname = "thing-app"\nversion = "1"\n'}
+    return installed_as_a_copy(project, about)
+
+
+def installed_under_a_made_name(project: Path) -> str:
+    setup = "from setuptools import setup\nsetup(name='-'.join(['thing', 'app']))\n"
+    return installed_as_a_copy(project, {"setup.py": setup})
+
+
+def same_name_as_a_package(project: Path) -> str:
+    """A folder that is called like an installed package, which the tests load."""
+
+    about = {"pyproject.toml": '[project]\nname = "sample"\n'}
+    clients = {"app/clients/iniconfig/__init__.py": "def read(): return 1\n"}
+    uses = {"tests/conftest.py": "import iniconfig\n"}
+    commit(project, "clients", {**about, **clients, **uses})
+    return repair(project)
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -420,6 +448,9 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "looks around": looks_around,
     "installed from its folder": installed_from_its_folder,
     "installed as a copy": installed_as_a_copy,
+    "installed under its name": installed_under_its_name,
+    "installed under a made name": installed_under_a_made_name,
+    "same name as a package": same_name_as_a_package,
     "loads from the folder": loads_from_the_folder,
 }
 
@@ -807,7 +838,19 @@ def test_8_the_copy_is_tested_and_not_the_folder(planted: Planted) -> None:
     assert answer.state is State.YES and "2 tests" in answer.text
 
 
-@pytest.mark.parametrize("name", ["loads from the folder", "installed as a copy"])
+def test_8_a_folder_can_have_the_name_of_an_installed_package(planted: Planted) -> None:
+    assert states(planted["same name as a package"]) == (State.YES,) * 3
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "loads from the folder",
+        "installed as a copy",
+        "installed under its name",
+        "installed under a made name",
+    ],
+)
 def test_8_code_from_elsewhere_shows_nothing(planted: Planted, name: str) -> None:
     answer = planted[name][OTHERS]
     assert answer.state is State.UNKNOWN and "not in the copy" in answer.text
