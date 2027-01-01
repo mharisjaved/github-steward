@@ -493,6 +493,11 @@ def read_lines(file: Path, commits: Sequence[str]) -> dict[str, Mapping[str, str
     return found
 
 
+def _one_line(title: str) -> str:
+    # A carriage return in it could add a yes for another repair to the copied answer.
+    return "".join(c if c.isprintable() else " " for c in title).strip()
+
+
 def check_repairs(
     project: Project, commits: Sequence[str], lines: Mapping[str, Mapping[str, str]]
 ) -> list[Repair]:
@@ -507,7 +512,7 @@ def check_repairs(
     return [
         Repair(
             commit,
-            git(project.clone, "log", "-1", "--format=%s", commit).decode().strip(),
+            _one_line(git(project.clone, "log", "-1", "--format=%s", commit).decode()),
             lines.get(commit, {}),
             found,
         )

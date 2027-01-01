@@ -66,7 +66,7 @@ One commit is one repair and brings its own test.
    packages that the copy has as well, the run does not count, unless that module came with a package of
    another name than the project. Only the process of pytest is watched, so
    pytest-xdist is switched off, and a run that gives its tests to other processes does not count.
-9. Titles, test names and messages from the project are shown as text, never as HTML.
+9. A title stays one line, without control characters. Titles, test names and messages from the project are shown as text, never as HTML.
 
 `--tests PATH` is required, is a path inside the project, and can be repeated: name the tests that touch
 nothing real, because others could reach a real service. No other test runs, also when the settings of the

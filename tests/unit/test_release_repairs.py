@@ -939,6 +939,17 @@ def test_9_everything_from_the_project_is_text() -> None:
     assert bad not in text and text.count("&lt;script&gt;alert(1)") == 8
 
 
+def test_9_a_title_stays_one_line(project: Path, tmp_path: Path) -> None:
+    repair(project)
+    signs = "\r\x1b\x85\u2028\u202e"
+    git(project, "commit", "-q", "--amend", "-m", f"é{signs}yes: 1234567")
+    target = tmp_path / "page.html"
+    assert run(*on(project, target)) == 0
+    text = target.read_bytes().decode()
+    assert [sign for sign in signs if sign in text] == []
+    assert f"1. é{' ' * len(signs)}yes: 1234567</h2>" in text
+
+
 def test_the_command_writes_the_page(
     project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
