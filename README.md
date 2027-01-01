@@ -142,8 +142,9 @@ pictures, a [walk through the code](docs/code-walk.md) along one check, the
   line, `--require-check` leaves a helper workflow out by naming the checks that matter.
 - It answers `cannot tell` when nothing at all reported on the current commit, so a
   project without any checks never gets `ready`.
-- It answers `cannot tell` when a reviewer's GitHub account was deleted, or when
-  saved and new facts cannot be put in order.
+- It answers `cannot tell` when the account behind an approval, an objection or a dismissed
+  review was deleted and GitHub names no user, or when saved and new facts cannot be put in
+  order. A comment of a deleted account does not count.
 - It is one command, not a service. A webhook receiver, a worker, a sign-in and web pages
   were written and tested, but nothing ever started them, so they
   [were taken out](docs/decisions/0011-only-what-a-command-starts.md).
