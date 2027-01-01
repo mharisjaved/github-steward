@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tomllib
@@ -28,6 +29,19 @@ WORDS = {
     UNSTEADY: "ends differently each time",
 }
 
+# Settings that decide which code and which tests run, or how an `assert` works.
+STEERING = re.compile(
+    r"(PATH|HOME|TMPDIR)$|PYTHON|PYTEST|RELEASE_CHECK|LD_|DYLD_", re.IGNORECASE
+)
+SECRET = re.compile(r"KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH", re.IGNORECASE)
+PLACE = re.compile(r"HOST|ADDR|SERVER|URL", re.IGNORECASE)
+# One user name, no password, one place, no options: an option can name another place.
+ADDRESS = re.compile(
+    r"([a-z][a-z0-9+]*://([a-z0-9_]{1,16}@)?)?(localhost|127\.0\.0\.1|\[::1\])"
+    r"(:[0-9]{1,5})?(/[A-Za-z0-9_-]*)?"
+)
+WORD = re.compile(r"[A-Za-z0-9_-]{1,16}")
+
 type Results = Mapping[str, str]
 
 
@@ -53,6 +67,32 @@ class Repair:
     answers: Mapping[str, Answer]
 
 
+def read_settings(given: Sequence[str]) -> dict[str, str]:
+    """`NAME=VALUE`, or `NAME` to take over (rule 7). No message repeats a value."""
+
+    found = {}
+    for number, text in enumerate(given, 1):
+        name, has_value, value = text.partition("=")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name):
+            raise ValueError(f"--setting number {number} does not start with a name")
+        if STEERING.match(name):
+            raise ValueError(f"--setting {name}: it could change what the runs show")
+        if SECRET.search(name):
+            raise ValueError(f"--setting {name}: the name reads like a secret")
+        if not has_value:
+            if name not in os.environ:
+                raise ValueError(f"--setting {name}: it has no value here")
+            value = os.environ[name]
+        word = WORD.fullmatch(value) and not PLACE.search(name)
+        if not word and not ADDRESS.fullmatch(value):
+            raise ValueError(
+                f"--setting {name}: only an address on this computer without a "
+                "password, or a word of at most 16 letters and digits, is passed on"
+            )
+        found[name] = value
+    return found
+
+
 class Project:
     """A temporary clone of the studied project, and a Python with its packages."""
 
@@ -63,9 +103,11 @@ class Project:
         tests: Sequence[str],
         python: Path | None = None,
         seconds: float | None = None,
+        settings: Mapping[str, str] | None = None,
     ) -> None:
         self.folder, self.work = folder.resolve(), work.resolve()
         self.tests, self.seconds = tests, seconds
+        self.settings = settings or {}
         self.clone = self.work / "clone.git"
         # Not one that shares files with the project: Git would touch their dates.
         whole = ("--bare", "--no-hardlinks")
@@ -144,6 +186,7 @@ class Project:
                 "--continue-on-collection-errors",
             ),
             settings={
+                **self.settings,
                 "PATH": os.pathsep.join([str(python.parent), os.defpath]),
                 "PYTHONPATH": str(scratch),
                 "PYTHONNOUSERSITE": "1",
@@ -269,15 +312,26 @@ def hold(earlier: Results, later: Results, own: Set[str] = frozenset()) -> Answe
     return Answer(State.YES, f"the other tests still pass: {_count(held)}")
 
 
-def _guarded(question: Callable[[], Answer]) -> Answer:
+def _guarded(question: Callable[[], Answer], settings: Mapping[str, str]) -> Answer:
     # Rule 5: whatever goes wrong in here must never end in a yes.
     try:
-        return question()
+        answer = question()
     except Exception as error:
-        return Answer(State.UNKNOWN, str(error) or type(error).__name__)
+        answer = Answer(State.UNKNOWN, str(error) or type(error).__name__)
+
+    def hidden(text: str) -> str:
+        # The name of a test or a message can contain an address.
+        for name, value in settings.items():
+            text = text.replace(value, f"<{name}>") if "://" in value else text
+        return text
+
+    details = tuple(map(hidden, answer.details))
+    return replace(answer, text=hidden(answer.text), details=details)
 
 
-def check_repair(project: Project, commit: str, end: str) -> Mapping[str, Answer]:
+def _questions(
+    project: Project, commit: str, end: str
+) -> Mapping[str, Callable[[], Answer]]:
     parent = full_commit(project.clone, f"{commit}^")
 
     def changed(kind: str) -> set[str]:
@@ -286,15 +340,23 @@ def check_repair(project: Project, commit: str, end: str) -> Mapping[str, Answer
         return {name for name in names.split("\0") if name}
 
     def is_shown() -> Answer:
-        files, after = changed("d"), project.all_results(commit)
+        # The older code runs first. Otherwise what the newer code leaves in a database
+        # could make the older code fail, which looks like the fault.
+        earlier, files = project.all_results(parent), changed("d")
+        support = {name for name in files if is_test_code(Path(name))}
+        gone = {name for name in changed("D") if is_test_code(Path(name))}
+        before: Results = {}
+        if support:
+            before = project.results(parent, commit, support, gone)
+        after = project.all_results(commit)
         ran = {test.split("::")[0] for test in after}
         brought = {name for name in files if is_test_file(Path(name))} | (files & ran)
         if not brought:
             return Answer(State.NO_TEST, "the commit brings no test")
-        support = {name for name in files if is_test_code(Path(name))}
-        gone = {name for name in changed("D") if is_test_code(Path(name))}
-        before = project.results(parent, commit, support | brought, gone)
-        return shown(brought, project.all_results(parent), before, after)
+        # Only a run tells that a file with an unusual name has tests.
+        if brought - support:
+            before = project.results(parent, commit, support | brought, gone)
+        return shown(brought, earlier, before, after)
 
     def others_hold() -> Answer:
         answer = hold(project.all_results(parent), project.all_results(commit))
@@ -316,9 +378,9 @@ def check_repair(project: Project, commit: str, end: str) -> Mapping[str, Answer
         return replace(answer, text=f"no conflict; {answer.text}")
 
     return {
-        "Is the fault shown?": _guarded(is_shown),
-        "Do the other tests hold?": _guarded(others_hold),
-        "Can it be refused alone?": _guarded(is_alone),
+        "Is the fault shown?": is_shown,
+        "Do the other tests hold?": others_hold,
+        "Can it be refused alone?": is_alone,
     }
 
 
@@ -355,22 +417,30 @@ def check_repairs(
 ) -> list[Repair]:
     """Answer the three questions for each commit, the oldest first."""
 
+    asked = [_questions(project, commit, commits[-1]) for commit in commits]
+    answers: list[dict[str, Answer]] = [{} for _ in commits]
+    # One question for all commits, then the next: the last one runs the newest code.
+    for question in asked[0]:
+        for ask, found in zip(asked, answers, strict=True):
+            found[question] = _guarded(ask[question], project.settings)
     return [
         Repair(
             commit,
             git(project.clone, "log", "-1", "--format=%s", commit).decode().strip(),
             lines.get(commit, {}),
-            check_repair(project, commit, commits[-1]),
+            found,
         )
-        for commit in commits
+        for commit, found in zip(commits, answers, strict=True)
     ]
 
 
-def page(repairs: Sequence[Repair], name: str, start: str) -> str:
+def page(
+    repairs: Sequence[Repair], name: str, start: str, settings: Sequence[str] = ()
+) -> str:
     # Everything from the project is text: rule 9.
     templates = Environment(
         loader=FileSystemLoader(Path(__file__).parent), autoescape=True
     )
     return templates.get_template("page.html").render(
-        repairs=repairs, name=name, start=start
+        repairs=repairs, name=name, start=start, settings=settings
     )

@@ -18,7 +18,7 @@ from release_check.repairs import (
     Project,
     Repair,
     State,
-    check_repair,
+    check_repairs,
     commits_between,
     hold,
     page,
@@ -41,6 +41,13 @@ SETTINGS = "[pytest]\naddopts = -p no:hypothesispytest -p no:pytest_cov\n"
 MARK = "SKIP = __import__('pytest').mark.skip\n"
 
 TESTS = ("tests",)
+
+# An address, a word and a taken-over name, as a person may give them.
+GIVEN = (
+    "SHOP_DATABASE=postgresql+psycopg://steward@127.0.0.1:25610/shop",
+    "SHOP_STAGE=testing",
+    "SHOP_CACHE",
+)
 
 type Planted = Mapping[str, Mapping[str, Answer]]
 
@@ -202,6 +209,27 @@ def loads_from_the_folder(project: Path) -> str:
     return commit(project, "planted", {"code/thing.py": "N = 2\n", NEW: test})
 
 
+def keeps_newer_data(project: Path) -> tuple[str, str]:
+    """Two commits that repair nothing. What a newer version stores stays there, as in a
+    database that all runs share, and an older version cannot read it."""
+
+    def code(version: int) -> dict[str, str]:
+        text = (
+            "import pathlib\n"
+            f"STORE = pathlib.Path({str(project.parent / 'store')!r})\n\n"
+            "def opens():\n"
+            "    found = int(STORE.read_text()) if STORE.exists() else 0\n"
+            f"    STORE.write_text(str(max(found, {version})))\n"
+            f"    return found <= {version}\n"
+        )
+        return {"src/sample/store.py": text}
+
+    test = "from sample.store import opens\n\ndef test_opens():\n    assert opens()\n"
+    commit(project, "store", code(1))
+    first = commit(project, "first", {**code(2), NEW: test})
+    return first, commit(project, "second", {**code(3), "tests/test_b.py": test})
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -262,7 +290,8 @@ def planted(tmp_path_factory: pytest.TempPathFactory) -> Planted:
         work.mkdir()
         before = _everything(project)
         studied = Project(project, work, TESTS, python, 5 if name == "hangs" else 60)
-        found = check_repair(studied, number, "HEAD")
+        commits = commits_between(project, f"{number}^", "HEAD")
+        found = check_repairs(studied, commits, {})[0].answers
         # Rule 6, for each of them.
         assert _everything(project) == before
         return found
@@ -389,13 +418,111 @@ def test_5_a_fault_in_the_tool_is_never_a_yes(
     monkeypatch.setattr("release_check.repairs.run_tests", fail)
     (tmp_path / "work").mkdir()
     studied = Project(project, tmp_path / "work", TESTS, Path(sys.executable))
-    assert states(check_repair(studied, number, "HEAD")) == (State.UNKNOWN,) * 3
+    (found,) = check_repairs(studied, [number], {})
+    assert states(found.answers) == (State.UNKNOWN,) * 3
 
 
 def test_6_7_no_key_and_no_ignored_file_gets_out(planted: Planted) -> None:
     answers = planted["looks around"]
     assert "passed before as well" in answers[SHOWN].text
     assert answers[ALONE].state is State.YES
+
+
+def run(*command: str) -> int:
+    try:
+        return main(command)
+    except SystemExit as stop:
+        return int(stop.code or 0)
+
+
+def on(project: Path, page: Path, *more: str) -> tuple[str, ...]:
+    command = ("repairs", str(project), "HEAD^", "HEAD", "--page", str(page), *more)
+    return *command, "--tests", "tests", "--python", sys.executable
+
+
+def test_7_a_named_setting_goes_to_the_tests_and_only_its_name_is_shown(
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    commit(project, "settings", {"pytest.ini": SETTINGS})
+    # The name of the test and its message contain the address.
+    (project / "tests/test_given.py").write_text(
+        "import os, pytest\nfrom sample import double\n\n"
+        "@pytest.mark.parametrize('a', [os.environ.get('SHOP_DATABASE', '')])\n"
+        "def test_given(a):\n"
+        "    assert a.endswith(':25610/shop') and double(3) == 6\n"
+        "    assert os.environ['SHOP_STAGE'] == 'testing'\n"
+        "    assert os.environ['SHOP_CACHE'] == 'localhost:25611'\n"
+        "    assert 'SHOP_OTHER' not in os.environ\n"
+    )
+    repair(project)
+    monkeypatch.setenv("SHOP_CACHE", "localhost:25611")
+    monkeypatch.setenv("SHOP_OTHER", "localhost:25612")
+    target = tmp_path / "page.html"
+    given = [part for text in GIVEN for part in ("--setting", text)]
+    assert run(*on(project, target, *given)) == 0
+    output, text = capsys.readouterr().out, target.read_text()
+    assert "fails before it, passes with it: 2 tests" in output
+    assert "The tests were given: SHOP_DATABASE, SHOP_STAGE, SHOP_CACHE\n" in output
+    assert "The tests were given SHOP_DATABASE, SHOP_STAGE, SHOP_CACHE." in text
+    assert "test_given[&lt;SHOP_DATABASE&gt;] fails before it" in text
+    assert not any(value in output + text for value in ("25610", "25611", "testing"))
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        # These could turn a no into a yes: no `assert`, fewer tests, no check of rule 8.
+        "PYTHONOPTIMIZE=1",
+        "PYTEST_ADDOPTS=-x",
+        "RELEASE_CHECK_PROJECT=planted",
+        "PATH=planted",
+        "HOME=planted",
+        # Like a secret.
+        "SHOP_API_KEY=planted",
+        "github_token=planted",
+        "PGPASSWORD=planted",
+        "SHOP=planted-and-longer-than-a-word",
+        "SHOP=postgresql://steward:planted@127.0.0.1/shop",
+        # Not on this computer, or not clearly.
+        "SHOP=postgresql://planted.example.com/shop",
+        "SHOP=postgresql://127.0.0.1,planted/shop",
+        "SHOP=postgresql://127.0.0.1/shop?host=planted",
+        "SHOP=http://localhost@planted/",
+        "SHOP=http://localhost.planted/",
+        "SHOP=planted.example.com",
+        "PGHOST=planted",
+        "SHOP=host=planted",
+        # A file of the person, or the project's folder with other code.
+        "SHOP=/home/planted",
+        "SHOP=",
+        "SHOP_PLANTED",
+        "postgresql://planted",
+    ],
+)
+def test_7_an_unsafe_setting_is_refused_without_its_value(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], setting: str
+) -> None:
+    repair(project)
+    target = tmp_path / "page.html"
+    assert run(*on(project, target, "--setting", setting)) == 1
+    message = capsys.readouterr().err
+    assert message.startswith("release_check: --setting ")
+    assert "planted" not in message and not target.exists()
+
+
+def test_7_what_newer_code_leaves_behind_does_not_look_like_a_fault(
+    project: Path, tmp_path: Path
+) -> None:
+    commit(project, "settings", {"pytest.ini": SETTINGS})
+    commits = keeps_newer_data(project)
+    (tmp_path / "work").mkdir()
+    studied = Project(project, tmp_path / "work", TESTS, Path(sys.executable))
+    found = [item.answers[SHOWN] for item in check_repairs(studied, commits, {})]
+    assert [answer.state for answer in found] == [State.NO, State.NO]
+    assert all("passed before as well" in answer.text for answer in found)
 
 
 def test_8_the_copy_is_tested_and_not_the_folder(planted: Planted) -> None:

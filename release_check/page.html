@@ -46,7 +46,10 @@ textarea { display: block; width: 100%; padding: .7rem; margin-bottom: .7rem; }
 <p>Mark yes or no for each, then copy your answer at the end.
 "Yes" to the first two questions means: this fault is gone and the known tests hold. It does not
 mean that the repair is good.</p>
-{% for repair in repairs %}
+{% if settings %}<p><strong class="look">The tests were given {{ settings|join(", ") }}.</strong>
+All runs share what this leads to. An answer counts only if each test makes and removes its own
+data there.</p>
+{% endif %}{% for repair in repairs %}
 <section data-commit="{{ repair.commit[:7] }}">
   <h2>{{ loop.index }}. {{ repair.title }}</h2>
   <dl>

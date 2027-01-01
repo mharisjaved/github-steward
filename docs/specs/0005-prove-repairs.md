@@ -45,13 +45,27 @@ One commit is one repair and brings its own test.
    only what is in Git: no ignored file.
 7. The tests run with the project's own packages: those of `PROJECT/.venv/bin/python`, or of `--python`.
    They get the language, a `PATH` with that Python and the system, and empty temporary folders. They get
-   no other setting, so no key or token.
+   no other setting, so no key or token, except those that the person names: `--setting NAME=VALUE`, or
+   `--setting NAME` to take over the value of this name. They go to the tests only. The page and the
+   output list the names, not the values. Only what is plainly harmless is passed on: an address on this
+   computer without a password, or a word of at most 16 letters and digits. A name that reads like a
+   secret is refused, and one that could change what the runs show, such as `PYTEST_ADDOPTS`. It is a
+   refusal and not a warning, because a warning comes after the tests have the secret.
 8. The code that is tested is the copy. An installed link to the project's folder, as `uv sync` makes, is
    turned to the copy. If a test loads code from the folder all the same, the run does not count.
 9. Titles, test names and messages from the project are shown as text, never as HTML.
 
 `--tests PATH` is required and can be repeated: name the tests that touch nothing real, because others could
 reach a real service. No other test runs. `--seconds N` is the limit for one run, 120 by default.
+Tests that need a database get a throwaway one on this computer, a new one for each call:
+
+```bash
+--setting TEST_DATABASE_URL=postgresql://tester@127.0.0.1:5432/postgres
+```
+
+All runs share it, one after the other. The older code of a repair runs before the newer, and the third
+question comes last, so that what newer code leaves behind does not look like a fault of the older.
+
 `--lines FILE` adds three plain sentences for a repair:
 
 ```toml
@@ -77,6 +91,9 @@ other cases there were found by a review that tried to get a wrong `yes`.
 - `yes` says that this fault is gone and the known tests hold. It does not say that the repair is good.
 - The tests are code of the project and run with the rights of the user, and the network is open to them.
   Use this only on code you would run yourself. Such code could also write its own result.
+- Copies are fresh, but a database given with `--setting` is not. If a test leaves something there, a later
+  run can find it and pass or fail because of it. The page says so. An address on this computer can also
+  lead to another one, through a tunnel.
 - All commits run with the same installed packages. A repair that needs a new package cannot be shown
   before that package is installed.
 - Commands that the project installs, such as its own command line program, are not on the `PATH`, because
