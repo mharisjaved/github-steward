@@ -119,6 +119,8 @@ def pytest_collection(session: pytest.Session) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     # Without this, pytest-xdist gives the tests to other processes.
     config.option.dist = "no"
+    # Without this, a project can ask for everything but the tests themselves.
+    config.option.setuponly = config.option.setupplan = False
     # Not SIGINT: a program started in the background ignores it.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
 

@@ -458,6 +458,18 @@ def with_examples_in_the_code(project: Path) -> str:
     return commit(project, "planted", {**both, NEW: test})
 
 
+def never_runs_a_body(project: Path) -> str:
+    settings = SETTINGS.replace("addopts =", "addopts = --setup-only")
+    (project / "pytest.ini").write_text(settings)
+    return breaks_another(project)
+
+
+def plans_only(project: Path) -> str:
+    settings = SETTINGS.replace("addopts =", "addopts = --setup-plan")
+    (project / "pytest.ini").write_text(settings)
+    return breaks_another(project)
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -493,6 +505,8 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "skips a part": skips_a_part,
     "with unittest": with_unittest,
     "with examples in the code": with_examples_in_the_code,
+    "never runs a body": never_runs_a_body,
+    "plans only": plans_only,
     "same lines later": same_lines_later,
     "needed later": needed_later,
     "hangs": hangs,
@@ -618,7 +632,13 @@ def test_2_3_a_skipped_part_does_not_hide_a_failed_one(planted: Planted) -> None
 
 
 @pytest.mark.parametrize(
-    ("name", "end"), [("breaks another", "fails"), ("removes another", "does not run")]
+    ("name", "end"),
+    [
+        ("breaks another", "fails"),
+        ("removes another", "does not run"),
+        ("never runs a body", "fails"),
+        ("plans only", "fails"),
+    ],
 )
 def test_3_a_lost_test_is_named_beside_its_commit(
     planted: Planted, name: str, end: str
