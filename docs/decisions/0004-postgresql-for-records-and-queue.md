@@ -1,6 +1,7 @@
 # 4. PostgreSQL for the records and the queue
 
-Status: Accepted
+Status: Accepted for the records. The queue and its worker were taken out on 2027-01-01
+([decision 11](0011-only-what-a-command-starts.md)); the text below is as it was decided.
 
 ## Situation
 

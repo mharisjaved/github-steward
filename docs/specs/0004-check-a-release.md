@@ -138,6 +138,8 @@ the same fault.
 The set has 22 known faults in 8 versions (`release_check/known/faults.toml`). Each version is
 the state after a feature and before its fixes. On 2026-12-28 the project's own test of every
 fault failed before its fix and passed after it. `python -m release_check check --work FOLDER` repeats this.
+The tests of a version run with the packages that this version names, because some of the faults are in parts
+that were [taken out](../decisions/0011-only-what-a-command-starts.md) later.
 
 The score to beat is **11 of 22**: one plain prompt (`release_check/prompts/plain.md`), one run
 for each version, on 2026-12-28 and 29, with the model Claude Opus 5.6 at high effort.

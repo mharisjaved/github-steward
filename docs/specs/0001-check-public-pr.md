@@ -128,9 +128,6 @@ new commit or run arrives, because the facts then seem to go backwards.
 If one check changes its state while a list of more than 100 checks is being read, so that
 two pages contradict each other, the answer is `cannot tell` at once, without a second try.
 
-Outside this command, for the later full service: rules that name no check at all ignore a
-check that failed. The command avoids this by requiring everything that reported.
-
 ## Open questions
 
 None for this release.

@@ -1,4 +1,4 @@
-"""The command of GitHub Steward: one check, one line of JSON."""
+"""Small machine-readable operator interface for GitHub Steward."""
 
 from __future__ import annotations
 

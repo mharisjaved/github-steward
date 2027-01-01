@@ -1,4 +1,8 @@
-"""The bounded PostgreSQL metadata model through GS-I8 identity persistence."""
+"""All tables of the database.
+
+A check uses seven of them. The other twelve are left from parts that were taken out. They
+stay in this list, so that it still says what the database holds.
+"""
 
 from __future__ import annotations
 

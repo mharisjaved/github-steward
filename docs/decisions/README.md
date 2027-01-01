@@ -1,7 +1,7 @@
 # Decisions
 
 One page per decision that would be expensive to change. A decision is not edited later:
-a new one replaces it and both link to each other.
+a new one replaces it and both link to each other. A part that was taken out gets a note in its decision.
 
 Numbers 1 to 6 were made while the first eight steps were built, in 2026. They were
 written down here on 2026-12-26 from the design notes of that time and from the code. The
@@ -20,3 +20,4 @@ at the time.
 | [8](0008-llm-explains-never-decides.md) | The LLM explains and never decides |
 | [9](0009-run-on-githubs-computers.md) | Run on GitHub's computers, with the key of the run |
 | [10](0010-only-a-proven-fault-counts.md) | AI agents find faults, and only a proven one counts |
+| [11](0011-only-what-a-command-starts.md) | Only what a command starts stays |
