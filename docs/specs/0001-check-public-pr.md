@@ -13,8 +13,11 @@ it. Later specs come first.
 uv run github-steward check-public-pr --owner OWNER --repo REPOSITORY --pull NUMBER
 ```
 
-One line of JSON: the answer, the reasons with a plain meaning, the checks that counted,
-the commit that was judged, and whether it was saved.
+In a terminal, a few lines of text: the answer, the reasons with a plain meaning, up to four checks that
+did not pass, the commit that was judged, and what to do next where that is clear.
+
+In a pipe or a file, and with `--json` also in a terminal, one line of JSON: the same, with all the checks
+that counted, and whether the answer was saved.
 
 ## Rules
 
@@ -35,6 +38,10 @@ the commit that was judged, and whether it was saved.
    `cannot tell`. The same goes for a name with the character NUL, which cannot be saved.
 3. Doubt wins over a blocker: if any fact is doubtful, the answer is `cannot tell`, even
    when a check has failed. So a draft without any checks also gets `cannot tell`.
+   If the doubt is only about checks, workflows, statuses or reviews, it is still certain that the pull
+   request is closed or a draft. The text in a terminal and the report then say so beside the doubt. The
+   answer, its reasons and the JSON stay the same.
+   The same two texts call a closed pull request merged when it was. The JSON says closed.
 4. Blockers are: closed, draft, changes requested on the current commit, or a check or
    status that is missing, running or failed.
 5. Without named requirements, everything that reported on the current commit must have
@@ -94,7 +101,17 @@ the commit that was judged, and whether it was saved.
     so a wrong setting does not use up requests. If the check stops without an
     answer, by hand or by the signal SIGTERM, the report says so. From the moment an answer is
     saved, such a stop waits until the answer and the whole report are written. A second stop
-    does not wait.
+    ends the command at once, wherever it is, so the answer may be untold and the report cut off.
+11. Text from GitHub, such as the name of a check, cannot steer the terminal, and it cannot start a line
+    of its own. What a terminal cannot show becomes a replacement character, and a long name is cut.
+12. Some facts change no answer, but a person should hear them. If one is certain, the text in a terminal
+    and the report say it after "Worth knowing": all checks that counted were skipped or neutral; somebody
+    asked for changes on an older commit and has neither approved nor been dismissed since; GitHub reports
+    a merge conflict. GitHub often does not know that yet, and then nothing is said. Checks that were
+    skipped or neutral are counted apart from those that passed. The JSON has none of this.
+13. If a request limit is reached and the files and commits alone need more requests than an hour allows
+    without a token, the text and the report advise a token instead of a later time.
+14. A time for a new try is shown in the time of the computer and in UTC, rounded up to a minute.
 
 ## Not included
 
@@ -105,7 +122,7 @@ checks a repository requires. GitHub does not show that to anonymous readers.
 
 | Rules | Check |
 | --- | --- |
-| 1, 3 to 10 (7 also in `tests/contract/test_preparedness_properties.py`) | `tests/integration/postgres/test_check_public_pr.py`, `tests/unit/domain/test_preparedness.py` |
+| 1, 3 to 14 (7 also in `tests/contract/test_preparedness_properties.py`) | `tests/integration/postgres/test_check_public_pr.py`, `tests/unit/domain/test_preparedness.py` |
 | 2 | `tests/contract/test_preparedness_properties.py`, and "a change during reading" in the first file |
 | 5, 8 and 9, the faults of the first self-check | `tests/unit/test_first_self_check.py` |
 | Real data shapes | `tests/unit/adapters/test_public_evidence.py` |

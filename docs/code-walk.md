@@ -130,9 +130,10 @@ rule "doubt wins over a blocker".
 ### 8. Save and show: back up through the same files
 
 `persist_acquired` adds the assessment and `assess` calls `commit`. So facts, rules and answer are saved
-together, or not at all. `_main_check` then prints the JSON. With `--report FILE` it also writes the text
-that `markdown_report` in
-[`application/public_report.py`](../src/github_steward/application/public_report.py) makes.
+together, or not at all. `_main_check` then prints the answer: JSON for a program, and in a terminal the
+text that `terminal_text` in
+[`application/public_report.py`](../src/github_steward/application/public_report.py) makes. With
+`--report FILE` it also writes what `markdown_report` in the same file makes.
 
 **Read closely** `ANSWERS` in `public_assessment.py`. There `READY_FOR_HUMAN_REVIEW`, `NOT_READY` and
 `INDETERMINATE` become the words you see.

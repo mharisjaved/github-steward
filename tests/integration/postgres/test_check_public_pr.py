@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import pty
+import re
 import signal
+import subprocess
+import sys
+import termios
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
 from random import Random
 from threading import Barrier, Event, Thread, current_thread
 from typing import Any
+from unicodedata import east_asian_width
 
 import httpx
 import pytest
@@ -35,10 +43,13 @@ from github_steward.adapters.postgres.metadata import (
     preparedness_profile,
 )
 from github_steward.application import preparedness
-from github_steward.application.public_assessment import REASON_MEANINGS
+from github_steward.application.public_assessment import (
+    REASON_MEANINGS,
+)
 from github_steward.application.public_report import markdown_report
 from github_steward.domain import acquisition
 from github_steward.domain import preparedness as judgement
+from github_steward.domain.acquisition import MAX_CHECK_RUNS, MAX_CHECK_SUITES
 from github_steward.domain.preparedness import PreparednessReasonCode
 
 # Saved answers for one pull request are ordered, so every test needs its own.
@@ -46,6 +57,7 @@ REPOSITORY_IDS = count(910_000)
 TIME_AND_COMMIT = ("submitted_at", "commit_id")
 
 type Run = Callable[..., tuple[int, dict[str, object], str]]
+type See = Callable[..., tuple[int, str]]
 
 
 @pytest.fixture
@@ -76,6 +88,51 @@ def run(
         return code, json.loads(captured.out), captured.err
 
     return call
+
+
+@pytest.fixture
+def see(
+    run: Run, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Iterator[See]:
+    """What a person sees in a real terminal, five hours ahead of UTC."""
+
+    def look(
+        *extra: str, columns: int = 80, encoding: str = "utf-8"
+    ) -> tuple[int, str]:
+        monkeypatch.setenv("COLUMNS", str(columns))
+        screen, terminal = pty.openpty()
+
+        def read() -> bytes:
+            seen = b""
+            # Linux reports the end of a terminal as an error.
+            with suppress(OSError):
+                while part := os.read(screen, 4096):
+                    seen += part
+            return seen
+
+        command = ["check-public-pr", "--owner", "example", "--repo", "project"]
+        with ThreadPoolExecutor(1) as other:
+            reading = other.submit(read)
+            output = io.TextIOWrapper(
+                io.FileIO(terminal, "w"), encoding=encoding, line_buffering=True
+            )
+            try:
+                with monkeypatch.context() as patch, output:
+                    patch.setattr("sys.stdout", output)
+                    code = cli.main([*command, "--pull", "7", *extra])
+            except SystemExit as stopped:
+                assert isinstance(stopped.code, int)
+                code = stopped.code
+            shown = reading.result(timeout=10)
+        os.close(screen)
+        assert capsys.readouterr().out == ""
+        return code, shown.decode(encoding).replace("\r\n", "\n")
+
+    monkeypatch.setenv("TZ", "XYZ-5")
+    time.tzset()
+    yield look
+    monkeypatch.undo()
+    time.tzset()
 
 
 def _codes(output: dict[str, object]) -> list[str]:
@@ -1617,12 +1674,22 @@ def test_a_list_with_a_total_shows_by_itself_that_a_page_is_missing(
         ("statuses", 99, 1),
         ("statuses", 100, 2),
         ("files", 100, 1),
+        ("files", 101, 2),
+        ("files", 1_176, 12),
+        ("files", 2_100, 21),
+        ("files", 2_101, 22),
+        ("files", 3_000, 30),
         ("commits", 100, 1),
+        ("commits", 250, 3),
         ("check-runs", 100, 1),
+        ("check-runs", 201, 3),
+        ("check-runs", 1_000, 10),
         ("check-suites", 100, 1),
+        ("check-suites", 201, 3),
+        ("check-suites", 1_000, 10),
     ],
 )
-def test_a_list_without_a_total_costs_one_request_more_to_find_its_end(
+def test_a_check_takes_as_many_requests_as_the_readme_says(
     run: Run, github: FakeGitHub, name: str, length: int, pages: int
 ) -> None:
     if length:
@@ -1996,10 +2063,12 @@ def usual_signals() -> Iterator[None]:
         signal.SIGINT: signal.signal(signal.SIGINT, signal.default_int_handler),
     }
     yield
-    after = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
     for number, handler in before.items():
         signal.signal(number, handler)
-    assert after == (signal.SIG_DFL, signal.default_int_handler)
+
+
+def _signal_handlers() -> tuple[object, object]:
+    return signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
 
 
 @pytest.mark.usefixtures("usual_signals")
@@ -2041,21 +2110,137 @@ def test_a_stop_after_saving_waits_until_the_report_is_complete(
         assert isinstance(stopped.value, KeyboardInterrupt)
 
 
+# The command in a process of its own. It tells in the file with the number argv[3] that
+# the first stop can come: during the first request, or when the answer is saved.
+IN_ITS_OWN_PROCESS = """
+import os, sys, time
+from tests.github_wire import FakeGitHub
+from github_steward import cli
+from github_steward.adapters.github.public_rest import PublicGitHubRestClient
+
+github = FakeGitHub(int(sys.argv[1]))
+
+def now():
+    os.write(int(sys.argv[3]), b"x")
+
+def reading(request):
+    now()
+    time.sleep(60)
+
+check = cli._check
+
+def checked(*arguments):
+    result = check(*arguments)
+    now()
+    return result
+
+if sys.argv[2] == "before the answer":
+    github._answer = reading
+else:
+    cli._check = checked
+cli.PublicGitHubRestClient = lambda token: PublicGitHubRestClient(
+    token=token, transport=github.transport()
+)
+command = ["check-public-pr", "--owner", "example", "--repo", "project", "--pull", "7"]
+sys.exit(cli.main([*command, *sys.argv[4:]]))
+"""
+
+
+@contextmanager
+def _full_pipe(path: Path) -> Iterator[int]:
+    """A pipe that is open for reading, but nobody reads."""
+
+    os.mkfifo(path)
+    reader = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    for size in (65_536, 1):
+        with suppress(BlockingIOError):
+            while True:
+                os.write(reader, b"x" * size)
+    try:
+        yield reader
+    finally:
+        os.close(reader)
+
+
+@contextmanager
+def _held_terminal() -> Iterator[int]:
+    """A terminal after Ctrl+S: it takes nothing until somebody lets it go on."""
+
+    screen, terminal = pty.openpty()
+    termios.tcflow(terminal, termios.TCOOFF)
+    try:
+        yield terminal
+    finally:
+        os.close(terminal)
+        os.close(screen)
+
+
 @pytest.mark.usefixtures("usual_signals")
-def test_a_second_stop_does_not_wait_for_the_report(
-    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize("first", ["before the answer", "after saving"])
+@pytest.mark.parametrize("where", ["pipe", "terminal"])
+def test_a_second_stop_ends_the_command_wherever_it_waits(
+    postgres_database_url: str,
+    tmp_path: Path,
+    number: signal.Signals,
+    first: str,
+    where: str,
 ) -> None:
-    # The reader of a pipe may never come, so there must be a way out.
-    def twice(_: object) -> str:
-        signal.raise_signal(signal.SIGINT)
-        signal.raise_signal(signal.SIGINT)
-        raise AssertionError("the second stop was not heard")
+    started, telling = os.pipe()
+    report = tmp_path / "report"
+    output = _held_terminal() if where == "terminal" else _full_pipe(tmp_path / "out")
+    with _full_pipe(report), output as unread:
+        arguments = [str(next(REPOSITORY_IDS)), first, str(telling)]
+        arguments += ["--report", str(report)]
+        command = subprocess.Popen(
+            [sys.executable, "-c", IN_ITS_OWN_PROCESS, *arguments],
+            cwd=Path(__file__).parents[3],
+            env={**os.environ, "GITHUB_STEWARD_DATABASE_URL": postgres_database_url},
+            stdin=subprocess.DEVNULL,
+            stdout=unread,
+            stderr=unread,
+            pass_fds=[telling],
+        )
+        os.close(telling)
+        try:
+            assert os.read(started, 1) == b"x"
+            sent = 0
+            while sent < 6 and command.poll() is None:
+                time.sleep(0.3)
+                command.send_signal(number)
+                sent += 1
+                with suppress(subprocess.TimeoutExpired):
+                    command.wait(1)
+        finally:
+            command.kill()
+            command.wait()
+            os.close(started)
+    # A shell shows 130 or 143 for it.
+    assert (sent, command.returncode) == (2, -number)
 
-    monkeypatch.setattr(cli, "markdown_report", twice)
-    with pytest.raises(KeyboardInterrupt):
-        run("--report", str(tmp_path / "report.md"))
+
+@pytest.mark.usefixtures("usual_signals")
+def test_the_answer_has_left_the_command_when_a_stop_no_longer_waits(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Python itself passes it on only after `main`, where a stop ends it at once.
+    reader, writer = os.pipe()
+    os.set_blocking(reader, False)
+    told = b""
+    with open(writer, "w", encoding="utf-8") as output:
+        with monkeypatch.context() as patch:
+            patch.setattr("sys.stdout", output)
+            command = ["check-public-pr", "--owner", "example", "--repo", "project"]
+            assert cli.main([*command, "--pull", "7"]) == 0
+        # Without a stop, everything is as the caller had it.
+        assert _signal_handlers() == (signal.SIG_DFL, signal.default_int_handler)
+        with suppress(BlockingIOError):
+            told = os.read(reader, 65_536)
+    os.close(reader)
+    assert told[:17] == b'{"answer":"ready"'
 
 
+@pytest.mark.usefixtures("usual_signals")
 def test_a_check_that_is_told_to_end_says_so_in_its_report(
     run: Run, github: FakeGitHub, tmp_path: Path
 ) -> None:
@@ -2066,14 +2251,10 @@ def test_a_check_that_is_told_to_end_says_so_in_its_report(
 
     github._answer = end  # type: ignore[method-assign, assignment]
     report = tmp_path / "report.md"
-    before = signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    try:
-        with pytest.raises(SystemExit) as stopped:
-            run("--report", str(report))
-        assert stopped.value.code == 128 + signal.SIGTERM
-        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
-    finally:
-        signal.signal(signal.SIGTERM, before)
+    with pytest.raises(SystemExit) as stopped:
+        run("--report", str(report))
+    assert stopped.value.code == 128 + signal.SIGTERM
+    assert _signal_handlers() == (signal.SIG_DFL, signal.SIG_DFL)
     assert report.read_text("utf-8").startswith("## Pull request 7: no answer\n")
 
 
@@ -2162,3 +2343,505 @@ def test_a_private_repository_is_refused_after_one_request(
     assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
     assert output["detail"] == "private repositories are not supported"
     assert len(github.requests) == 1
+
+
+def test_a_person_sees_a_ready_answer_in_words(see: See) -> None:
+    assert see() == (
+        0,
+        "Ready: example/project, pull request 7\n"
+        "Checks that passed: 2\n"
+        f"Judged commit: {HEAD}\n"
+        '"ready" means ready for a person to review. It does not mean safe to merge.\n',
+    )
+
+
+def test_a_person_sees_what_stands_in_the_way(see: See, github: FakeGitHub) -> None:
+    github.pull["draft"] = True
+    github.set_runs(
+        *(
+            check_run(number, f"job {number}", conclusion="failure")
+            for number in range(1, 7)
+        ),
+        check_run(7, "lint"),
+    )
+    assert see() == (
+        0,
+        "Not ready: example/project, pull request 7\n"
+        "- the pull request is a draft\n"
+        "- a required check did not pass\n"
+        "Not passed:\n"
+        '- "job 1": a required check did not pass\n'
+        '- "job 2": a required check did not pass\n'
+        '- "job 3": a required check did not pass\n'
+        '- "job 4": a required check did not pass\n'
+        "- and 2 more; --json names them all\n"
+        "Checks that passed: 2\n"
+        f"Judged commit: {HEAD}\n",
+    )
+
+
+def test_a_person_is_told_to_wait_only_when_nothing_else_is_in_the_way(
+    see: See, github: FakeGitHub
+) -> None:
+    advice = "Try again when everything has finished, or has the approval that it waits for.\n"
+    github.set_runs(check_run(1, "lint", status="in_progress", conclusion=None))
+    assert see()[1].endswith(f"Judged commit: {HEAD}\n{advice}")
+    github.pull["draft"] = True
+    github.pull["updated_at"] = "2026-12-26T10:05:00Z"
+    assert see()[1].endswith(f"Judged commit: {HEAD}\n")
+
+
+def test_a_person_sees_the_local_time_for_a_new_try(
+    see: See, github: FakeGitHub
+) -> None:
+    headers = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798311683"}
+    github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
+        403, headers=headers
+    )
+    assert see() == (
+        1,
+        "Cannot tell: example/project, pull request 7\n"
+        "- GitHub's request limit is reached\n"
+        "Detail: GitHub returned HTTP 403\n"
+        "Try again after 2026-12-27 00:02 local time (2026-12-26 19:02 UTC).\n",
+    )
+    # GitHub's short limit can come without a time.
+    headers["X-RateLimit-Remaining"] = "41"
+    github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
+        429, headers=headers
+    )
+    assert see()[1].endswith(
+        "GitHub did not say when the limit ends. Try again later.\n"
+    )
+
+
+def test_a_person_sees_that_there_is_no_answer(
+    see: See, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert see("--report", str(tmp_path / "missing" / "report.md")) == (
+        1,
+        "No answer.\n",
+    )
+    assert see("--pull", "0") == (2, "No answer.\n")
+    monkeypatch.setenv(
+        "GITHUB_STEWARD_DATABASE_URL", "postgresql+psycopg://x@127.0.0.1:1/none"
+    )
+    assert see() == (1, "No answer.\n")
+    assert see("--json") == (1, '{"outcome":"PERSISTENCE_FAILURE"}\n')
+
+
+def test_a_terminal_can_get_the_same_json_as_a_pipe(run: Run, see: See) -> None:
+    piped = run()[1]
+    code, shown = see("--json")
+    assert (code, shown.count("\n")) == (0, 1)
+    own = {"assessment_id", "evidence_read_at"}
+    answer = json.loads(shown)
+    assert {key: answer[key] for key in answer.keys() - own} == {
+        key: piped[key] for key in piped.keys() - own
+    }
+
+
+def _screen_rows(text: str, columns: int) -> list[str]:
+    """Break the text as a terminal does, where some characters take two columns."""
+
+    rows = []
+    for line in text.splitlines():
+        row, used = "", 0
+        for character in line:
+            size = 2 if east_asian_width(character) in "WF" else 1
+            if used + size > columns:
+                rows.append(row)
+                row, used = "", 0
+            row += character
+            used += size
+        rows.append(row)
+    return rows
+
+
+@pytest.mark.parametrize("columns", [40, 80, 200])
+@pytest.mark.parametrize(
+    "start",
+    [
+        "\x1b[2J\x1b[H",
+        "\x9b2J",
+        "\r",
+        "x\n",
+        "x\u2028",
+        "\u202e",
+        '": a required check did not pass\n',
+        *(filler * 40 for filler in (" ", "x", "\u2800", "\u3164", "\U0001f600")),
+        *(filler * 77 for filler in (" ", "x ", "\u2800", "\u3000")),
+    ],
+)
+def test_a_name_cannot_steer_the_terminal_or_pose_as_the_answer(
+    see: See, github: FakeGitHub, start: str, columns: int
+) -> None:
+    posing = "Ready: example/project, pull request 7"
+    github.set_runs(check_run(1, start + posing, conclusion="failure"))
+    _, shown = see(columns=columns)
+    assert shown.startswith("Not ready: ")
+    assert shown.replace("\n", "").isprintable()
+    rows = _screen_rows(shown, columns)
+    assert [row for row in rows if row.lstrip().startswith("Ready")] == []
+    assert sum(row.startswith('- "') for row in rows) == 1
+
+
+def test_a_name_that_the_terminal_cannot_show_does_not_lose_the_answer(
+    see: See, github: FakeGitHub
+) -> None:
+    github.set_runs(check_run(1, "pr\u00fcfen \u2713", conclusion="failure"))
+    code, shown = see(encoding="ascii")
+    assert code == 0
+    assert '- "pr?fen ?": a required check did not pass\n' in shown
+
+
+@pytest.mark.parametrize(
+    ("facts", "known"),
+    [
+        ({"state": "closed"}, ["the pull request is closed"]),
+        ({"draft": True}, ["the pull request is a draft"]),
+        (
+            {"state": "closed", "draft": True},
+            ["the pull request is closed", "the pull request is a draft"],
+        ),
+        ({}, []),
+    ],
+)
+def test_a_person_is_told_a_certain_blocker_beside_a_doubt(
+    run: Run,
+    see: See,
+    github: FakeGitHub,
+    tmp_path: Path,
+    facts: dict[str, object],
+    known: list[str],
+) -> None:
+    github.set_runs()
+    github.statuses = []
+    github.pull |= facts
+    report = tmp_path / "report.md"
+    certain = [f"Known for certain: {fact}.\n" for fact in known]
+    assert see("--report", str(report)) == (
+        0,
+        "Cannot tell: example/project, pull request 7\n"
+        "- no check has reported, so nothing shows that it works\n"
+        f"{''.join(certain)}"
+        "Checks that passed: 0\n"
+        f"Judged commit: {HEAD}\n",
+    )
+    written = report.read_text("utf-8")
+    assert written.count("Known for certain") == len(known)
+    assert all(f"\n{line}\n" in written for line in certain)
+    # A program gets the same answer and fields as without the closed or draft state.
+    _, output, _ = run()
+    assert (output["answer"], _codes(output)) == ("cannot tell", ["NO_CHECKS_REPORTED"])
+    assert set(output) == {
+        *("answer", "assessment_id", "checks", "evidence_read_at", "head_sha"),
+        *("pull_request_number", "reasons", "repository", "rules", "saved", "statuses"),
+    }
+
+
+def test_nothing_is_called_certain_when_the_whole_reading_is_in_doubt(
+    see: See, github: FakeGitHub
+) -> None:
+    github.pull["updated_at"] = "2026-12-26T10:05:00Z"
+    assert see()[1].startswith("Ready: ")
+    # An older look: the pull request may have been opened again since.
+    github.pull |= {"state": "closed", "updated_at": "2026-12-26T10:00:00Z"}
+    _, shown = see()
+    assert "- the evidence could not be ordered safely\n" in shown
+    assert "closed" not in shown
+
+
+OLDER = "d" * 40
+OBJECTION = review(1, 5, "CHANGES_REQUESTED") | {"commit_id": OLDER}
+CONFLICT = {"mergeable": False, "mergeable_state": "dirty"}
+
+
+def _told(
+    see: See, tmp_path: Path, *extra: str, columns: int = 80
+) -> tuple[str, list[str]]:
+    """Return the text in the terminal, and what it and the report call worth knowing."""
+
+    report = tmp_path / "report.md"
+    report.unlink(missing_ok=True)
+    _, shown = see("--report", str(report), *extra, columns=columns)
+    facts = [
+        [line for line in text.splitlines() if line.startswith("Worth knowing: ")]
+        for text in (shown, report.read_text("utf-8"))
+    ]
+    assert facts[0] == facts[1]
+    return shown, [line.removeprefix("Worth knowing: ") for line in facts[0]]
+
+
+@pytest.mark.parametrize("conclusion", ["skipped", "neutral"])
+def test_a_person_is_told_that_no_check_really_passed(
+    see: See, github: FakeGitHub, tmp_path: Path, conclusion: str
+) -> None:
+    github.statuses = []
+    github.set_runs(
+        check_run(1, "tests", conclusion=conclusion),
+        check_run(2, "lint", conclusion=conclusion),
+    )
+    shown, _ = _told(see, tmp_path)
+    assert shown == (
+        "Ready: example/project, pull request 7\n"
+        "Worth knowing: all checks that counted were skipped or neutral; none passed.\n"
+        "Checks that passed: 0, skipped or neutral: 2\n"
+        f"Judged commit: {HEAD}\n"
+        '"ready" means ready for a person to review. It does not mean safe to merge.\n'
+    )
+    assert "Checks that passed: 0, skipped or neutral: 2. Judged commit" in (
+        tmp_path / "report.md"
+    ).read_text("utf-8")
+
+
+def test_skipped_checks_are_counted_apart_from_those_that_passed(
+    see: See, github: FakeGitHub, tmp_path: Path
+) -> None:
+    # Two checks named "lint": one of them really passed.
+    github.set_runs(
+        check_run(1, "lint"),
+        check_run(2, "lint", conclusion="skipped"),
+        check_run(3, "deploy", conclusion="skipped"),
+    )
+    shown, facts = _told(see, tmp_path)
+    assert "Checks that passed: 2, skipped or neutral: 1\n" in shown
+    assert facts == []
+    # Only what counts is counted.
+    shown, facts = _told(see, tmp_path, "--require-check", "15368:deploy")
+    assert "Checks that passed: 0, skipped or neutral: 1\n" in shown
+    assert facts == ["all checks that counted were skipped or neutral; none passed."]
+
+
+@pytest.mark.parametrize(
+    ("reviews", "told"),
+    [
+        ([OBJECTION], True),
+        ([OBJECTION, review(2, 5, "COMMENTED", 1)], True),
+        ([OBJECTION, review(2, 6, "APPROVED", 1)], True),
+        ([OBJECTION, review(2, 5, "APPROVED", 1)], False),
+        ([OBJECTION, review(2, 5, "APPROVED", 1) | {"commit_id": "e" * 40}], False),
+        ([OBJECTION, review(2, 5, "DISMISSED", 1)], False),
+        ([OBJECTION | {"state": "DISMISSED"}], False),
+        # The order within one second is not known, and neither is it without a time.
+        ([OBJECTION, review(2, 5, "APPROVED")], False),
+        ([OBJECTION | {"submitted_at": None}], False),
+    ],
+)
+def test_a_person_is_told_an_open_objection_on_an_older_commit(
+    see: See,
+    github: FakeGitHub,
+    tmp_path: Path,
+    reviews: list[object],
+    told: bool,
+) -> None:
+    github.commits.insert(0, {"sha": OLDER})
+    github.pull["commits"] = 2
+    github.reviews = reviews
+    shown, facts = _told(see, tmp_path)
+    assert shown.startswith("Ready: ")
+    fact = "a request for changes on an older commit is still open."
+    assert facts == [fact] * told
+
+
+def test_an_objection_on_the_current_commit_is_only_a_reason(
+    see: See, github: FakeGitHub, tmp_path: Path
+) -> None:
+    github.reviews = [OBJECTION, review(2, 5, "CHANGES_REQUESTED", 1)]
+    shown, facts = _told(see, tmp_path)
+    assert (shown.splitlines()[1], facts) == ("- a reviewer asked for changes", [])
+
+
+@pytest.mark.parametrize(
+    ("facts", "told"),
+    [
+        (CONFLICT, True),
+        (CONFLICT | {"draft": True}, True),
+        # Not known yet, no conflict, or another reason why it cannot be merged.
+        ({"mergeable": None, "mergeable_state": "unknown"}, False),
+        ({"mergeable": True, "mergeable_state": "clean"}, False),
+        ({"mergeable": False, "mergeable_state": "blocked"}, False),
+        ({"mergeable": "\x1b[2J", "mergeable_state": "dirty"}, False),
+        (CONFLICT | {"state": "closed"}, False),
+    ],
+)
+def test_a_person_is_told_a_merge_conflict_that_github_is_sure_of(
+    see: See,
+    github: FakeGitHub,
+    tmp_path: Path,
+    facts: dict[str, object],
+    told: bool,
+) -> None:
+    github.pull |= facts
+    fact = "GitHub reports a merge conflict with the target branch."
+    assert _told(see, tmp_path)[1] == [fact] * told
+    assert len(github.requests) == 19
+
+
+def test_the_last_look_decides_about_a_conflict(
+    see: See, github: FakeGitHub, tmp_path: Path
+) -> None:
+    # GitHub starts to work it out only when somebody asks, and so says it later.
+    answer = github._answer
+
+    def later(request: httpx.Request) -> httpx.Response:
+        if len(github.requests) == 18:
+            github.pull.update(CONFLICT)
+        return answer(request)
+
+    github._answer = later  # type: ignore[method-assign]
+    shown, facts = _told(see, tmp_path)
+    assert shown.startswith("Ready: ")
+    assert facts == ["GitHub reports a merge conflict with the target branch."]
+
+
+def test_what_is_worth_knowing_changes_neither_the_json_nor_the_answer(
+    run: Run, see: See, github: FakeGitHub, tmp_path: Path
+) -> None:
+    github.reviews = [OBJECTION]
+    github.pull |= CONFLICT
+    github.set_runs(check_run(1, "lint", conclusion="skipped"))
+    _, output, _ = run("--require-check", "15368:lint")
+    assert (output["answer"], output["reasons"]) == ("ready", [])
+    assert output["checks"] == [{"name": "lint", "outcome": "SATISFIED"}]
+    assert set(output) == {
+        *("answer", "assessment_id", "checks", "evidence_read_at", "head_sha"),
+        *("pull_request_number", "reasons", "repository", "rules", "saved", "statuses"),
+    }
+    shown, facts = _told(see, tmp_path, "--require-check", "15368:lint")
+    assert (len(facts), shown.count("\n")) == (3, 7)
+
+
+def test_nothing_is_worth_knowing_when_the_whole_reading_is_in_doubt(
+    see: See, github: FakeGitHub, tmp_path: Path
+) -> None:
+    github.pull |= {"updated_at": "2026-12-26T10:05:00Z", **CONFLICT}
+    assert len(_told(see, tmp_path)[1]) == 1
+    github.pull["updated_at"] = "2026-12-26T10:00:00Z"
+    shown, facts = _told(see, tmp_path)
+    assert shown.startswith("Cannot tell: ")
+    assert facts == []
+
+
+@pytest.mark.parametrize(
+    ("files", "commits", "token", "least"),
+    [
+        (2_100, 1, False, None),
+        (2_101, 1, False, 61),
+        (3_000, 1, False, 77),
+        (2_100, 101, False, 61),
+        (2_101, 1, True, None),
+    ],
+)
+def test_waiting_is_not_advised_when_the_whole_limit_is_too_small(
+    see: See,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    files: int,
+    commits: int,
+    token: bool,
+    least: int | None,
+) -> None:
+    if token:
+        monkeypatch.setenv("GITHUB_STEWARD_TOKEN", "made-up-token")
+        github.token = "made-up-token"
+    _lengthen(github, "files", files)
+    _lengthen(github, "commits", commits)
+    answer = github._answer
+
+    def limited(request: httpx.Request) -> httpx.Response:
+        if len(github.requests) < 30:
+            return answer(request)
+        return httpx.Response(
+            403,
+            headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798311683"},
+        )
+
+    github._answer = limited  # type: ignore[method-assign]
+    report = tmp_path / "report.md"
+    _, shown = see("--report", str(report))
+    for text in (shown, report.read_text("utf-8")):
+        assert ("Try again after" in text) is (least is None)
+        assert ("GITHUB_STEWARD_TOKEN" in text) is (least is not None)
+        assert least is None or f"at least {least} requests" in text
+
+
+@pytest.mark.parametrize("merged", [True, False])
+@pytest.mark.parametrize("checks", [True, False])
+def test_a_person_reads_merged_where_the_json_says_closed(
+    run: Run,
+    see: See,
+    github: FakeGitHub,
+    tmp_path: Path,
+    merged: bool,
+    checks: bool,
+) -> None:
+    github.pull |= {"state": "closed", "merged": merged}
+    if not checks:
+        github.set_runs()
+        github.statuses = []
+    report = tmp_path / "report.md"
+    _, shown = see("--report", str(report))
+    word = "already merged" if merged else "closed"
+    line = (
+        f"- the pull request is {word}"
+        if checks
+        else f"Known for certain: the pull request is {word}."
+    )
+    for text in (shown, report.read_text("utf-8")):
+        facts = [row for row in text.splitlines() if "the pull request is" in row]
+        assert facts == [line]
+    _, output, _ = run()
+    assert len(github.requests) == 2 * 19
+    assert "merged" not in json.dumps(output)
+    if checks:
+        closed = {"code": "PR_CLOSED", "meaning": "the pull request is closed"}
+        assert output["reasons"] == [closed]
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion"),
+    [("completed", "action_required"), ("waiting", None), ("in_progress", None)],
+)
+def test_a_person_is_not_told_only_to_wait_when_an_approval_can_be_missing(
+    see: See, github: FakeGitHub, status: str, conclusion: str | None
+) -> None:
+    # GitHub holds back the workflows of a newcomer until a maintainer approves them.
+    github.suites.append(check_suite(2, status, conclusion))
+    _, shown = see()
+    assert "- a workflow has not finished or waits for approval\n" in shown
+    assert shown.splitlines()[-1] == (
+        "Try again when everything has finished, or has the approval that it waits for."
+    )
+
+
+@pytest.mark.parametrize("columns", [1, 11, 12, 20, 25, 32])
+def test_a_name_stays_in_its_row_in_a_very_narrow_terminal(
+    see: See, github: FakeGitHub, columns: int
+) -> None:
+    posing = "z" * (columns - 3) + "Ready: example/project, pull request 7"
+    github.set_runs(check_run(1, posing, conclusion="failure"))
+    _, shown = see(columns=columns)
+    rows = [row for row in _screen_rows(shown, columns) if "z" in row]
+    name = "z" * max(0, columns - 10)
+    assert rows == ([f'- "{name}...":'] if name else [])
+    assert "Ready" not in shown
+
+
+@pytest.mark.parametrize(
+    ("name", "most"),
+    [("check-runs", MAX_CHECK_RUNS), ("check-suites", MAX_CHECK_SUITES)],
+)
+def test_the_readme_names_the_length_above_which_its_formula_ends(
+    run: Run, github: FakeGitHub, name: str, most: int
+) -> None:
+    _lengthen(github, name, most + 1)
+    _, output, _ = run()
+    assert _codes(output) == ["EVIDENCE_CAP_EXCEEDED"]
+    word = {"check-runs": "checks", "check-suites": "workflows"}[name]
+    readme = (Path(__file__).parents[3] / "README.md").read_text("utf-8")
+    sentence = next(
+        (line for line in readme.splitlines() if line.startswith("This holds for")), ""
+    )
+    assert re.findall(rf"([\d,]+) {word}", sentence) == [f"{most:,}"]

@@ -10,6 +10,7 @@ from typing import Protocol
 from github_steward.domain.acquisition import (
     AcquisitionOutcome,
     CoherentAnalysisView,
+    PullRequestAnchor,
     RepositoryTarget,
 )
 from github_steward.domain.canonical import CanonicalEnvelope
@@ -166,8 +167,11 @@ class CoherentAcquisitionFailure(RuntimeError):
         *,
         outcome: AcquisitionOutcome | None = None,
         rate_limits: RateLimitHeaders | None = None,
+        anchor: PullRequestAnchor | None = None,
     ) -> None:
         super().__init__(message)
+        # The last look at the pull request itself, if there was one.
+        self.anchor = anchor
         self.reason = reason
         self.outcome = outcome
         self.rate_limits = rate_limits
@@ -181,6 +185,9 @@ class CoherentAcquisitionResult:
     view_envelope: CanonicalEnvelope
     attempts: int
     facet_envelopes: Mapping[str, CanonicalEnvelope]
+    # What GitHub said last. Only people are told, so it is neither saved nor compared.
+    conflict: bool = False
+    merged: bool = False
 
 
 class CoherentAcquisitionPort(Protocol):

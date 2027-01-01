@@ -12,6 +12,9 @@ for its author. The answer comes with its reasons and is always one of three:
 | `not ready` | Something specific stands in the way. Each reason is listed. |
 | `cannot tell` | The facts could not be read reliably, or no check has reported. It never guesses. |
 
+A line "Worth knowing" names what changes no answer but may matter to you: checks that were all skipped or neutral, a
+request for changes on an older commit that is still open, or a merge conflict.
+
 Two ways to use it, both for public repositories:
 
 - **[One command](#try-it)** on your computer, for one pull request.
@@ -45,8 +48,19 @@ uv run github-steward check-public-pr --owner OWNER --repo REPOSITORY --pull NUM
 
 Run `uv run alembic upgrade head` again after every update of Steward.
 
-The answer is one line of JSON with the reasons, the checks that were counted and
-the exact commit that was judged. It is also saved in the database. The command
+In a terminal you get a few lines of text:
+
+```text
+Not ready: OWNER/REPOSITORY, pull request 7
+- a required check did not pass
+Not passed:
+- "lint": a required check did not pass
+Checks that passed: 14
+Judged commit: 1a2b3c4d...
+```
+
+A program gets one line of JSON instead, with every check that was counted: whenever the output goes to a
+pipe or a file, and in a terminal with `--json`. The answer is also saved in the database. The command
 exits with 0 when it reached an answer and saved it, with 2 for wrong arguments, and
 with 1 for any other failure. When the signal SIGTERM stops it, the code is 143.
 
@@ -117,9 +131,9 @@ pictures, a [walk through the code](docs/code-walk.md) along one check, the
 ## Limits
 
 - Public repositories only. The command uses no login, and GitHub allows 60
-  such requests an hour. One check takes at least 19, so about three an hour. Long lists
-  take more. If the
+  such requests an hour. An ordinary check takes 19, so about three an hour. If the
   setting `GITHUB_STEWARD_TOKEN` holds a GitHub token, that token's higher limit counts.
+  [What a large pull request takes](#what-a-large-pull-request-takes) is below.
 - It cannot know about a required check that never reported, because GitHub does not
   show a repository's required checks to anonymous readers. Name it with
   `--require-check`.
@@ -136,6 +150,25 @@ pictures, a [walk through the code](docs/code-walk.md) along one check, the
   a limit per visitor in front of them before they do.
 
 It is not a finished product and has not been used in production.
+
+### What a large pull request takes
+
+GitHub gives a list in pages of 100, and Steward reads every list twice. So:
+
+**requests = 19 + 2 for each further page** of files, commits, reviews, checks, workflows or statuses.
+For reviews and for statuses, add 1 if there are some and their number is an exact multiple of 100.
+This holds for up to 1,000 checks and 1,000 workflows. With more, the answer is `cannot tell`.
+
+| Pull request, all other lists within one page | Requests |
+| --- | --- |
+| up to 100 files | 19 |
+| 101 to 200 files | 21 |
+| 1,176 files (12 pages) | 41 |
+| 2,001 to 2,100 files (21 pages) | 59 |
+| 2,101 to 3,000 files | 61 to 77: only with a token |
+| more than 3,000 files, or more than 250 commits | 1, and the answer is `cannot tell` |
+
+If something changes while Steward reads, it starts again once. That can take up to twice as many.
 
 ## Where it is going
 
