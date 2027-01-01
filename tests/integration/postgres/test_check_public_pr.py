@@ -2216,3 +2216,218 @@ def test_nothing_is_called_certain_when_the_whole_reading_is_in_doubt(
     _, shown = see()
     assert "- the evidence could not be ordered safely\n" in shown
     assert "closed" not in shown
+
+
+OLDER = "d" * 40
+OBJECTION = review(1, 5, "CHANGES_REQUESTED") | {"commit_id": OLDER}
+CONFLICT = {"mergeable": False, "mergeable_state": "dirty"}
+
+
+def _told(
+    see: See, tmp_path: Path, *extra: str, columns: int = 80
+) -> tuple[str, list[str]]:
+    """Return the text in the terminal, and what it and the report call worth knowing."""
+
+    report = tmp_path / "report.md"
+    report.unlink(missing_ok=True)
+    _, shown = see("--report", str(report), *extra, columns=columns)
+    facts = [
+        [line for line in text.splitlines() if line.startswith("Worth knowing: ")]
+        for text in (shown, report.read_text("utf-8"))
+    ]
+    assert facts[0] == facts[1]
+    return shown, [line.removeprefix("Worth knowing: ") for line in facts[0]]
+
+
+@pytest.mark.parametrize("conclusion", ["skipped", "neutral"])
+def test_a_person_is_told_that_no_check_really_passed(
+    see: See, github: FakeGitHub, tmp_path: Path, conclusion: str
+) -> None:
+    github.statuses = []
+    github.set_runs(
+        check_run(1, "tests", conclusion=conclusion),
+        check_run(2, "lint", conclusion=conclusion),
+    )
+    shown, _ = _told(see, tmp_path)
+    assert shown == (
+        "Ready: example/project, pull request 7\n"
+        "Worth knowing: all checks that counted were skipped or neutral; none passed.\n"
+        "Checks that passed: 0, skipped or neutral: 2\n"
+        f"Judged commit: {HEAD}\n"
+        '"ready" means ready for a person to review. It does not mean safe to merge.\n'
+    )
+    assert "Checks that passed: 0, skipped or neutral: 2. Judged commit" in (
+        tmp_path / "report.md"
+    ).read_text("utf-8")
+
+
+def test_skipped_checks_are_counted_apart_from_those_that_passed(
+    see: See, github: FakeGitHub, tmp_path: Path
+) -> None:
+    # Two checks named "lint": one of them really passed.
+    github.set_runs(
+        check_run(1, "lint"),
+        check_run(2, "lint", conclusion="skipped"),
+        check_run(3, "deploy", conclusion="skipped"),
+    )
+    shown, facts = _told(see, tmp_path)
+    assert "Checks that passed: 2, skipped or neutral: 1\n" in shown
+    assert facts == []
+    # Only what counts is counted.
+    shown, facts = _told(see, tmp_path, "--require-check", "15368:deploy")
+    assert "Checks that passed: 0, skipped or neutral: 1\n" in shown
+    assert facts == ["all checks that counted were skipped or neutral; none passed."]
+
+
+@pytest.mark.parametrize(
+    ("reviews", "told"),
+    [
+        ([OBJECTION], True),
+        ([OBJECTION, review(2, 5, "COMMENTED", 1)], True),
+        ([OBJECTION, review(2, 6, "APPROVED", 1)], True),
+        ([OBJECTION, review(2, 5, "APPROVED", 1)], False),
+        ([OBJECTION, review(2, 5, "APPROVED", 1) | {"commit_id": "e" * 40}], False),
+        ([OBJECTION, review(2, 5, "DISMISSED", 1)], False),
+        ([OBJECTION | {"state": "DISMISSED"}], False),
+        # The order within one second is not known, and neither is it without a time.
+        ([OBJECTION, review(2, 5, "APPROVED")], False),
+        ([OBJECTION | {"submitted_at": None}], False),
+    ],
+)
+def test_a_person_is_told_an_open_objection_on_an_older_commit(
+    see: See,
+    github: FakeGitHub,
+    tmp_path: Path,
+    reviews: list[object],
+    told: bool,
+) -> None:
+    github.commits.insert(0, {"sha": OLDER})
+    github.pull["commits"] = 2
+    github.reviews = reviews
+    shown, facts = _told(see, tmp_path)
+    assert shown.startswith("Ready: ")
+    fact = "a request for changes on an older commit is still open."
+    assert facts == [fact] * told
+
+
+def test_an_objection_on_the_current_commit_is_only_a_reason(
+    see: See, github: FakeGitHub, tmp_path: Path
+) -> None:
+    github.reviews = [OBJECTION, review(2, 5, "CHANGES_REQUESTED", 1)]
+    shown, facts = _told(see, tmp_path)
+    assert (shown.splitlines()[1], facts) == ("- a reviewer asked for changes", [])
+
+
+@pytest.mark.parametrize(
+    ("facts", "told"),
+    [
+        (CONFLICT, True),
+        (CONFLICT | {"draft": True}, True),
+        # Not known yet, no conflict, or another reason why it cannot be merged.
+        ({"mergeable": None, "mergeable_state": "unknown"}, False),
+        ({"mergeable": True, "mergeable_state": "clean"}, False),
+        ({"mergeable": False, "mergeable_state": "blocked"}, False),
+        ({"mergeable": "\x1b[2J", "mergeable_state": "dirty"}, False),
+        (CONFLICT | {"state": "closed"}, False),
+    ],
+)
+def test_a_person_is_told_a_merge_conflict_that_github_is_sure_of(
+    see: See,
+    github: FakeGitHub,
+    tmp_path: Path,
+    facts: dict[str, object],
+    told: bool,
+) -> None:
+    github.pull |= facts
+    fact = "GitHub reports a merge conflict with the target branch."
+    assert _told(see, tmp_path)[1] == [fact] * told
+    assert len(github.requests) == 19
+
+
+def test_the_last_look_decides_about_a_conflict(
+    see: See, github: FakeGitHub, tmp_path: Path
+) -> None:
+    # GitHub starts to work it out only when somebody asks, and so says it later.
+    answer = github._answer
+
+    def later(request: httpx.Request) -> httpx.Response:
+        if len(github.requests) == 18:
+            github.pull.update(CONFLICT)
+        return answer(request)
+
+    github._answer = later  # type: ignore[method-assign]
+    shown, facts = _told(see, tmp_path)
+    assert shown.startswith("Ready: ")
+    assert facts == ["GitHub reports a merge conflict with the target branch."]
+
+
+def test_what_is_worth_knowing_changes_neither_the_json_nor_the_answer(
+    run: Run, see: See, github: FakeGitHub, tmp_path: Path
+) -> None:
+    github.reviews = [OBJECTION]
+    github.pull |= CONFLICT
+    github.set_runs(check_run(1, "lint", conclusion="skipped"))
+    _, output, _ = run("--require-check", "15368:lint")
+    assert (output["answer"], output["reasons"]) == ("ready", [])
+    assert output["checks"] == [{"name": "lint", "outcome": "SATISFIED"}]
+    assert set(output) == {
+        *("answer", "assessment_id", "checks", "evidence_read_at", "head_sha"),
+        *("pull_request_number", "reasons", "repository", "rules", "saved", "statuses"),
+    }
+    shown, facts = _told(see, tmp_path, "--require-check", "15368:lint")
+    assert (len(facts), shown.count("\n")) == (3, 7)
+
+
+def test_nothing_is_worth_knowing_when_the_whole_reading_is_in_doubt(
+    see: See, github: FakeGitHub, tmp_path: Path
+) -> None:
+    github.pull |= {"updated_at": "2026-12-26T10:05:00Z", **CONFLICT}
+    assert len(_told(see, tmp_path)[1]) == 1
+    github.pull["updated_at"] = "2026-12-26T10:00:00Z"
+    shown, facts = _told(see, tmp_path)
+    assert shown.startswith("Cannot tell: ")
+    assert facts == []
+
+
+@pytest.mark.parametrize(
+    ("files", "commits", "token", "least"),
+    [
+        (2_100, 1, False, None),
+        (2_101, 1, False, 61),
+        (3_000, 1, False, 77),
+        (2_100, 101, False, 61),
+        (2_101, 1, True, None),
+    ],
+)
+def test_waiting_is_not_advised_when_the_whole_limit_is_too_small(
+    see: See,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    files: int,
+    commits: int,
+    token: bool,
+    least: int | None,
+) -> None:
+    if token:
+        monkeypatch.setenv("GITHUB_STEWARD_TOKEN", "made-up-token")
+        github.token = "made-up-token"
+    _lengthen(github, "files", files)
+    _lengthen(github, "commits", commits)
+    answer = github._answer
+
+    def limited(request: httpx.Request) -> httpx.Response:
+        if len(github.requests) < 30:
+            return answer(request)
+        return httpx.Response(
+            403,
+            headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798311683"},
+        )
+
+    github._answer = limited  # type: ignore[method-assign]
+    report = tmp_path / "report.md"
+    _, shown = see("--report", str(report))
+    for text in (shown, report.read_text("utf-8")):
+        assert ("Try again after" in text) is (least is None)
+        assert ("GITHUB_STEWARD_TOKEN" in text) is (least is not None)
+        assert least is None or f"at least {least} requests" in text

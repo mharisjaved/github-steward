@@ -232,6 +232,7 @@ def _check(
                 envelope_factory=envelope_payload,
                 clock=clock,
                 before_commit=hold,
+                signed_in=token is not None,
             ).assess(target, required_checks=checks, required_statuses=statuses)
     finally:
         engine.dispose()

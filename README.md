@@ -12,6 +12,9 @@ for its author. The answer comes with its reasons and is always one of three:
 | `not ready` | Something specific stands in the way. Each reason is listed. |
 | `cannot tell` | The facts could not be read reliably, or no check has reported. It never guesses. |
 
+A line "Worth knowing" names what changes no answer but may matter to you: checks that were all skipped or neutral, a
+request for changes on an older commit that is still open, or a merge conflict.
+
 Two ways to use it, both for public repositories:
 
 - **[One command](#try-it)** on your computer, for one pull request.

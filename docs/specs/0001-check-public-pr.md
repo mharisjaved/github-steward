@@ -93,7 +93,14 @@ that counted, and whether the answer was saved.
     does not wait.
 11. Text from GitHub, such as the name of a check, cannot steer the terminal, and it cannot start a line
     of its own. What a terminal cannot show becomes a replacement character, and a long name is cut.
-12. A time for a new try is shown in the time of the computer and in UTC, rounded up to a minute.
+12. Some facts change no answer, but a person should hear them. If one is certain, the text in a terminal
+    and the report say it after "Worth knowing": all checks that counted were skipped or neutral; somebody
+    asked for changes on an older commit and has neither approved nor been dismissed since; GitHub reports
+    a merge conflict. GitHub often does not know that yet, and then nothing is said. Checks that were
+    skipped or neutral are counted apart from those that passed. The JSON has none of this.
+13. If a request limit is reached and the files and commits alone need more requests than an hour allows
+    without a token, the text and the report advise a token instead of a later time.
+14. A time for a new try is shown in the time of the computer and in UTC, rounded up to a minute.
 
 ## Not included
 
@@ -104,7 +111,7 @@ checks a repository requires. GitHub does not show that to anonymous readers.
 
 | Rules | Check |
 | --- | --- |
-| 1, 3 to 12 (7 also in `tests/contract/test_preparedness_properties.py`) | `tests/integration/postgres/test_check_public_pr.py`, `tests/unit/domain/test_preparedness.py` |
+| 1, 3 to 14 (7 also in `tests/contract/test_preparedness_properties.py`) | `tests/integration/postgres/test_check_public_pr.py`, `tests/unit/domain/test_preparedness.py` |
 | 2 | `tests/contract/test_preparedness_properties.py`, and "a change during reading" in the first file |
 | 5, 8 and 9, the faults of the first self-check | `tests/unit/test_first_self_check.py` |
 | Real data shapes | `tests/unit/adapters/test_public_evidence.py` |

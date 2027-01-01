@@ -163,9 +163,10 @@ class CoherentRecordedAcquisitionService:
     def acquire(self, target: RepositoryTarget) -> CoherentAcquisitionResult:
         """Retry only whole incoherent attempts and seal once after equality."""
 
+        anchors: list[PullRequestAnchor] = []
         for attempt_number in range(1, COHERENT_ATTEMPTS + 1):
             try:
-                attempted = self._attempt(target, attempt_number)
+                attempted = self._attempt(target, attempt_number, anchors)
             except _ChangedDuringReading:
                 if attempt_number == COHERENT_ATTEMPTS:
                     raise
@@ -181,6 +182,7 @@ class CoherentRecordedAcquisitionService:
                     str(exc),
                     outcome=exc.outcome,
                     rate_limits=exc.rate_limits,
+                    anchor=anchors[-1] if anchors else None,
                 ) from exc
             except RequestedReviewerAmbiguityError as exc:
                 raise CoherentAcquisitionFailure(
@@ -208,11 +210,13 @@ class CoherentRecordedAcquisitionService:
         self,
         target: RepositoryTarget,
         attempt_number: int,
+        anchors: list[PullRequestAnchor],
     ) -> CoherentAcquisitionResult | None:
         raw_inventory: dict[str, tuple[str, ...]] = {}
 
         response_a = self._read_anchor(target, "anchor_a", raw_inventory)
         anchor_a = _anchor(response_a.value, target)
+        anchors.append(anchor_a)
         anchor_a_envelope = self._envelope_factory(anchor_a.as_mapping())
 
         pass_one = self._read_pass(target, anchor_a, "pass_1")
@@ -289,6 +293,7 @@ class CoherentRecordedAcquisitionService:
             view_envelope=self._envelope_factory(view.as_mapping()),
             attempts=attempt_number,
             facet_envelopes=pass_one.envelopes,
+            conflict=_conflict(response_c.value),
         )
 
     def _read_anchor(
@@ -577,6 +582,13 @@ def _anchor(value: object, target: RepositoryTarget) -> PullRequestAnchor:
         changed_files=_nonnegative(body.get("changed_files"), "changed_files"),
         commit_count=_nonnegative(body.get("commits"), "commits"),
     )
+
+
+def _conflict(value: object) -> bool:
+    """Whether GitHub is sure of a conflict. Often it does not know yet."""
+
+    body = _object(value, "pull request")
+    return body.get("mergeable") is False and body.get("mergeable_state") == "dirty"
 
 
 def _only_commit_fields(value: Mapping[str, object]) -> Mapping[str, object]:

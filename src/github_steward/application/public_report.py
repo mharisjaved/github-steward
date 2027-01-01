@@ -42,9 +42,11 @@ def markdown_report(result: PublicAssessmentResult) -> str:
     reasons = cast(Sequence[Mapping[str, str]], facts["reasons"])
     lines = [f"## Pull request {result.target.pull_number}: {result.answer}", ""]
     lines += [f"- {reason['meaning']}" for reason in reasons]
-    for known in _certain(result):
+    for known in _beside_the_answer(result):
         lines += ["", known]
-    if result.retry_at is not None:
+    if result.too_many_requests is not None:
+        lines += ["", _token_advice(result.too_many_requests)]
+    elif result.retry_at is not None:
         lines += ["", f"Try again after {_minute(result.retry_at):%Y-%m-%d %H:%M} UTC."]
     if result.assessment is not None:
         open_items, passed = _outcomes(facts)
@@ -57,7 +59,7 @@ def markdown_report(result: PublicAssessmentResult) -> str:
             lines += [f"- and {len(open_items) - MAX_NAMES} more"]
         lines += [
             "",
-            f"Checks that passed: {passed}. Judged commit: `{facts['head_sha']}`",
+            f"{_passed(result, passed)}. Judged commit: `{facts['head_sha']}`",
         ]
     lines += ["", _READY_MEANS, "", ""]
     return "\n".join(lines)
@@ -78,7 +80,7 @@ def terminal_text(result: PublicAssessmentResult, *, width: int = 80) -> str:
         f"pull request {result.target.pull_number}"
     ]
     lines += [f"- {reason['meaning']}" for reason in reasons]
-    lines += _certain(result)
+    lines += _beside_the_answer(result)
     if result.failure_detail is not None:
         lines += [f"Detail: {_visible(result.failure_detail, MAX_DETAIL_WIDTH)}"]
     if result.assessment is not None:
@@ -94,7 +96,7 @@ def terminal_text(result: PublicAssessmentResult, *, width: int = 80) -> str:
             hidden = len(open_items) - MAX_TERMINAL_NAMES
             lines += [f"- and {hidden} more; --json names them all"]
         lines += [
-            f"Checks that passed: {passed}",
+            _passed(result, passed),
             f"Judged commit: {facts['head_sha']}",
         ]
     lines += _next_step(result, {_R(reason["code"]) for reason in reasons})
@@ -107,8 +109,25 @@ def terminal_text(result: PublicAssessmentResult, *, width: int = 80) -> str:
     )
 
 
-def _certain(result: PublicAssessmentResult) -> list[str]:
-    return [f"Known for certain: {REASON_MEANINGS[code]}." for code in result.certain]
+def _beside_the_answer(result: PublicAssessmentResult) -> list[str]:
+    return [
+        *(f"Known for certain: {REASON_MEANINGS[code]}." for code in result.certain),
+        *(f"Worth knowing: {fact}." for fact in result.worth_knowing),
+    ]
+
+
+def _passed(result: PublicAssessmentResult, passed: int) -> str:
+    """Tell a skipped or neutral check apart from one that really passed."""
+
+    shown = f"Checks that passed: {passed - result.skipped}"
+    return f"{shown}, skipped or neutral: {result.skipped}" if result.skipped else shown
+
+
+def _token_advice(requests: int) -> str:
+    return (
+        f"Waiting does not help: this takes at least {requests} requests, more than "
+        "GitHub allows in an hour without a token. Put one in GITHUB_STEWARD_TOKEN."
+    )
 
 
 def _next_step(
@@ -116,6 +135,8 @@ def _next_step(
 ) -> list[str]:
     """Say what to do only where the answer itself makes that clear."""
 
+    if result.too_many_requests is not None:
+        return [_token_advice(result.too_many_requests)]
     if result.retry_at is not None:
         minute = _minute(result.retry_at)
         return [
