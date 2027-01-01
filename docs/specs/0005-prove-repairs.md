@@ -48,6 +48,8 @@ One commit is one repair and brings its own test.
 6. The project stays byte for byte as it is. The work happens in a temporary clone, and the copies hold
    only what is in Git: no ignored file.
 7. The tests run with the project's own packages: those of `PROJECT/.venv/bin/python`, or of `--python`.
+   The code of these packages is copied to a temporary
+   folder, because some packages look for a file with keys, such as `.env`, in all folders above their own.
    They get the language, a `PATH` with that Python and the system, and empty temporary folders. They get
    no other setting, so no key or token, except those that the person names: `--setting NAME=VALUE`, or
    `--setting NAME` to take over the value of this name. They go to the tests only. The page and the

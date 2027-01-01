@@ -148,7 +148,29 @@ class Project:
         packages = [p for p in found if p.name in ("site-packages", "dist-packages")]
         inside = [p for p in found if p.is_relative_to(self.folder)]
         code = [p.relative_to(self.folder) for p in inside if p not in packages]
-        return code, packages
+        return code, [self._moved(p, number) for number, p in enumerate(packages)]
+
+    def _moved(self, packages: Path, number: int) -> Path:
+        """Installed code in a place of its own.
+
+        Some of it looks for a file with keys in all folders above its own.
+        """
+
+        def move(source: str, target: str) -> None:
+            # Only code knows its folder. The rest can be large.
+            if source.endswith(".py"):
+                shutil.copy2(source, target)
+            else:
+                Path(target).symlink_to(source)
+
+        target = self.work / f"packages-{number}" / packages.name
+        try:
+            shutil.copytree(
+                packages, target, copy_function=move, ignore_dangling_symlinks=True
+            )
+        except OSError as error:
+            raise RunFailed(f"the packages in {packages} cannot be copied") from error
+        return target
 
     def _run(self, tree: str, over: str, laid: Set[str], gone: Set[str]) -> Results:
         # The same path each time, because the name of a test can contain it.

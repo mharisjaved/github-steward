@@ -310,6 +310,23 @@ def installed_as_a_copy(project: Path) -> str:
     return commit(project, "planted", {"lib/thing/number.py": "N = 2\n"})
 
 
+def finds_keys_from_a_package(project: Path) -> str:
+    """An installed package looks for a file with keys in the folders above its own."""
+
+    (project / ".git/info/exclude").write_text(".venv\n.env\n")
+    (project / ".env").write_text("made-up")
+    command = [sys.executable, "-m", "venv", "--without-pip", str(project / ".venv")]
+    subprocess.run(command, check=True)
+    (packages,) = (project / ".venv/lib").glob("python*/site-packages")
+    (packages / "own.pth").write_text(f"{Path(pytest.__file__).parents[1]}\n")
+    (packages / "client.py").write_text(
+        "import pathlib\nABOVE = pathlib.Path(__file__).resolve().parents\n"
+        "KEYS = [str(p) for p in ABOVE if (p / '.env').exists()]\n"
+    )
+    test = "import client\n\ndef test_a():\n    assert client.KEYS == []\n"
+    return commit(project, "planted", {NEW: test})
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -338,6 +355,7 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "leaves tests out": leaves_tests_out,
     "weakens one with another name": weakens_one_with_another_name,
     "weakens from outside": weakens_from_outside,
+    "finds keys from a package": finds_keys_from_a_package,
     "same lines later": same_lines_later,
     "needed later": needed_later,
     "hangs": hangs,
@@ -581,6 +599,10 @@ def test_6_7_no_key_and_no_ignored_file_gets_out(planted: Planted) -> None:
     answers = planted["looks around"]
     assert "passed before as well" in answers[SHOWN].text
     assert answers[ALONE].state is State.YES
+
+
+def test_7_an_installed_package_finds_no_file_with_keys(planted: Planted) -> None:
+    assert "passed before as well" in planted["finds keys from a package"][SHOWN].text
 
 
 def run(*command: str) -> int:
