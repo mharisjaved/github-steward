@@ -123,6 +123,57 @@ def test_pointer_can_be_loaded_for_exact_comparison(
         unit.commit()
 
 
+def test_an_older_reading_never_replaces_a_newer_one(postgres_engine: Engine) -> None:
+    def pointer(number: int, version: int) -> ObservationPointer:
+        return ObservationPointer(
+            entity_kind="github_pull_request",
+            entity_id="1:18",
+            observation_version_id=ObservationVersionId(
+                f"00000000-0000-0000-0000-00000000016{number}"
+            ),
+            ordering_key={"reading": str(number)},
+            pointer_version=version,
+            updated_at=NOW,
+        )
+
+    def newest() -> ObservationPointer | None:
+        with factory(postgres_engine)() as unit:
+            return unit.pointers.get(
+                entity_kind="github_pull_request", entity_id="1:18"
+            )
+
+    first, second, late = pointer(1, 0), pointer(2, 1), pointer(3, 1)
+    with factory(postgres_engine)() as unit:
+        for number, item in enumerate((first, second, late), 1):
+            unit.observations.append(
+                CanonicalObservationRecord(
+                    version_id=item.observation_version_id,
+                    entity_kind=item.entity_kind,
+                    entity_id=item.entity_id,
+                    schema_id="github-steward/coherent-analysis-view/v1",
+                    schema_version=1,
+                    observed_at=NOW,
+                    payload={"reading": str(number)},
+                    digest=Digest(str(number) * 64),
+                )
+            )
+        assert unit.pointers.create_if_absent(first) is PointerCreateOutcome.CREATED
+        unit.commit()
+    with factory(postgres_engine)() as unit:
+        again = replace(late, pointer_version=0)
+        assert unit.pointers.create_if_absent(again) is PointerCreateOutcome.CONFLICT
+        unit.commit()
+    assert newest() == first
+
+    with factory(postgres_engine)() as unit:
+        assert unit.pointers.compare_and_swap(expected_version=0, replacement=second)
+        unit.commit()
+    with factory(postgres_engine)() as unit:
+        assert not unit.pointers.compare_and_swap(expected_version=0, replacement=late)
+        unit.commit()
+    assert newest() == second
+
+
 def test_profile_and_assessment_are_immutable_and_explicitly_linked(
     postgres_engine: Engine,
 ) -> None:

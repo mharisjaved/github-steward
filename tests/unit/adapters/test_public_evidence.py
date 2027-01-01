@@ -133,6 +133,13 @@ def test_a_status_for_another_commit_is_refused() -> None:
         status_items([status], head_sha="c" * 40)
 
 
+@pytest.mark.parametrize("name", ["sha", "head_sha"])
+def test_a_status_that_names_its_commit_keeps_that_name(name: str) -> None:
+    # A later step compares it. Here it is not replaced by the commit that was asked for.
+    status = {**commit_status(1, "docs", "success"), name: "b" * 40}
+    assert status_items([status], head_sha="c" * 40) == [status]
+
+
 def test_wrong_letter_case_names_the_exact_repository() -> None:
     target = RepositoryTarget("Example", "Project", NUMBER)
     github = FakeGitHub()
