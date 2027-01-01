@@ -185,8 +185,9 @@ class CoherentAcquisitionResult:
     view_envelope: CanonicalEnvelope
     attempts: int
     facet_envelopes: Mapping[str, CanonicalEnvelope]
-    # What GitHub said last. It is neither saved nor compared: GitHub works it out later.
+    # What GitHub said last. Only people are told, so it is neither saved nor compared.
     conflict: bool = False
+    merged: bool = False
 
 
 class CoherentAcquisitionPort(Protocol):

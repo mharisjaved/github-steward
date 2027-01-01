@@ -2552,3 +2552,36 @@ def test_waiting_is_not_advised_when_the_whole_limit_is_too_small(
         assert ("Try again after" in text) is (least is None)
         assert ("GITHUB_STEWARD_TOKEN" in text) is (least is not None)
         assert least is None or f"at least {least} requests" in text
+
+
+@pytest.mark.parametrize("merged", [True, False])
+@pytest.mark.parametrize("checks", [True, False])
+def test_a_person_reads_merged_where_the_json_says_closed(
+    run: Run,
+    see: See,
+    github: FakeGitHub,
+    tmp_path: Path,
+    merged: bool,
+    checks: bool,
+) -> None:
+    github.pull |= {"state": "closed", "merged": merged}
+    if not checks:
+        github.set_runs()
+        github.statuses = []
+    report = tmp_path / "report.md"
+    _, shown = see("--report", str(report))
+    word = "already merged" if merged else "closed"
+    line = (
+        f"- the pull request is {word}"
+        if checks
+        else f"Known for certain: the pull request is {word}."
+    )
+    for text in (shown, report.read_text("utf-8")):
+        facts = [row for row in text.splitlines() if "the pull request is" in row]
+        assert facts == [line]
+    _, output, _ = run()
+    assert len(github.requests) == 2 * 19
+    assert "merged" not in json.dumps(output)
+    if checks:
+        closed = {"code": "PR_CLOSED", "meaning": "the pull request is closed"}
+        assert output["reasons"] == [closed]

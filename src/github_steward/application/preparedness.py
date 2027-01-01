@@ -294,6 +294,7 @@ class CoherentRecordedAcquisitionService:
             attempts=attempt_number,
             facet_envelopes=pass_one.envelopes,
             conflict=_conflict(response_c.value),
+            merged=_object(response_c.value, "pull request").get("merged") is True,
         )
 
     def _read_anchor(

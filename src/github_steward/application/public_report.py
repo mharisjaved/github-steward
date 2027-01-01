@@ -41,7 +41,7 @@ def markdown_report(result: PublicAssessmentResult) -> str:
     facts = result.as_mapping()
     reasons = cast(Sequence[Mapping[str, str]], facts["reasons"])
     lines = [f"## Pull request {result.target.pull_number}: {result.answer}", ""]
-    lines += [f"- {reason['meaning']}" for reason in reasons]
+    lines += [f"- {_meaning(result, _R(reason['code']))}" for reason in reasons]
     for known in _beside_the_answer(result):
         lines += ["", known]
     if result.too_many_requests is not None:
@@ -79,7 +79,7 @@ def terminal_text(result: PublicAssessmentResult, *, width: int = 80) -> str:
         f"{result.answer.capitalize()}: {facts['repository']}, "
         f"pull request {result.target.pull_number}"
     ]
-    lines += [f"- {reason['meaning']}" for reason in reasons]
+    lines += [f"- {_meaning(result, _R(reason['code']))}" for reason in reasons]
     lines += _beside_the_answer(result)
     if result.failure_detail is not None:
         lines += [f"Detail: {_visible(result.failure_detail, MAX_DETAIL_WIDTH)}"]
@@ -109,9 +109,17 @@ def terminal_text(result: PublicAssessmentResult, *, width: int = 80) -> str:
     )
 
 
+def _meaning(result: PublicAssessmentResult, code: PreparednessReasonCode) -> str:
+    """A merged pull request is closed too, but whoever merged it expects that word."""
+
+    if code is _R.PR_CLOSED and result.merged:
+        return "the pull request is already merged"
+    return REASON_MEANINGS[code]
+
+
 def _beside_the_answer(result: PublicAssessmentResult) -> list[str]:
     return [
-        *(f"Known for certain: {REASON_MEANINGS[code]}." for code in result.certain),
+        *(f"Known for certain: {_meaning(result, code)}." for code in result.certain),
         *(f"Worth knowing: {fact}." for fact in result.worth_knowing),
     ]
 

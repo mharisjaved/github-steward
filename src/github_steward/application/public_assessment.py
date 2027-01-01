@@ -122,7 +122,7 @@ class PublicAssessmentResult:
 
     `certain` names blockers that are known although the answer is `cannot tell`. Only the
     texts for people show it: it is no reason for the answer, so the JSON leaves it out.
-    The same goes for the three fields after it. `skipped` counts the checks that only
+    The same goes for the four fields after it. `skipped` counts the checks that only
     count as passed, and `too_many_requests` is set when no wait can ever be enough.
     """
 
@@ -137,6 +137,7 @@ class PublicAssessmentResult:
     worth_knowing: tuple[str, ...] = ()
     skipped: int = 0
     too_many_requests: int | None = None
+    merged: bool = False
 
     @property
     def answer(self) -> str:
@@ -276,6 +277,7 @@ class PublicPullRequestAssessmentService:
             certain=_certain_blockers(outcome.assessment, anchor),
             worth_knowing=_worth_knowing(outcome.assessment, acquired),
             skipped=_only_skipped(outcome.assessment, view),
+            merged=acquired.merged,
         )
 
     def _save_rules(

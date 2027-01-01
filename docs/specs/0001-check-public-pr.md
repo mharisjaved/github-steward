@@ -41,6 +41,7 @@ that counted, and whether the answer was saved.
    If the doubt is only about checks, workflows, statuses or reviews, it is still certain that the pull
    request is closed or a draft. The text in a terminal and the report then say so beside the doubt. The
    answer, its reasons and the JSON stay the same.
+   The same two texts call a closed pull request merged when it was. The JSON says closed.
 4. Blockers are: closed, draft, changes requested on the current commit, or a check or
    status that is missing, running or failed.
 5. Without named requirements, everything that reported on the current commit must have
