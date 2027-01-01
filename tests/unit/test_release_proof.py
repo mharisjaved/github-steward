@@ -1,5 +1,6 @@
 """Rules 5, 6 and 8 of docs/specs/0004-check-a-release.md, without any agent."""
 
+import os
 import subprocess
 import sys
 import time
@@ -252,3 +253,47 @@ def test_every_run_of_an_old_version_uses_its_own_python(
     folder = tmp_path / "handed-out"
     hand_out(project, version, folder)
     assert (folder / "python/python").is_file()
+
+
+def test_uv_gets_what_keeps_the_version_apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy, programs, seen = tmp_path / "copy", tmp_path / "bin", tmp_path / "seen"
+    copy.mkdir()
+    programs.mkdir()
+    (copy / "uv.lock").touch()
+    uv = programs / "uv"
+    uv.write_text(
+        f'#!/bin/sh\necho "$@" > "{seen}"\n'
+        f'echo "$UV_PROJECT_ENVIRONMENT $UV_PYTHON [$VIRTUAL_ENV]" >> "{seen}"\n'
+    )
+    uv.chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs))
+    monkeypatch.setenv("VIRTUAL_ENV", "/the/one/of/this/program")
+    own_python(copy, tmp_path / "python")
+    arguments, settings = seen.read_text().splitlines()
+    assert arguments == "sync --frozen --no-install-project --quiet"
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert settings == f"{tmp_path / 'python'} {version} []"
+
+
+def test_a_hand_out_that_failed_can_be_started_again(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / "uv.lock").write_text("broken")
+    git(project, "add", ".")
+    git(project, "commit", "-qm", "with a lock file")
+    version = KnownVersion("sample", "HEAD", "HEAD", ())
+    uv = tmp_path / "bin/uv"
+    uv.parent.mkdir()
+    uv.write_text("#!/no/such/program\n")
+    uv.chmod(0o755)
+    with monkeypatch.context() as broken:
+        broken.setenv("PATH", f"{uv.parent}:{os.environ['PATH']}")
+        with pytest.raises(RunFailed, match="could not be started"):
+            hand_out(project, version, tmp_path / "out")
+    monkeypatch.setattr(
+        "release_check.known.own_python", lambda copy, folder: sys.executable
+    )
+    hand_out(project, version, tmp_path / "out")
+    assert (tmp_path / "out/TASK.md").is_file()

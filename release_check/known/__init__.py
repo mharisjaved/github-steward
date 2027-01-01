@@ -10,6 +10,7 @@ from pathlib import Path
 
 from release_check.copies import (
     DATABASE_SETTING,
+    RunFailed,
     change_between,
     changed_files,
     fresh_copy,
@@ -99,6 +100,13 @@ def hand_out(repository: Path, version: KnownVersion, folder: Path) -> Sequence[
     """Prepare a folder for the agent, with nothing in it that tells the known faults."""
 
     code = fresh_copy(repository, version.before, folder / "code")
+    try:
+        own_python(code, folder / "python")
+    except RunFailed:
+        # So that the same command works once the reason is gone.
+        shutil.rmtree(code)
+        shutil.rmtree(folder / "python", ignore_errors=True)
+        raise
     # Old work records. They name places on the computer of the owner.
     shutil.rmtree(code / ".afef", ignore_errors=True)
     change = change_between(repository, version.start, version.before)
@@ -111,5 +119,4 @@ def hand_out(repository: Path, version: KnownVersion, folder: Path) -> Sequence[
     setting = f"{DATABASE_SETTING}={shlex.quote(database)} " if database else ""
     script.write_text(RUN_TESTS.replace("{setting}", setting))
     script.chmod(0o755)
-    own_python(code, folder / "python")
     return changed_files(repository, version.start, version.before)

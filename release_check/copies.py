@@ -81,18 +81,21 @@ def own_python(copy: Path, folder: Path) -> str:
     uv = shutil.which("uv")
     if uv is None:
         raise RunFailed("the program uv was not found")
-    # Nothing in it leads back to this repository.
-    done = subprocess.run(
-        [uv, "sync", "--frozen", "--no-install-project", "--quiet"],
-        cwd=copy,
-        env={
-            **{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
-            "UV_PROJECT_ENVIRONMENT": str(folder.resolve()),
-            "UV_PYTHON": f"{sys.version_info.major}.{sys.version_info.minor}",
-        },
-        capture_output=True,
-        check=False,
-    )
+    try:
+        # Nothing in it leads back to this repository.
+        done = subprocess.run(
+            [uv, "sync", "--frozen", "--no-install-project", "--quiet"],
+            cwd=copy,
+            env={
+                **{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
+                "UV_PROJECT_ENVIRONMENT": str(folder.resolve()),
+                "UV_PYTHON": f"{sys.version_info.major}.{sys.version_info.minor}",
+            },
+            capture_output=True,
+            check=False,
+        )
+    except OSError as error:
+        raise RunFailed(f"the program uv could not be started: {error}") from error
     if done.returncode:
         raise RunFailed(f"uv sync: {done.stderr.decode(errors='replace').strip()}")
     return str(folder.resolve() / "bin" / "python")
