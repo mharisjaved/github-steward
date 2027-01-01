@@ -709,8 +709,9 @@ def test_7_a_named_setting_goes_to_the_tests_and_only_its_name_is_shown(
     # The name of the test and its message contain the address.
     (project / "tests/test_given.py").write_text(
         "import os, pytest\nfrom sample import double\n\n"
+        "@pytest.mark.parametrize('b', [os.environ.get('SHOP_STAGE')])\n"
         "@pytest.mark.parametrize('a', [os.environ.get('SHOP_DATABASE', '')])\n"
-        "def test_given(a):\n"
+        "def test_given(a, b):\n"
         "    assert a.endswith(':25610/shop') and double(3) == 6\n"
         "    assert os.environ['SHOP_STAGE'] == 'testing'\n"
         "    assert os.environ['SHOP_CACHE'] == 'localhost:25611'\n"
@@ -726,7 +727,9 @@ def test_7_a_named_setting_goes_to_the_tests_and_only_its_name_is_shown(
     assert "fails before it, passes with it: 2 tests" in output
     assert "The tests were given: SHOP_DATABASE, SHOP_STAGE, SHOP_CACHE\n" in output
     assert "The tests were given SHOP_DATABASE, SHOP_STAGE, SHOP_CACHE." in text
-    assert "test_given[&lt;SHOP_DATABASE&gt;] fails before it" in text
+    assert (
+        "test_given[&lt;SHOP_DATABASE&gt;-&lt;SHOP_STAGE&gt;] fails before it" in text
+    )
     assert not any(value in output + text for value in ("25610", "25611", "testing"))
 
 
@@ -743,6 +746,8 @@ def test_7_a_named_setting_goes_to_the_tests_and_only_its_name_is_shown(
         "SHOP_API_KEY=planted",
         "github_token=planted",
         "PGPASSWORD=planted",
+        "DB_PW=planted",
+        "DB_CREDS=planted",
         "SHOP=planted-and-longer-than-a-word",
         "SHOP=postgresql://steward:planted@127.0.0.1/shop",
         # Not on this computer, or not clearly.

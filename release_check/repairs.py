@@ -33,7 +33,7 @@ WORDS = {
 STEERING = re.compile(
     r"(PATH|HOME|TMPDIR)$|PYTHON|PYTEST|RELEASE_CHECK|LD_|DYLD_", re.IGNORECASE
 )
-SECRET = re.compile(r"KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH", re.IGNORECASE)
+SECRET = re.compile(r"KEY|TOKEN|SECRET|PASS|PW|CRED|AUTH", re.IGNORECASE)
 PLACE = re.compile(r"HOST|ADDR|SERVER|URL", re.IGNORECASE)
 # One user name, no password, one place, no options: an option can name another place.
 ADDRESS = re.compile(
@@ -379,9 +379,10 @@ def _guarded(question: Callable[[], Answer], settings: Mapping[str, str]) -> Ans
         answer = Answer(State.UNKNOWN, str(error) or type(error).__name__)
 
     def hidden(text: str) -> str:
-        # The name of a test or a message can contain an address.
-        for name, value in settings.items():
-            text = text.replace(value, f"<{name}>") if "://" in value else text
+        # The name of a test or a message can contain a value, and that one another.
+        for name, value in sorted(settings.items(), key=lambda s: -len(s[1])):
+            # A shorter one, such as `test` or `1`, is part of too many other words.
+            text = text.replace(value, f"<{name}>") if len(value) > 4 else text
         return text
 
     return replace(
