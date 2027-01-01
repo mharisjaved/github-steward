@@ -23,7 +23,11 @@ SENDERS = {
         "requests",
     ),
     *("smtplib", "socket", "ssl", "subprocess", "urllib3"),
+    # These can load or start any of them.
+    *("ctypes", "importlib", "multiprocessing", "pty", "runpy"),
 }
+STARTS = ("exec", "fork", "popen", "posix_spawn", "spawn", "system")
+LOADS = {"__import__", "eval", "exec"}
 SECRETS = {
     *("access_token", "app_jwt", "authorization", "authorization_header"),
     *("bearer_token", "client_secret", "csrf_token", "github_token"),
@@ -34,9 +38,12 @@ SECRETS = {
 
 def _writes(source: str) -> Iterator[str]:
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Constant) and str(node.value).lower() in WRITES:
-            yield f"line {node.lineno}: {node.value!r}"
-        if isinstance(node, ast.Attribute) and node.attr in WRITES:
+        if isinstance(node, ast.Constant):
+            value = node.value
+            text = value.decode("latin-1") if isinstance(value, bytes) else str(value)
+            if text.lower() in WRITES:
+                yield f"line {node.lineno}: {value!r}"
+        if isinstance(node, ast.Attribute) and node.attr.lower() in WRITES:
             yield f"line {node.lineno}: .{node.attr}"
 
 
@@ -47,10 +54,16 @@ def _senders(source: str) -> set[str]:
             names.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             names.update(f"{node.module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.value.id == "os":
+                names.add(f"os.{node.attr}")
+        elif isinstance(node, ast.Name) and node.id in LOADS:
+            names.add(node.id)
     return {
         name
         for name in names
-        if name.split(".")[0] in SENDERS or name.startswith("urllib.request")
+        if name.split(".")[0] in SENDERS | LOADS
+        or name.startswith(("urllib.request", *(f"os.{start}" for start in STARTS)))
     }
 
 
@@ -78,6 +91,8 @@ def test_only_the_reader_of_github_can_send_a_request() -> None:
         "client.request('POST', url)",
         "client.build_request(method='patch', url=url)",
         "send = client.delete",
+        "client.request(b'POST', url)",
+        "client.request(HTTPMethod.POST, url)",
     ],
 )
 def test_control_a_request_that_writes_is_seen(line: str) -> None:
@@ -90,11 +105,15 @@ def test_control_a_request_that_writes_is_seen(line: str) -> None:
         "import httpx",
         "from urllib.request import urlopen",
         "from urllib import request",
+        "os.system('curl')",
+        "from os import execvp",
+        "import importlib",
+        "__import__('httpx')",
     ],
 )
 def test_control_a_sender_is_seen(line: str) -> None:
     assert _senders(line)
-    assert not _senders("from urllib.parse import urlsplit")
+    assert not _senders("from urllib.parse import urlsplit\nos.environ.get('A')")
 
 
 def test_no_table_has_a_column_for_a_secret() -> None:
