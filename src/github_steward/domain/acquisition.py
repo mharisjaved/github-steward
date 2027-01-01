@@ -1071,12 +1071,13 @@ def compare_source_order(
     anchor_relation = _compare_anchor(current.anchor, candidate.anchor)
     relations = [
         anchor_relation,
-        _FacetOrder.EQUAL
-        if current.files_digest == candidate.files_digest
-        else _FacetOrder.INCOMPARABLE,
-        _FacetOrder.EQUAL
-        if current.commits_digest == candidate.commits_digest
-        else _FacetOrder.INCOMPARABLE,
+        # Another base branch changes both lists, although the newest commit stays.
+        _newer_with_the_pull_request(
+            current.files_digest == candidate.files_digest, anchor_relation
+        ),
+        _newer_with_the_pull_request(
+            current.commits_digest == candidate.commits_digest, anchor_relation
+        ),
         _compare_statuses(current.commit_statuses, candidate.commit_statuses),
         _compare_checks(current.check_runs, candidate.check_runs),
         _compare_reviews(current.reviews, candidate.reviews),
@@ -1469,7 +1470,17 @@ def _compare_requested_reviewers(
         tuple(item.user_id for item in candidate.users),
         tuple(item.team_id for item in candidate.teams),
     )
-    if current_identity == candidate_identity:
+    return _newer_with_the_pull_request(
+        current_identity == candidate_identity, anchor_relation
+    )
+
+
+def _newer_with_the_pull_request(
+    same: bool, anchor_relation: _FacetOrder
+) -> _FacetOrder:
+    """These facts have no time of their own, only that of the pull request."""
+
+    if same:
         return _FacetOrder.EQUAL
     if anchor_relation is _FacetOrder.ADVANCE:
         return _FacetOrder.ADVANCE

@@ -794,6 +794,52 @@ def test_a_shorter_status_name_that_an_older_version_saved_blocks_no_later_check
     assert "EVIDENCE_COHERENCE_UNCERTAIN" in _codes(run()[1])
 
 
+def _change_the_base(github: FakeGitHub, changed: str, updated_at: str) -> None:
+    """Another base branch: the newest commit stays, the lists can become others."""
+
+    base: Any = github.pull["base"]
+    github.pull["base"] = base | {"ref": "release", "sha": "e" * 40}
+    github.pull["updated_at"] = updated_at
+    if changed == "files":
+        github.set_files(2)
+    else:
+        github.commits = [{"sha": "d" * 40}, *github.commits]
+        github.pull["commits"] = len(github.commits)
+
+
+@pytest.mark.parametrize("changed", ["files", "commits"])
+def test_another_base_branch_does_not_block_later_checks(
+    run: Run, github: FakeGitHub, changed: str
+) -> None:
+    assert run()[1]["answer"] == "ready"
+    before = github.pull, github.files, github.commits
+    github.pull = dict(github.pull)
+    _change_the_base(github, changed, "2026-12-26T12:00:00Z")
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    after = github.pull, github.files, github.commits
+    # An older look that arrives late must not take the place of the newer one.
+    github.pull, github.files, github.commits = before
+    assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
+    github.pull, github.files, github.commits = after
+    assert run()[1]["answer"] == "ready"
+    github.reviews = [review(1, 5, "CHANGES_REQUESTED")]
+    assert _codes(run()[1]) == ["CURRENT_HEAD_CHANGES_REQUESTED"]
+
+
+@pytest.mark.parametrize("changed", ["files", "commits"])
+def test_another_base_without_a_newer_time_cannot_be_told(
+    run: Run, github: FakeGitHub, changed: str
+) -> None:
+    assert run()[1]["answer"] == "ready"
+    _change_the_base(github, changed, "2026-12-26T10:00:00Z")
+    for _ in range(2):
+        assert _codes(run()[1]) == ["EVIDENCE_COHERENCE_UNCERTAIN"]
+    # The next change of the pull request shows the order.
+    github.pull["updated_at"] = "2026-12-26T10:00:01Z"
+    assert run()[1]["answer"] == "ready"
+
+
 def test_a_change_during_reading_cannot_be_told(run: Run, github: FakeGitHub) -> None:
     answer = github._answer
 

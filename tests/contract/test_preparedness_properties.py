@@ -703,6 +703,69 @@ def test_same_head_unordered_file_or_commit_change_is_incomparable() -> None:
     )
 
 
+_LOOKS = st.builds(
+    lambda seconds, base, files, commits, asked, status, rank, suites: _view(
+        anchor=_anchor(updated_at=NOW + timedelta(seconds=seconds), base_sha=base * 40),
+        files_digest=files * 64,
+        commits_digest=commits * 64,
+        requested_reviewers=RequestedReviewers([RequestedUser(asked, "octo")]),
+        commit_statuses=[_status(number) for number in range(1, status + 1)],
+        check_runs=[
+            _check(
+                status=["queued", "in_progress", "completed"][rank],
+                conclusion="success" if rank == 2 else None,
+                completed_at=NOW if rank == 2 else None,
+            )
+        ],
+        check_suite_count=suites,
+    ),
+    st.integers(-1, 1),
+    *[st.sampled_from("cd")] * 3,
+    st.integers(1, 2),
+    st.integers(1, 2),
+    st.sampled_from([2, 2, 1, 0]),
+    st.integers(1, 2),
+)
+
+
+@settings(derandomize=True, max_examples=1000, deadline=None)
+@given(_LOOKS, _LOOKS)
+def test_of_two_looks_at_one_commit_never_each_is_newer_than_the_other(
+    one: CoherentAnalysisView, other: CoherentAnalysisView
+) -> None:
+    both_ways = [compare_source_order(one, other), compare_source_order(other, one)]
+    assert both_ways.count(SourceOrderRelation.PROGRESSION) < 2
+    lists_differ = (one.files_digest, one.commits_digest) != (
+        other.files_digest,
+        other.commits_digest,
+    )
+    if lists_differ and one.anchor.updated_at >= other.anchor.updated_at:
+        # Only a newer time of the pull request itself orders its files and commits.
+        assert both_ways[0] is SourceOrderRelation.INCOMPARABLE
+
+
+@pytest.mark.parametrize("changed", ["files_digest", "commits_digest"])
+@pytest.mark.parametrize(
+    ("seconds", "relation"),
+    [
+        (1, SourceOrderRelation.PROGRESSION),
+        (0, SourceOrderRelation.INCOMPARABLE),
+        (-1, SourceOrderRelation.INCOMPARABLE),
+    ],
+)
+def test_files_and_commits_of_another_base_need_a_newer_pull_request(
+    changed: str, seconds: int, relation: SourceOrderRelation
+) -> None:
+    other_base = _anchor(base_sha="e" * 40, updated_at=NOW + timedelta(seconds=seconds))
+    look = _view(**{"anchor": other_base, changed: "9" * 64})
+    assert compare_source_order(_view(), look) is relation
+    # A newer pull request does not excuse another fact that went backwards.
+    backwards = _view(
+        **{"anchor": other_base, changed: "9" * 64, "commit_statuses": ()}
+    )
+    assert compare_source_order(_view(), backwards) is SourceOrderRelation.INCOMPARABLE
+
+
 def test_requested_reviewer_change_requires_strict_anchor_advance() -> None:
     current = _view()
     reviewers = RequestedReviewers((RequestedUser(1, "octo"),), ())

@@ -71,6 +71,10 @@ the commit that was judged, and whether it was saved.
    time from GitHub is newer. So is a reading that shows one more review, also when that
    review was sent in the same second as a saved one, and a check, a status or a review with
    a real time in place of a time before 1970 that an older version saved.
+   Another base branch can change the files and commits while the newest commit stays. GitHub
+   gives these lists no time, so they are newer only when the pull request itself has a newer
+   `updated_at`. With an equal or an older one the answer is `cannot tell`, also when only
+   the commit of the base branch moved on.
    With a token, GitHub also shows the review that its owner has not sent yet. It does not
    count, even without a commit, and starting, changing or deleting it does not change the
    answer. Once sent, it counts like any other. Checks that run at the same moment each
