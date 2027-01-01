@@ -13,8 +13,11 @@ it. Later specs come first.
 uv run github-steward check-public-pr --owner OWNER --repo REPOSITORY --pull NUMBER
 ```
 
-One line of JSON: the answer, the reasons with a plain meaning, the checks that counted,
-the commit that was judged, and whether it was saved.
+In a terminal, a few lines of text: the answer, the reasons with a plain meaning, up to four checks that
+did not pass, the commit that was judged, and what to do next where that is clear.
+
+In a pipe or a file, and with `--json` also in a terminal, one line of JSON: the same, with all the checks
+that counted, and whether the answer was saved.
 
 ## Rules
 
@@ -85,6 +88,9 @@ the commit that was judged, and whether it was saved.
     answer, by hand or by the signal SIGTERM, the report says so. From the moment an answer is
     saved, such a stop waits until the answer and the whole report are written. A second stop
     does not wait.
+11. Text from GitHub, such as the name of a check, cannot steer the terminal, and it cannot start a line
+    of its own. What a terminal cannot show becomes a replacement character, and a long name is cut.
+12. A time for a new try is shown in the time of the computer and in UTC, rounded up to a minute.
 
 ## Not included
 
@@ -95,7 +101,7 @@ checks a repository requires. GitHub does not show that to anonymous readers.
 
 | Rules | Check |
 | --- | --- |
-| 1, 3 to 10 (7 also in `tests/contract/test_preparedness_properties.py`) | `tests/integration/postgres/test_check_public_pr.py`, `tests/unit/domain/test_preparedness.py` |
+| 1, 3 to 12 (7 also in `tests/contract/test_preparedness_properties.py`) | `tests/integration/postgres/test_check_public_pr.py`, `tests/unit/domain/test_preparedness.py` |
 | 2 | `tests/contract/test_preparedness_properties.py`, and "a change during reading" in the first file |
 | 5, 8 and 9, the faults of the first self-check | `tests/unit/test_first_self_check.py` |
 | Real data shapes | `tests/unit/adapters/test_public_evidence.py` |

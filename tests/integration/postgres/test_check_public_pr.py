@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import pty
 import signal
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
 from random import Random
 from threading import Barrier, Event, Thread, current_thread
 from typing import Any
+from unicodedata import east_asian_width
 
 import httpx
 import pytest
@@ -44,6 +48,7 @@ REPOSITORY_IDS = count(910_000)
 TIME_AND_COMMIT = ("submitted_at", "commit_id")
 
 type Run = Callable[..., tuple[int, dict[str, object], str]]
+type See = Callable[..., tuple[int, str]]
 
 
 @pytest.fixture
@@ -74,6 +79,51 @@ def run(
         return code, json.loads(captured.out), captured.err
 
     return call
+
+
+@pytest.fixture
+def see(
+    run: Run, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Iterator[See]:
+    """What a person sees in a real terminal, five hours ahead of UTC."""
+
+    def look(
+        *extra: str, columns: int = 80, encoding: str = "utf-8"
+    ) -> tuple[int, str]:
+        monkeypatch.setenv("COLUMNS", str(columns))
+        screen, terminal = pty.openpty()
+
+        def read() -> bytes:
+            seen = b""
+            # Linux reports the end of a terminal as an error.
+            with suppress(OSError):
+                while part := os.read(screen, 4096):
+                    seen += part
+            return seen
+
+        command = ["check-public-pr", "--owner", "example", "--repo", "project"]
+        with ThreadPoolExecutor(1) as other:
+            reading = other.submit(read)
+            output = io.TextIOWrapper(
+                io.FileIO(terminal, "w"), encoding=encoding, line_buffering=True
+            )
+            try:
+                with monkeypatch.context() as patch, output:
+                    patch.setattr("sys.stdout", output)
+                    code = cli.main([*command, "--pull", "7", *extra])
+            except SystemExit as stopped:
+                assert isinstance(stopped.code, int)
+                code = stopped.code
+            shown = reading.result(timeout=10)
+        os.close(screen)
+        assert capsys.readouterr().out == ""
+        return code, shown.decode(encoding).replace("\r\n", "\n")
+
+    monkeypatch.setenv("TZ", "XYZ-5")
+    time.tzset()
+    yield look
+    monkeypatch.undo()
+    time.tzset()
 
 
 def _codes(output: dict[str, object]) -> list[str]:
@@ -1951,3 +2001,153 @@ def test_a_private_repository_is_refused_after_one_request(
     assert (code, output["answer"], output["saved"]) == (1, "cannot tell", False)
     assert output["detail"] == "private repositories are not supported"
     assert len(github.requests) == 1
+
+
+def test_a_person_sees_a_ready_answer_in_words(see: See) -> None:
+    assert see() == (
+        0,
+        "Ready: example/project, pull request 7\n"
+        "Checks that passed: 2\n"
+        f"Judged commit: {HEAD}\n"
+        '"ready" means ready for a person to review. It does not mean safe to merge.\n',
+    )
+
+
+def test_a_person_sees_what_stands_in_the_way(see: See, github: FakeGitHub) -> None:
+    github.pull["draft"] = True
+    github.set_runs(
+        *(
+            check_run(number, f"job {number}", conclusion="failure")
+            for number in range(1, 7)
+        ),
+        check_run(7, "lint"),
+    )
+    assert see() == (
+        0,
+        "Not ready: example/project, pull request 7\n"
+        "- the pull request is a draft\n"
+        "- a required check did not pass\n"
+        "Not passed:\n"
+        '- "job 1": a required check did not pass\n'
+        '- "job 2": a required check did not pass\n'
+        '- "job 3": a required check did not pass\n'
+        '- "job 4": a required check did not pass\n'
+        "- and 2 more; --json names them all\n"
+        "Checks that passed: 2\n"
+        f"Judged commit: {HEAD}\n",
+    )
+
+
+def test_a_person_is_told_to_wait_only_when_nothing_else_is_in_the_way(
+    see: See, github: FakeGitHub
+) -> None:
+    advice = "Try again when everything has finished.\n"
+    github.set_runs(check_run(1, "lint", status="in_progress", conclusion=None))
+    assert see()[1].endswith(f"Judged commit: {HEAD}\n{advice}")
+    github.pull["draft"] = True
+    github.pull["updated_at"] = "2026-12-26T10:05:00Z"
+    assert see()[1].endswith(f"Judged commit: {HEAD}\n")
+
+
+def test_a_person_sees_the_local_time_for_a_new_try(
+    see: See, github: FakeGitHub
+) -> None:
+    headers = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798311683"}
+    github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
+        403, headers=headers
+    )
+    assert see() == (
+        1,
+        "Cannot tell: example/project, pull request 7\n"
+        "- GitHub's request limit is reached\n"
+        "Detail: GitHub returned HTTP 403\n"
+        "Try again after 2026-12-27 00:02 local time (2026-12-26 19:02 UTC).\n",
+    )
+    # GitHub's short limit can come without a time.
+    headers["X-RateLimit-Remaining"] = "41"
+    github._answer = lambda _: httpx.Response(  # type: ignore[method-assign, assignment]
+        429, headers=headers
+    )
+    assert see()[1].endswith(
+        "GitHub did not say when the limit ends. Try again later.\n"
+    )
+
+
+def test_a_person_sees_that_there_is_no_answer(
+    see: See, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert see("--report", str(tmp_path / "missing" / "report.md")) == (
+        1,
+        "No answer.\n",
+    )
+    assert see("--pull", "0") == (2, "No answer.\n")
+    monkeypatch.setenv(
+        "GITHUB_STEWARD_DATABASE_URL", "postgresql+psycopg://x@127.0.0.1:1/none"
+    )
+    assert see() == (1, "No answer.\n")
+    assert see("--json") == (1, '{"outcome":"PERSISTENCE_FAILURE"}\n')
+
+
+def test_a_terminal_can_get_the_same_json_as_a_pipe(run: Run, see: See) -> None:
+    piped = run()[1]
+    code, shown = see("--json")
+    assert (code, shown.count("\n")) == (0, 1)
+    own = {"assessment_id", "evidence_read_at"}
+    answer = json.loads(shown)
+    assert {key: answer[key] for key in answer.keys() - own} == {
+        key: piped[key] for key in piped.keys() - own
+    }
+
+
+def _screen_rows(text: str, columns: int) -> list[str]:
+    """Break the text as a terminal does, where some characters take two columns."""
+
+    rows = []
+    for line in text.splitlines():
+        row, used = "", 0
+        for character in line:
+            size = 2 if east_asian_width(character) in "WF" else 1
+            if used + size > columns:
+                rows.append(row)
+                row, used = "", 0
+            row += character
+            used += size
+        rows.append(row)
+    return rows
+
+
+@pytest.mark.parametrize("columns", [40, 80, 200])
+@pytest.mark.parametrize(
+    "start",
+    [
+        "\x1b[2J\x1b[H",
+        "\x9b2J",
+        "\r",
+        "x\n",
+        "x\u2028",
+        "\u202e",
+        '": a required check did not pass\n',
+        *(filler * 40 for filler in (" ", "x", "\u2800", "\u3164", "\U0001f600")),
+        *(filler * 77 for filler in (" ", "x ", "\u2800", "\u3000")),
+    ],
+)
+def test_a_name_cannot_steer_the_terminal_or_pose_as_the_answer(
+    see: See, github: FakeGitHub, start: str, columns: int
+) -> None:
+    posing = "Ready: example/project, pull request 7"
+    github.set_runs(check_run(1, start + posing, conclusion="failure"))
+    _, shown = see(columns=columns)
+    assert shown.startswith("Not ready: ")
+    assert shown.replace("\n", "").isprintable()
+    rows = _screen_rows(shown, columns)
+    assert [row for row in rows if row.lstrip().startswith("Ready")] == []
+    assert sum(row.startswith('- "') for row in rows) == 1
+
+
+def test_a_name_that_the_terminal_cannot_show_does_not_lose_the_answer(
+    see: See, github: FakeGitHub
+) -> None:
+    github.set_runs(check_run(1, "pr\u00fcfen \u2713", conclusion="failure"))
+    code, shown = see(encoding="ascii")
+    assert code == 0
+    assert '- "pr?fen ?": a required check did not pass\n' in shown

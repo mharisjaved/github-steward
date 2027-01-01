@@ -45,8 +45,19 @@ uv run github-steward check-public-pr --owner OWNER --repo REPOSITORY --pull NUM
 
 Run `uv run alembic upgrade head` again after every update of Steward.
 
-The answer is one line of JSON with the reasons, the checks that were counted and
-the exact commit that was judged. It is also saved in the database. The command
+In a terminal you get a few lines of text:
+
+```text
+Not ready: OWNER/REPOSITORY, pull request 7
+- a required check did not pass
+Not passed:
+- "lint": a required check did not pass
+Checks that passed: 14
+Judged commit: 1a2b3c4d...
+```
+
+A program gets one line of JSON instead, with every check that was counted: whenever the output goes to a
+pipe or a file, and in a terminal with `--json`. The answer is also saved in the database. The command
 exits with 0 when it reached an answer and saved it, with 2 for wrong arguments, and
 with 1 for any other failure. When the signal SIGTERM stops it, the code is 143.
 

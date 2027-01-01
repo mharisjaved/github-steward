@@ -1,10 +1,11 @@
-"""Small machine-readable operator interface for GitHub Steward."""
+"""The commands of GitHub Steward: JSON for programs, and text for a person who checks."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import shutil
 import signal
 import sys
 from collections.abc import Callable, Iterator, Sequence
@@ -33,7 +34,7 @@ from github_steward.application.public_assessment import (
     PublicPullRequestAssessmentService,
     public_configuration_digest,
 )
-from github_steward.application.public_report import markdown_report
+from github_steward.application.public_report import markdown_report, terminal_text
 from github_steward.domain.acquisition import (
     AcquisitionError,
     AcquisitionOutcome,
@@ -100,6 +101,11 @@ def _parser() -> argparse.ArgumentParser:
         "--report",
         metavar="FILE",
         help="also add the answer to this file, as Markdown for people",
+    )
+    check.add_argument(
+        "--json",
+        action="store_true",
+        help="give JSON in a terminal too, as a pipe or a file always gets it",
     )
     operator = commands.add_parser("operator")
     operator_commands = operator.add_subparsers(dest="operator_command", required=True)
@@ -234,10 +240,12 @@ def _check(
 def _main_check(arguments: argparse.Namespace, hold: Callable[[], None]) -> int:
     """Return 0 for a saved answer, 2 for wrong arguments, otherwise 1."""
 
+    # Python has no output at all when the caller closed it.
+    person = not arguments.json and sys.stdout is not None and sys.stdout.isatty()
     try:
         target = RepositoryTarget(arguments.owner, arguments.repo, arguments.pull)
     except DomainValidationError as exc:
-        print('{"outcome":"INVALID_REQUEST"}')
+        _say_no_answer("INVALID_REQUEST", person)
         print(str(exc), file=sys.stderr)
         return 2
     try:
@@ -245,18 +253,22 @@ def _main_check(arguments: argparse.Namespace, hold: Callable[[], None]) -> int:
         path = os.devnull if arguments.report is None else arguments.report
         report = open(path, "a", encoding="utf-8")  # noqa: SIM115
     except OSError:
-        print('{"outcome":"INVALID_REQUEST"}')
+        _say_no_answer("INVALID_REQUEST", person)
         print(_REPORT_FAILED, file=sys.stderr)
         return 1
     result = None
     written = True
     try:
         result = _answer(
-            target, arguments.require_check, arguments.require_status, hold
+            target, arguments.require_check, arguments.require_status, hold, person
         )
         if result is not None:
             print(
-                json.dumps(result.as_mapping(), separators=(",", ":"), sort_keys=True)
+                _for_this_terminal(result)
+                if person
+                else json.dumps(
+                    result.as_mapping(), separators=(",", ":"), sort_keys=True
+                )
             )
     finally:
         # Also when the check is stopped by hand.
@@ -282,20 +294,34 @@ def _answer(
     checks: Sequence[RequiredCheck],
     statuses: Sequence[RequiredStatus],
     hold: Callable[[], None],
+    person: bool,
 ) -> PublicAssessmentResult | None:
-    """Give the answer, or print one JSON value that says why there is none."""
+    """Give the answer, or print that there is none, and why."""
 
     try:
         return _check(target, checks, statuses, hold)
     except DomainValidationError as exc:
-        print('{"outcome":"INVALID_REQUEST"}')
+        _say_no_answer("INVALID_REQUEST", person)
         print(str(exc), file=sys.stderr)
         return None
     except (RuntimeError, sa.exc.SQLAlchemyError):
         # Driver exceptions may contain credentials or bind values.
-        print('{"outcome":"PERSISTENCE_FAILURE"}')
+        _say_no_answer("PERSISTENCE_FAILURE", person)
         print(_DATABASE_ADVICE, file=sys.stderr)
         return None
+
+
+def _say_no_answer(outcome: str, person: bool) -> None:
+    """The reason in words follows on the error output."""
+
+    print("No answer." if person else f'{{"outcome":"{outcome}"}}')
+
+
+def _for_this_terminal(result: PublicAssessmentResult) -> str:
+    text = terminal_text(result, width=shutil.get_terminal_size().columns)
+    # The answer is saved by now. A name that this terminal cannot show must not lose it.
+    encoding = sys.stdout.encoding or "utf-8"
+    return text.encode(encoding, "replace").decode(encoding)
 
 
 @contextmanager
@@ -345,7 +371,10 @@ def _end_like_by_hand() -> Iterator[Callable[[], None]]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run one bounded command and emit exactly one JSON value on stdout."""
+    """Run one bounded command and emit exactly one JSON value on stdout.
+
+    Only `check-public-pr` in a terminal writes text for a person instead.
+    """
 
     arguments = _parser().parse_args(argv)
     if arguments.command == "operator":
