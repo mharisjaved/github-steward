@@ -6,6 +6,7 @@ import io
 import json
 import os
 import pty
+import re
 import signal
 import time
 from collections.abc import Callable, Iterator
@@ -44,6 +45,7 @@ from github_steward.application.public_assessment import (
     PublicAssessmentResult,
 )
 from github_steward.application.public_report import markdown_report
+from github_steward.domain.acquisition import MAX_CHECK_RUNS, MAX_CHECK_SUITES
 from github_steward.domain.preparedness import PreparednessReasonCode
 
 # Saved answers for one pull request are ordered, so every test needs its own.
@@ -1468,8 +1470,10 @@ def test_a_list_with_a_total_shows_by_itself_that_a_page_is_missing(
         ("commits", 250, 3),
         ("check-runs", 100, 1),
         ("check-runs", 201, 3),
+        ("check-runs", 1_000, 10),
         ("check-suites", 100, 1),
         ("check-suites", 201, 3),
+        ("check-suites", 1_000, 10),
     ],
 )
 def test_a_check_takes_as_many_requests_as_the_readme_says(
@@ -2614,3 +2618,21 @@ def test_a_name_stays_in_its_row_in_a_very_narrow_terminal(
     name = "z" * max(0, columns - 10)
     assert rows == ([f'- "{name}...":'] if name else [])
     assert "Ready" not in shown
+
+
+@pytest.mark.parametrize(
+    ("name", "most"),
+    [("check-runs", MAX_CHECK_RUNS), ("check-suites", MAX_CHECK_SUITES)],
+)
+def test_the_readme_names_the_length_above_which_its_formula_ends(
+    run: Run, github: FakeGitHub, name: str, most: int
+) -> None:
+    _lengthen(github, name, most + 1)
+    _, output, _ = run()
+    assert _codes(output) == ["EVIDENCE_CAP_EXCEEDED"]
+    word = {"check-runs": "checks", "check-suites": "workflows"}[name]
+    readme = (Path(__file__).parents[3] / "README.md").read_text("utf-8")
+    sentence = next(
+        (line for line in readme.splitlines() if line.startswith("This holds for")), ""
+    )
+    assert re.findall(rf"([\d,]+) {word}", sentence) == [f"{most:,}"]

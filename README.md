@@ -157,6 +157,7 @@ GitHub gives a list in pages of 100, and Steward reads every list twice. So:
 
 **requests = 19 + 2 for each further page** of files, commits, reviews, checks, workflows or statuses.
 For reviews and for statuses, add 1 if there are some and their number is an exact multiple of 100.
+This holds for up to 1,000 checks and 1,000 workflows. With more, the answer is `cannot tell`.
 
 | Pull request, all other lists within one page | Requests |
 | --- | --- |
