@@ -1980,6 +1980,50 @@ def test_a_second_stop_ends_a_report_that_nobody_reads(
     assert len(sent) == (1 if first == "before the answer" else 2)
 
 
+def test_the_answer_has_left_the_command_when_a_stop_no_longer_waits(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Python itself passes it on only after `main`, where a stop ends it at once.
+    reader, writer = os.pipe()
+    os.set_blocking(reader, False)
+    told = b""
+    with open(writer, "w", encoding="utf-8") as output:
+        with monkeypatch.context() as patch:
+            patch.setattr("sys.stdout", output)
+            command = ["check-public-pr", "--owner", "example", "--repo", "project"]
+            assert cli.main([*command, "--pull", "7"]) == 0
+        with suppress(BlockingIOError):
+            told = os.read(reader, 65_536)
+    os.close(reader)
+    assert told[:17] == b'{"answer":"ready"'
+
+
+@pytest.mark.usefixtures("usual_signals")
+def test_a_second_stop_ends_an_answer_that_nobody_reads(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blocked = Event()
+
+    def writing(result: PublicAssessmentResult) -> str:
+        blocked.set()
+        return markdown_report(result)
+
+    monkeypatch.setattr(cli, "markdown_report", writing)
+    pipe, report = tmp_path / "pipe", tmp_path / "report.md"
+    command = ["check-public-pr", "--owner", "example", "--repo", "project"]
+    with (
+        _full_pipe(pipe) as reader,
+        _stop_until_it_ends(reader, blocked) as sent,
+        monkeypatch.context() as patch,
+        # Closing it must not wait either: Python does that when it ends.
+        open(pipe, "w", encoding="utf-8") as output,
+    ):
+        patch.setattr("sys.stdout", output)
+        cli.main([*command, "--pull", "7", "--report", str(report)])
+    assert len(sent) == 2
+    assert report.read_text("utf-8").endswith("It does not mean safe to merge.\n\n")
+
+
 def test_a_check_that_is_told_to_end_says_so_in_its_report(
     run: Run, github: FakeGitHub, tmp_path: Path
 ) -> None:

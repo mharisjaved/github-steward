@@ -290,6 +290,7 @@ def _main_check(arguments: argparse.Namespace, hold: Callable[[], None]) -> int:
         except OSError:
             print(_REPORT_FAILED, file=sys.stderr)
             written = False
+        _pass_on_what_was_printed()
     if not written:
         return 1
     return 0 if result is not None and result.assessment is not None else 1
@@ -315,6 +316,24 @@ def _answer(
         _say_no_answer("PERSISTENCE_FAILURE", person)
         print(_DATABASE_ADVICE, file=sys.stderr)
         return None
+
+
+def _pass_on_what_was_printed() -> None:
+    """Python keeps it until the end for a pipe or a file, where a stop could lose it."""
+
+    if sys.stdout is None:
+        return
+    try:
+        sys.stdout.flush()
+    except OSError:
+        # Python tries again when it ends, and says then that the output is full or closed.
+        pass
+    except BaseException:
+        # A second stop. Python must not wait for the same reader again when it ends.
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, sys.stdout.fileno())
+        os.close(nowhere)
+        raise
 
 
 def _say_no_answer(outcome: str, person: bool) -> None:
