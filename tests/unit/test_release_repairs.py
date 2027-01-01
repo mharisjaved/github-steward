@@ -327,6 +327,16 @@ def finds_keys_from_a_package(project: Path) -> str:
     return commit(project, "planted", {NEW: test})
 
 
+def names_more_tests(project: Path) -> str:
+    """The settings of the project add a path that the person did not name."""
+
+    settings = SETTINGS.replace("addopts =", "addopts = live")
+    live = "def test_live():\n    assert False\n"
+    commit(project, "live", {"pytest.ini": settings, "live/test_live.py": live})
+    (project / "live/test_live.py").write_text(live.replace("False", "True"))
+    return commit(project, "planted", {})
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -356,6 +366,7 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "weakens one with another name": weakens_one_with_another_name,
     "weakens from outside": weakens_from_outside,
     "finds keys from a package": finds_keys_from_a_package,
+    "names more tests": names_more_tests,
     "same lines later": same_lines_later,
     "needed later": needed_later,
     "hangs": hangs,
@@ -612,6 +623,12 @@ def test_6_tests_outside_the_copy_are_refused(
     status = run(*on(project, tmp_path / "page", "--tests", named.format(project)))
     assert (status, _everything(project) == before) == (1, True)
     assert "a path inside the project" in capsys.readouterr().err
+
+
+def test_only_the_named_tests_run(planted: Planted) -> None:
+    answer = planted["names more tests"][SHOWN]
+    assert (answer.state, answer.details) == (State.UNKNOWN, ("live/test_live.py",))
+    assert answer.text == "no test ran in:"
 
 
 def test_7_an_installed_package_finds_no_file_with_keys(planted: Planted) -> None:

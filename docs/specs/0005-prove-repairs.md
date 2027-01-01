@@ -63,7 +63,7 @@ One commit is one repair and brings its own test.
 9. Titles, test names and messages from the project are shown as text, never as HTML.
 
 `--tests PATH` is required, is a path inside the project, and can be repeated: name the tests that touch nothing real, because others could
-reach a real service. No other test runs. `--seconds N` is the limit for one run, 120 by default.
+reach a real service. No other test runs, also when the settings of the project name more. `--seconds N` is the limit for one run, 120 by default.
 Tests that need a database get a throwaway one on this computer, a new one for each call:
 
 ```bash

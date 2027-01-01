@@ -89,6 +89,12 @@ def pytest_keyboard_interrupt(excinfo: pytest.ExceptionInfo[BaseException]) -> N
     _stopped.append(excinfo.typename)
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session: pytest.Session) -> None:
+    # The settings of a project can add more paths to those on the command line.
+    session.config.args = json.loads(os.environ["RELEASE_CHECK_TESTS"])
+
+
 def pytest_configure() -> None:
     # Not SIGINT: a program started in the background ignores it.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
