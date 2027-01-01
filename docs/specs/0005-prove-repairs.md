@@ -37,7 +37,9 @@ One commit is one repair and brings its own test.
    skipped, or could not start on the code before, the answer is never `yes`.
 3. A test that passed on the commit before and fails now is named beside the commit that broke it. So is one
    that no longer runs. A commit that changes older tests gets a `yes` that names them, because a
-   weaker test also passes. With nothing to compare, the answer is `no test`.
+   weaker test also passes. Where a file lost names of tests and got others, the page says how many, and
+   how many of the new ones pass. It does not say that they are the same tests, and a `no` stays. With
+   nothing to compare, the answer is `no test`.
 4. A repair can be refused alone when Git takes it out of the end of the branch without a conflict, and
    every test passes that passed there, except those that began to pass with this repair.
 5. Whatever goes wrong with the check itself gives `could not be shown`: a run that takes too long, no
@@ -66,8 +68,9 @@ Tests that need a database get a throwaway one on this computer, a new one for e
 
 All runs share it, one after the other and never at the same time. Two runs at once could take each
 other's port, file or database, and a test that fails because of that looks like a fault. So the time
-is that of the named tests, twice for each of three results of a repair: name only those that matter. The older code of a repair runs before the newer, and the third
-question comes last, so that what newer code leaves behind does not look like a fault of the older.
+is that of the named tests, twice for each of three results of a repair: name only those that matter.
+The older code of a repair runs before the newer, and the third question comes last, so that what newer
+code leaves behind does not look like a fault of the older.
 
 `--lines FILE` adds three plain sentences for a repair:
 

@@ -57,6 +57,8 @@ class Answer:
     state: State
     text: str
     details: tuple[str, ...] = ()
+    # What a person sees without unfolding. It never changes the state.
+    facts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -247,8 +249,8 @@ class Project:
         return tuple(files) if done.returncode else tree
 
 
-def _count(tests: set[str]) -> str:
-    return f"{len(tests)} test{'' if len(tests) == 1 else 's'}"
+def _count(tests: set[str], word: str = "test") -> str:
+    return f"{len(tests)} {word}{'' if len(tests) == 1 else 's'}"
 
 
 def _passed(results: Results) -> set[str]:
@@ -314,6 +316,32 @@ def hold(earlier: Results, later: Results, own: Set[str] = frozenset()) -> Answe
     return Answer(State.YES, f"the other tests still pass: {_count(held)}")
 
 
+def new_names(earlier: Results, later: Results) -> tuple[str, ...]:
+    """Say where a file lost names of tests and got others, and what else was lost."""
+
+    def by_file(tests: Set[str]) -> dict[str, set[str]]:
+        found: dict[str, set[str]] = {}
+        for test in tests:
+            file, is_test, _ = test.partition("::")
+            # A file that cannot be loaded has a result of its own. It is not a test.
+            if is_test:
+                found.setdefault(file, set()).add(test)
+        return found
+
+    gone, new = by_file(set(earlier) - set(later)), by_file(set(later) - set(earlier))
+    facts, rest = [], _passed(earlier) - _passed(later)
+    for file in sorted(set(gone) & set(new)):
+        rest -= gone[file]
+        facts.append(
+            f"{file}: {_count(gone[file], 'name')} gone, {len(new[file])} new in the "
+            f"same file, of these passing: {len(new[file] & _passed(later))}. "
+            "A new name can test something else."
+        )
+    if facts and rest:
+        facts.append(f"Besides these, tests that no longer pass: {len(rest)}.")
+    return tuple(facts)
+
+
 def _guarded(question: Callable[[], Answer], settings: Mapping[str, str]) -> Answer:
     # Rule 5: whatever goes wrong in here must never end in a yes.
     try:
@@ -327,8 +355,12 @@ def _guarded(question: Callable[[], Answer], settings: Mapping[str, str]) -> Ans
             text = text.replace(value, f"<{name}>") if "://" in value else text
         return text
 
-    details = tuple(map(hidden, answer.details))
-    return replace(answer, text=hidden(answer.text), details=details)
+    return replace(
+        answer,
+        text=hidden(answer.text),
+        details=tuple(map(hidden, answer.details)),
+        facts=tuple(map(hidden, answer.facts)),
+    )
 
 
 def _questions(
@@ -361,7 +393,8 @@ def _questions(
         return shown(brought, earlier, before, after)
 
     def others_hold() -> Answer:
-        answer = hold(project.all_results(parent), project.all_results(commit))
+        earlier, later = project.all_results(parent), project.all_results(commit)
+        answer = replace(hold(earlier, later), facts=new_names(earlier, later))
         older = {name for name in changed("a") if is_test_code(Path(name))}
         if answer.state is not State.YES or not older:
             return answer

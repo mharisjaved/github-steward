@@ -137,6 +137,19 @@ def removes_another(project: Path) -> str:
     return commit(project, "planted", {"NOTES": "x"})
 
 
+def renames_another(project: Path) -> str:
+    """The new name tests nothing, and another test breaks at the same time."""
+
+    commit(project, "four", {"tests/test_b.py": OLD_TEST.replace("2) == 4", "4) == 8")})
+    empty = "def test_deux():\n    assert True\n\n@SKIP\ndef test_trois(): pass\n"
+    (project / "tests/unit/test_old.py").write_text(MARK + empty)
+    return repair(project, last="return 6")
+
+
+def breaks_a_whole_file(project: Path) -> str:
+    return commit(project, "planted", {"tests/unit/test_old.py": "import nothing\n"})
+
+
 def same_lines_later(project: Path) -> str:
     first = repair(project)
     code = (project / CODE).read_text().replace("return 2 * n", "return n + n")
@@ -254,6 +267,8 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "weakens another": weakens_another,
     "breaks another": breaks_another,
     "removes another": removes_another,
+    "renames another": renames_another,
+    "breaks a whole file": breaks_a_whole_file,
     "same lines later": same_lines_later,
     "needed later": needed_later,
     "hangs": hangs,
@@ -396,6 +411,28 @@ def test_3_an_older_test_that_changes_is_named(planted: Planted) -> None:
     answer = planted["weakens another"][OTHERS]
     assert "changes older tests" in answer.text
     assert answer.details == ("tests/unit/test_old.py",)
+
+
+def test_3_new_names_in_the_same_file_are_a_fact_and_not_a_yes(
+    planted: Planted,
+) -> None:
+    answer = planted["renames another"][OTHERS]
+    assert answer.state is State.NO and answer.text.startswith("2 of 2 tests")
+    text = page([Repair("a" * 40, "", {}, {OTHERS: answer})], "", "")
+    facts = (
+        "tests/unit/test_old.py: 1 name gone, 2 new in the same file, of these "
+        "passing: 1. A new name can test something else.",
+        "Besides these, tests that no longer pass: 1.",
+    )
+    assert [fact in text for fact in facts] == [True, True]
+
+
+def test_3_a_file_that_cannot_be_loaded_has_no_new_name(planted: Planted) -> None:
+    answer = planted["breaks a whole file"][OTHERS]
+    assert answer.state is State.NO
+    assert "new in the same file" not in page(
+        [Repair("a" * 40, "", {}, {OTHERS: answer})], "", ""
+    )
 
 
 def test_3_4_nothing_to_compare_is_not_a_yes() -> None:
@@ -565,9 +602,9 @@ def test_8_the_copy_is_tested_and_not_the_folder(planted: Planted) -> None:
 
 def test_9_everything_from_the_project_is_text() -> None:
     bad = "<script>alert(1)</script>"
-    answer = Answer(State.NO, bad, (bad,))
+    answer = Answer(State.NO, bad, (bad,), (bad,))
     text = page([Repair("a" * 40, bad, {"before": bad}, {SHOWN: answer})], bad, bad)
-    assert bad not in text and text.count("&lt;script&gt;alert(1)") == 7
+    assert bad not in text and text.count("&lt;script&gt;alert(1)") == 8
 
 
 def test_the_command_writes_the_page(

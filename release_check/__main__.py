@@ -113,6 +113,8 @@ def _repairs(arguments: argparse.Namespace) -> int:
         print(f"{repair.commit[:7]} {ascii(repair.title)[1:-1]}")
         for question, answer in repair.answers.items():
             print(f"   {question:26}{answer.state}: {ascii(answer.text)[1:-1]}")
+            for fact in answer.facts:
+                print(f"{'':29}{ascii(fact)[1:-1]}")
     if settings:
         print(f"The tests were given: {', '.join(settings)}")
     print(f"The page: {target}")

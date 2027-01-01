@@ -63,7 +63,8 @@ data there.</p>
   <dd><strong{% if answer.state != "yes" %} class="look"{% endif %}>{{ answer.state|capitalize }}</strong>:
     {% if answer.details %}<details><summary>{{ answer.text }}</summary>
     <ul>{% for line in answer.details %}<li>{{ line }}</li>{% endfor %}</ul></details>
-    {% else %}{{ answer.text }}{% endif %}</dd>
+    {% else %}{{ answer.text }}{% endif %}
+    {% for fact in answer.facts %}<div>{{ fact }}</div>{% endfor %}</dd>
   {% endfor %}
   </dl>
   <fieldset>
