@@ -29,43 +29,45 @@ into a short text to copy.
 One commit is one repair and brings its own test.
 
 1. **Shown** means: at least one test in the files that the commit changes fails on the code before and
-   passes on the commit, twice, each time in a fresh copy. For the run before, only the test
-   files of the commit are laid over the older code. All tests run each time, because one test can
-   depend on what another one loads. The same files are not tried a third time: without the last
-   repair, the code is the code before it. "All tests" always means those named with `--tests`.
+   passes on the commit, twice, each time in a fresh copy. For the run before, only the test files of the
+   commit are laid over the older code. All tests run each time, because one test can depend on what another
+   one loads. The same files are not tried a third time: without the last repair, the code is the code
+   before it. "All tests" always means those named with `--tests`.
 2. A commit that brings no test file gets `no test`. If its test passed before as well, fails after, was
    skipped, or could not start on the code before, the answer is never `yes`.
 3. A test that passed on the commit before and fails now is named beside the commit that broke it. So is one
-   that no longer runs. A commit that changes older tests, or adds or changes a `conftest.py`, gets
-   a `yes` that names them, because a weaker test also passes. A test file is one in which pytest found a
-   test, whatever its name. Where a file lost names of tests and got others, the page says how many, and
-   how many of the new ones pass. It does not say that they are the same tests, and a `no` stays. With
-   nothing to compare, the answer is `no test`.
+   that no longer runs. A commit that changes older tests, or adds or changes a `conftest.py`, gets a `yes`
+   that names them, because a weaker test also passes. A test file is one in which pytest found a test,
+   whatever its name. Where a file lost names of tests and got others, the page says how many, and how many
+   of the new ones pass. It does not say that they are the same tests, and a `no` stays. With nothing to
+   compare, the answer is `no test`.
 4. A repair can be refused alone when Git takes it out of the end of the branch without a conflict, and
    every test passes that passed there, except those that began to pass with this repair.
 5. Whatever goes wrong with the check itself gives `could not be shown`: a run that takes too long, no
-   result from pytest, a run in which a collected test did not come to its end, whatever the exit status, or a test that ends differently the second time.
-6. The project stays byte for byte as it is. The work happens in a temporary clone, and the copies hold
-   only what is in Git: no ignored file.
-7. The tests run with the project's own packages: those of `PROJECT/.venv/bin/python`, or of `--python`.
-   The code of these packages is copied to a temporary
-   folder, because some packages look for a file with keys, such as `.env`, in all folders above their own.
-   They get the language, a `PATH` with that Python and the system, and empty temporary folders. They get
-   no other setting, so no key or token, except those that the person names: `--setting NAME=VALUE`, or
-   `--setting NAME` to take over the value of this name. They go to the tests only. The page and the
-   output list the names, not the values. Only what is plainly harmless is passed on: an address on this
-   computer without a password, or a word of at most 16 letters and digits. A name that reads like a
-   secret is refused, and one that could change what the runs show, such as `PYTEST_ADDOPTS`. It is a
-   refusal and not a warning, because a warning comes after the tests have the secret.
+   result from pytest, a run in which a collected test did not come to its end, whatever the exit status, or
+   a test that ends differently the second time.
+6. The project stays byte for byte as it is. The work happens in a temporary clone, and the copies hold only
+   what is in Git: no ignored file.
+7. The tests run with the project's own packages: those of `PROJECT/.venv/bin/python`, or of `--python`. The
+   code of these packages is copied to a temporary folder, because some packages look for a file with keys,
+   such as `.env`, in all folders above their own. The tests get the language, a `PATH` with that Python and the
+   system, and empty temporary folders. They get no other setting, so no key or token, except those that the
+   person names: `--setting NAME=VALUE`, or `--setting NAME` to take over the value of this name. They go to
+   the tests only. The page and the output list the names, not the values. Only what is plainly harmless is
+   passed on: an address on this computer without a password, or a word of at most 16 letters and digits. A
+   name that reads like a secret is refused, and one that could change what the runs show, such as
+   `PYTEST_ADDOPTS`. It is a refusal and not a warning, because a warning comes after the tests have the
+   secret.
 8. The code that is tested is the copy. An installed link to the project's folder, as `uv sync` makes, is
    turned to the copy. If a test loads code from the folder all the same, or a module among the installed
    packages that the copy has as well, the run does not count. Only the process of pytest is watched, so
    pytest-xdist is switched off, and a run that gives its tests to other processes does not count.
 9. Titles, test names and messages from the project are shown as text, never as HTML.
 
-`--tests PATH` is required, is a path inside the project, and can be repeated: name the tests that touch nothing real, because others could
-reach a real service. No other test runs, also when the settings of the project name more. `--seconds N` is the limit for one run, 120 by default.
-Tests that need a database get a throwaway one on this computer, a new one for each call:
+`--tests PATH` is required, is a path inside the project, and can be repeated: name the tests that touch
+nothing real, because others could reach a real service. No other test runs, also when the settings of the
+project name more. `--seconds N` is the limit for one run, 120 by default. Tests that need a database get a
+throwaway one on this computer, a new one for each call:
 
 ```bash
 --setting TEST_DATABASE_URL=postgresql://tester@127.0.0.1:5432/postgres

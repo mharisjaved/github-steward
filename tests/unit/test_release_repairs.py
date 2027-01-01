@@ -823,6 +823,30 @@ def test_the_command_writes_the_page(
     assert main([*command, str(tmp_path / "nothing/page.html")]) == 1
 
 
+def test_a_wrong_file_is_said_and_no_answer_is_lost(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit(project, "settings", {"pytest.ini": SETTINGS})
+    repair(project)
+
+    def status(page: Path, *more: str) -> int | str:
+        try:
+            return run(*on(project, page, *more))
+        except OSError as error:
+            return f"crashed: {error}"
+
+    page, full = tmp_path / "page.html", Path("/dev/full")
+    assert status(page, "--lines", str(tmp_path / "nothing.toml")) == 1
+    assert "nothing.toml" in capsys.readouterr().err
+    assert status(tmp_path) == 1
+    shown = capsys.readouterr()
+    assert "this is a folder" in shown.err and not shown.out
+    # Only the writing itself can tell this one.
+    assert status(full) == 1
+    shown = capsys.readouterr()
+    assert "Is the fault shown?       yes" in shown.out and "No space" in shown.err
+
+
 def test_a_project_without_pytest_is_refused(project: Path, tmp_path: Path) -> None:
     with pytest.raises(RunFailed, match="no Python with pytest"):
         Project(project, tmp_path, TESTS)
