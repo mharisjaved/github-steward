@@ -37,6 +37,8 @@ from github_steward.adapters.postgres.metadata import (
 from github_steward.application import preparedness
 from github_steward.application.public_assessment import REASON_MEANINGS
 from github_steward.application.public_report import markdown_report
+from github_steward.domain import acquisition
+from github_steward.domain import preparedness as judgement
 from github_steward.domain.preparedness import PreparednessReasonCode
 
 # Saved answers for one pull request are ordered, so every test needs its own.
@@ -711,6 +713,85 @@ def test_named_requirements_replace_the_default_rule(
         "not ready",
         ["REQUIRED_CHECK_MISSING"],
     )
+
+
+@pytest.mark.parametrize(
+    ("failed", "passed"),
+    [("Maße", "Masse"), ("prüfung ß", "PRÜFUNG SS"), ("\u212aelvin", "kelvin")],
+)
+@pytest.mark.parametrize("state", ["failure", "error", "pending"])
+def test_a_status_is_not_hidden_by_another_name(
+    run: Run, github: FakeGitHub, failed: str, passed: str, state: str
+) -> None:
+    github.statuses = [
+        commit_status(2, passed, "success"),
+        commit_status(1, failed, state),
+    ]
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+    github.statuses.insert(0, commit_status(3, failed, "success"))
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+
+
+def test_capital_letters_do_not_make_another_status(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.statuses = [
+        commit_status(2, "ci/docs", "success"),
+        commit_status(1, "CI/Docs", "failure"),
+    ]
+    _, output, _ = run()
+    assert output["answer"] == "ready"
+    assert output["statuses"] == [{"name": "ci/docs", "outcome": "SATISFIED"}]
+    assert run("--require-status", "Ci/Docs")[1]["answer"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("states", "answer"),
+    [
+        # GitHub may take both names for one, and then the newer one counts.
+        ({"prüfung": "success", "PRÜFUNG": "failure"}, "cannot tell"),
+        ({"prüfung": "failure", "PRÜFUNG": "success"}, "cannot tell"),
+        ({"PRÜFUNG": "success"}, "cannot tell"),
+        ({"prüfung": "success", "PRÜFUNG": "success"}, "ready"),
+        ({"prüfung": "failure", "PRÜFUNG": "failure"}, "not ready"),
+        ({"prüfung": "success", "tests": "failure"}, "ready"),
+        ({"tests": "success"}, "not ready"),
+    ],
+)
+def test_a_named_status_with_a_similar_name_beside_it(
+    run: Run, github: FakeGitHub, states: dict[str, str], answer: str
+) -> None:
+    github.statuses = [
+        commit_status(number, name, state)
+        for number, (name, state) in enumerate(states.items(), start=1)
+    ]
+    _, output, _ = run("--require-status", "Prüfung")
+    assert output["answer"] == answer
+    assert ("STATUS_AMBIGUITY" in _codes(output)) == (answer == "cannot tell")
+
+
+def test_a_shorter_status_name_that_an_older_version_saved_blocks_no_later_check(
+    run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before: list[object] = [
+        commit_status(2, "Masse", "success"),
+        commit_status(1, "Maße", "failure"),
+    ]
+    github.statuses = before
+    with monkeypatch.context() as older:
+        for module in (acquisition, judgement):
+            older.setattr(module, "status_context_key", str.casefold, raising=False)
+        assert run()[1]["answer"] == "ready"  # The fault, saved as it was then.
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+    github.statuses = [commit_status(3, "Maße", "success"), *before]
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    # An older look must not take the place of the newer one.
+    github.statuses = before
+    assert "EVIDENCE_COHERENCE_UNCERTAIN" in _codes(run()[1])
 
 
 def test_a_change_during_reading_cannot_be_told(run: Run, github: FakeGitHub) -> None:

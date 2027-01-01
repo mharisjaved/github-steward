@@ -44,6 +44,10 @@ the commit that was judged, and whether it was saved.
    passed. If the newest passed and an older one did not, the answer is `cannot tell`:
    GitHub does not say whether the newer one replaces it. In 70 real pull requests, 18 had
    shared names and none was in this situation.
+   GitHub ignores the case of a status name, but how it does so is only known for A to Z.
+   So names that differ in anything else are different statuses, and none hides another.
+   If a status similar to a named one (`PRÜFUNG` beside `prüfung`) has another state, or is
+   the only one of the two that reported, the answer is `cannot tell`.
    A workflow on GitHub that never started a job shows no check, so the state of each
    workflow counts too. Not finished, waiting for approval, and failed before its first
    check are `not ready`. Cancelled or not passed, while no check shows it, is `cannot tell`,

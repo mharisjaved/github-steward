@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from string import ascii_lowercase, ascii_uppercase
 from typing import Final, Self, cast
 from uuid import UUID, uuid5
 
@@ -30,6 +31,7 @@ GITHUB_WORK_IDENTITY_NAMESPACE: Final = UUID("15200e7d-6747-5b89-bf26-870ce98943
 # "." and ".." would be steps in the address of a request, not names.
 _NAME: Final = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_.-]+$")
 _SHA: Final = re.compile(r"^[0-9a-f]{40}$")
+_SMALL_LETTERS: Final = str.maketrans(ascii_uppercase, ascii_lowercase)
 
 
 class AcquisitionOutcome(StrEnum):
@@ -163,6 +165,12 @@ SEMANTIC_FACETS: Final = (
 
 class EvidenceNormalizationError(DomainValidationError):
     """Evidence could alter a decision but cannot be normalized safely."""
+
+
+def status_context_key(context: str) -> str:
+    """GitHub ignores the case of a status name. How, is only known for A to Z."""
+
+    return context.translate(_SMALL_LETTERS)
 
 
 class RequestedReviewerAmbiguityError(EvidenceNormalizationError):
@@ -332,7 +340,7 @@ class NormalizedCommitStatus:
 
     @property
     def context_key(self) -> str:
-        return self.context.casefold()
+        return status_context_key(self.context)
 
     def as_mapping(self) -> dict[str, object]:
         """Return decision-relevant status material, excluding display casing."""
@@ -353,8 +361,8 @@ class NormalizedCommitStatus:
             "commit status",
         )
         context = _text(value["context_key"], "status context_key")
-        if context != context.casefold():
-            raise EvidenceNormalizationError("status context_key was not casefold()")
+        if context != status_context_key(context):
+            raise EvidenceNormalizationError("status context_key had capital letters")
         return cls(
             _positive(value["status_id"], "status_id"),
             _sha(value["head_sha"], "status head_sha"),
@@ -1127,6 +1135,15 @@ def _compare_statuses(
     candidate_values: Sequence[NormalizedCommitStatus],
 ) -> _FacetOrder:
     candidate_by_id = {item.status_id: item for item in candidate_values}
+    # Versions before 0.1.1 saved a shorter form of some names, such as "masse" for
+    # "Maße". The same number is the same status, so its full name takes the place.
+    current_values = [
+        replace(item, context=candidate_by_id[item.status_id].context)
+        if item.status_id in candidate_by_id
+        and item.context_key == candidate_by_id[item.status_id].context_key.casefold()
+        else item
+        for item in current_values
+    ]
     saved_values = list(current_values)
     current_values = [
         replace(item, updated_at=candidate_by_id[item.status_id].updated_at)

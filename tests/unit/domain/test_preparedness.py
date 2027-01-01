@@ -240,15 +240,13 @@ def test_profile_exact_payload_is_deterministic_and_round_trips() -> None:
     ]
     assert payload["required_commit_statuses"] == [
         {"context_key": " ci "},
-        {"context_key": "strasse"},
+        {"context_key": "straße"},
     ]
     assert payload["effective_from"] == "2026-08-10T12:00:00.000000Z"
     assert payload["predecessor"] is None
 
 
-def test_profile_status_identity_casefolds_without_trim_or_unicode_normalization() -> (
-    None
-):
+def test_profile_status_identity_ignores_only_the_case_of_a_to_z() -> None:
     composed = RequiredStatus("é")
     decomposed = RequiredStatus("e\u0301")
     spaced = RequiredStatus(" CI ")
@@ -258,15 +256,13 @@ def test_profile_status_identity_casefolds_without_trim_or_unicode_normalization
     assert composed.context_key != decomposed.context_key
     assert spaced.context == " CI "
     assert spaced.context_key == " ci "
-    assert RequiredStatus("Straße").context_key == "strasse"
+    assert RequiredStatus("Straße").context_key == "straße"
     _profile(required_statuses=(composed, decomposed, spaced))
 
 
-def test_profile_rejects_casefold_duplicate_statuses_and_duplicate_checks() -> None:
+def test_profile_rejects_duplicate_statuses_in_any_case_and_duplicate_checks() -> None:
     with pytest.raises(DomainValidationError, match="context_key identities"):
-        _profile(
-            required_statuses=(RequiredStatus("Straße"), RequiredStatus("STRASSE"))
-        )
+        _profile(required_statuses=(RequiredStatus("Build"), RequiredStatus("BUILD")))
     with pytest.raises(DomainValidationError, match="check identities"):
         _profile(required_checks=(RequiredCheck(7, "build"), RequiredCheck(7, "build")))
 
@@ -730,8 +726,8 @@ def test_ambiguous_check_states_fail_closed(check: CheckRunEvidence) -> None:
     assert assessment.reason_codes == (PreparednessReasonCode.CHECK_AMBIGUITY,)
 
 
-def test_status_context_casefold_and_latest_remote_watermark_selection() -> None:
-    profile = _profile(required_statuses=(RequiredStatus("Straße"),))
+def test_status_context_case_and_latest_remote_watermark_selection() -> None:
+    profile = _profile(required_statuses=(RequiredStatus("Strasse"),))
     older_failure = _status(
         status_id=99,
         context="STRASSE",

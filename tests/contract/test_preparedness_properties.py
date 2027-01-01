@@ -231,16 +231,14 @@ def test_conflicting_duplicate_requested_reviewer_ids_fail_closed(
             RequestedReviewers((), values)
 
 
-def test_status_context_identity_is_casefold_only_without_trim_or_normalization() -> (
-    None
-):
+def test_status_context_identity_ignores_only_the_case_of_a_to_z() -> None:
     sharp_s = _status(context="Straße")
     upper = _status(2, context="STRASSE")
     spaced = _status(3, context=" Straße ")
     composed = _status(4, context="é")
     decomposed = _status(5, context="e\u0301")
-    assert sharp_s.context_key == upper.context_key == "strasse"
-    assert spaced.context_key == " strasse "
+    assert (sharp_s.context_key, upper.context_key) == ("straße", "strasse")
+    assert spaced.context_key == " straße "
     assert composed.context_key != decomposed.context_key
     assert "context" not in sharp_s.as_mapping()
 
@@ -271,6 +269,25 @@ def test_status_facet_digest_and_source_order_ignore_display_casing() -> None:
     current = _view(commit_statuses=(upper,))
     candidate = replace(current, commit_statuses=(lower,))
     assert compare_source_order(current, candidate) is SourceOrderRelation.REPLAY
+
+
+def test_a_shorter_name_that_an_older_version_saved_is_the_same_status() -> None:
+    now = _view(commit_statuses=(_status(context="Maße"),))
+    mapping = now.as_mapping()
+    facets = cast(dict[str, object], mapping["facets"])
+    statuses = cast(list[dict[str, object]], facets["commit_statuses"])
+    statuses[0]["context_key"] = "masse"
+    saved = CoherentAnalysisView.from_mapping(mapping)
+    assert compare_source_order(saved, now) is SourceOrderRelation.REPLAY
+    newer = _view(
+        commit_statuses=(
+            _status(context="Maße"),
+            _status(2, context="Maße", updated_at=NOW + timedelta(seconds=1)),
+        )
+    )
+    assert compare_source_order(saved, newer) is SourceOrderRelation.PROGRESSION
+    another = _view(commit_statuses=(_status(context="docs"),))
+    assert compare_source_order(saved, another) is SourceOrderRelation.INCOMPARABLE
 
 
 def test_status_latest_selection_uses_updated_at_then_numeric_id() -> None:
@@ -751,7 +768,7 @@ def test_individual_mapping_contracts_round_trip_and_reject_derived_key_drift() 
 
     status_mapping = status.as_mapping()
     status_mapping["context_key"] = "CI/Test"
-    with pytest.raises(EvidenceNormalizationError, match=r"casefold\(\)"):
+    with pytest.raises(EvidenceNormalizationError, match="capital letters"):
         NormalizedCommitStatus.from_mapping(status_mapping)
 
 
