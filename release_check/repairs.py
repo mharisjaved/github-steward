@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tomllib
@@ -28,6 +29,19 @@ WORDS = {
     UNSTEADY: "ends differently each time",
 }
 
+# Settings that decide which code and which tests run, or how an `assert` works.
+STEERING = re.compile(
+    r"(PATH|HOME|TMPDIR)$|PYTHON|PYTEST|RELEASE_CHECK|LD_|DYLD_", re.IGNORECASE
+)
+SECRET = re.compile(r"KEY|TOKEN|SECRET|PASS|PW|CRED|AUTH", re.IGNORECASE)
+PLACE = re.compile(r"HOST|ADDR|SERVER|URL", re.IGNORECASE)
+# One user name, no password, one place, no options: an option can name another place.
+ADDRESS = re.compile(
+    r"([a-z][a-z0-9+]*://([a-z0-9_]{1,16}@)?)?(localhost|127\.0\.0\.1|\[::1\])"
+    r"(:[0-9]{1,5})?(/[A-Za-z0-9_-]*)?"
+)
+WORD = re.compile(r"[A-Za-z0-9_-]{1,16}")
+
 type Results = Mapping[str, str]
 
 
@@ -43,6 +57,8 @@ class Answer:
     state: State
     text: str
     details: tuple[str, ...] = ()
+    # What a person sees without unfolding. It never changes the state.
+    facts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -51,6 +67,35 @@ class Repair:
     title: str
     lines: Mapping[str, str]
     answers: Mapping[str, Answer]
+
+
+def read_settings(given: Sequence[str]) -> dict[str, str]:
+    """`NAME=VALUE`, or `NAME` to take over (rule 7). No message repeats what was given:
+
+    a person can forget the name, and then the value stands in its place."""
+
+    found = {}
+    for number, text in enumerate(given, 1):
+        which = f"--setting number {number}"
+        name, has_value, value = text.partition("=")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name):
+            raise ValueError(f"{which} does not start with a name")
+        if STEERING.match(name):
+            raise ValueError(f"{which}: it could change what the runs show")
+        if SECRET.search(name):
+            raise ValueError(f"{which}: the name reads like a secret")
+        if not has_value:
+            if name not in os.environ:
+                raise ValueError(f"{which}: it has no value here")
+            value = os.environ[name]
+        word = WORD.fullmatch(value) and not PLACE.search(name)
+        if not word and not ADDRESS.fullmatch(value):
+            raise ValueError(
+                f"{which}: only an address on this computer without a "
+                "password, or a word of at most 16 letters and digits, is passed on"
+            )
+        found[name] = value
+    return found
 
 
 class Project:
@@ -63,9 +108,18 @@ class Project:
         tests: Sequence[str],
         python: Path | None = None,
         seconds: float | None = None,
+        settings: Mapping[str, str] | None = None,
     ) -> None:
+        for name in tests:
+            path = Path(name.split("::")[0])
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError(
+                    f"--tests {name}: name it as a path inside the project, because "
+                    "only a copy of the project is tested"
+                )
         self.folder, self.work = folder.resolve(), work.resolve()
         self.tests, self.seconds = tests, seconds
+        self.settings = settings or {}
         self.clone = self.work / "clone.git"
         # Not one that shares files with the project: Git would touch their dates.
         whole = ("--bare", "--no-hardlinks")
@@ -104,7 +158,29 @@ class Project:
         packages = [p for p in found if p.name in ("site-packages", "dist-packages")]
         inside = [p for p in found if p.is_relative_to(self.folder)]
         code = [p.relative_to(self.folder) for p in inside if p not in packages]
-        return code, packages
+        return code, [self._moved(p, number) for number, p in enumerate(packages)]
+
+    def _moved(self, packages: Path, number: int) -> Path:
+        """Installed code in a place of its own.
+
+        Some of it looks for a file with keys in all folders above its own.
+        """
+
+        def move(source: str, target: str) -> None:
+            # Only code knows its folder. The rest can be large.
+            if source.endswith(".py"):
+                shutil.copy2(source, target)
+            else:
+                Path(target).symlink_to(source)
+
+        target = self.work / f"packages-{number}" / packages.name
+        try:
+            shutil.copytree(
+                packages, target, copy_function=move, ignore_dangling_symlinks=True
+            )
+        except OSError as error:
+            raise RunFailed(f"the packages in {packages} cannot be copied") from error
+        return target
 
     def _run(self, tree: str, over: str, laid: Set[str], gone: Set[str]) -> Results:
         # The same path each time, because the name of a test can contain it.
@@ -144,6 +220,7 @@ class Project:
                 "--continue-on-collection-errors",
             ),
             settings={
+                **self.settings,
                 "PATH": os.pathsep.join([str(python.parent), os.defpath]),
                 "PYTHONPATH": str(scratch),
                 "PYTHONNOUSERSITE": "1",
@@ -172,14 +249,16 @@ class Project:
         return together
 
     def all_results(self, commit: str) -> Results:
-        """All tests on a commit. A run that failed is not tried again."""
+        """All tests on a commit or tree. A run that failed is not tried again."""
 
-        if commit not in self._known:
+        # Two commits with the same files are the same question.
+        tree = git(self.clone, "rev-parse", f"{commit}^{{tree}}").decode().strip()
+        if tree not in self._known:
             try:
-                self._known[commit] = self.results(commit)
+                self._known[tree] = self.results(tree)
             except Exception as error:
-                self._known[commit] = error
-        known = self._known[commit]
+                self._known[tree] = error
+        known = self._known[tree]
         if isinstance(known, Exception):
             raise known
         return known
@@ -202,8 +281,14 @@ class Project:
         return tuple(files) if done.returncode else tree
 
 
-def _count(tests: set[str]) -> str:
-    return f"{len(tests)} test{'' if len(tests) == 1 else 's'}"
+def _count(tests: set[str], word: str = "test") -> str:
+    return f"{len(tests)} {word}{'' if len(tests) == 1 else 's'}"
+
+
+def _files(*runs: Results) -> set[str]:
+    """Where pytest found tests. A file that cannot be loaded has only a result."""
+
+    return {test.split("::")[0] for run in runs for test in run if "::" in test}
 
 
 def _passed(results: Results) -> set[str]:
@@ -257,8 +342,11 @@ def hold(earlier: Results, later: Results, own: Set[str] = frozenset()) -> Answe
     """Rules 3 and 4: does everything that passed still pass, except `own`?"""
 
     held = _passed(earlier) - own
-    if lost := held - _passed(later):
-        text = f"{len(lost)} of {_count(held)} no longer pass:"
+    # Only a part of it can have been skipped, and the rest was fine.
+    skipped = {test for test, end in earlier.items() if end == "skipped"} - own
+    worse = {t for t in skipped if later.get(t) in ("compared", "error", "setup")}
+    if lost := held - _passed(later) | worse:
+        text = f"{len(lost)} of {_count(held | worse)} no longer pass:"
         return _not_passed(text, lost, later)
     unsteady = {test for test, end in earlier.items() if end == UNSTEADY}
     if doubt := unsteady - own - _passed(later):
@@ -269,15 +357,57 @@ def hold(earlier: Results, later: Results, own: Set[str] = frozenset()) -> Answe
     return Answer(State.YES, f"the other tests still pass: {_count(held)}")
 
 
-def _guarded(question: Callable[[], Answer]) -> Answer:
+def new_names(earlier: Results, later: Results) -> tuple[str, ...]:
+    """Say where a file lost names of tests and got others, and what else was lost."""
+
+    def by_file(tests: Set[str]) -> dict[str, set[str]]:
+        found: dict[str, set[str]] = {}
+        for test in tests:
+            file, is_test, _ = test.partition("::")
+            # A file that cannot be loaded has a result of its own. It is not a test.
+            if is_test:
+                found.setdefault(file, set()).add(test)
+        return found
+
+    gone, new = by_file(set(earlier) - set(later)), by_file(set(later) - set(earlier))
+    facts, rest = [], _passed(earlier) - _passed(later)
+    for file in sorted(set(gone) & set(new)):
+        rest -= gone[file]
+        facts.append(
+            f"{file}: {_count(gone[file], 'name')} gone, {len(new[file])} new in the "
+            f"same file, of these passing: {len(new[file] & _passed(later))}. "
+            "A new name can test something else."
+        )
+    if facts and rest:
+        facts.append(f"Besides these, tests that no longer pass: {len(rest)}.")
+    return tuple(facts)
+
+
+def _guarded(question: Callable[[], Answer], settings: Mapping[str, str]) -> Answer:
     # Rule 5: whatever goes wrong in here must never end in a yes.
     try:
-        return question()
+        answer = question()
     except Exception as error:
-        return Answer(State.UNKNOWN, str(error) or type(error).__name__)
+        answer = Answer(State.UNKNOWN, str(error) or type(error).__name__)
+
+    def hidden(text: str) -> str:
+        # The name of a test or a message can contain a value, and that one another.
+        for name, value in sorted(settings.items(), key=lambda s: -len(s[1])):
+            # A shorter one, such as `test` or `1`, is part of too many other words.
+            text = text.replace(value, f"<{name}>") if len(value) > 4 else text
+        return text
+
+    return replace(
+        answer,
+        text=hidden(answer.text),
+        details=tuple(map(hidden, answer.details)),
+        facts=tuple(map(hidden, answer.facts)),
+    )
 
 
-def check_repair(project: Project, commit: str, end: str) -> Mapping[str, Answer]:
+def _questions(
+    project: Project, commit: str, end: str
+) -> Mapping[str, Callable[[], Answer]]:
     parent = full_commit(project.clone, f"{commit}^")
 
     def changed(kind: str) -> set[str]:
@@ -286,22 +416,35 @@ def check_repair(project: Project, commit: str, end: str) -> Mapping[str, Answer
         return {name for name in names.split("\0") if name}
 
     def is_shown() -> Answer:
-        files, after = changed("d"), project.all_results(commit)
-        ran = {test.split("::")[0] for test in after}
-        brought = {name for name in files if is_test_file(Path(name))} | (files & ran)
+        # The older code runs first. Otherwise what the newer code leaves in a database
+        # could make the older code fail, which looks like the fault.
+        earlier, files = project.all_results(parent), changed("d")
+        support = {n for n in files if n in _files(earlier) or is_test_code(Path(n))}
+        gone = {name for name in changed("D") if is_test_code(Path(name))}
+        before: Results = {}
+        if support:
+            before = project.results(parent, commit, support, gone)
+        after = project.all_results(commit)
+        brought = {name for name in files if is_test_file(Path(name))}
+        brought |= files & _files(earlier, after)
         if not brought:
             return Answer(State.NO_TEST, "the commit brings no test")
-        support = {name for name in files if is_test_code(Path(name))}
-        gone = {name for name in changed("D") if is_test_code(Path(name))}
-        before = project.results(parent, commit, support | brought, gone)
-        return shown(brought, project.all_results(parent), before, after)
+        # Only a run tells that a new file with an unusual name has tests.
+        if brought - support:
+            before = project.results(parent, commit, support | brought, gone)
+        return shown(brought, earlier, before, after)
 
     def others_hold() -> Answer:
-        answer = hold(project.all_results(parent), project.all_results(commit))
-        older = {name for name in changed("a") if is_test_code(Path(name))}
+        earlier, later = project.all_results(parent), project.all_results(commit)
+        answer = replace(hold(earlier, later), facts=new_names(earlier, later))
+        # Pytest knows which files have tests. A project can give them any name.
+        ran = _files(earlier, later)
+        older = {n for n in changed("a") if n in ran or is_test_code(Path(n))}
+        # What a new one of these does, it does to all tests beside and below it.
+        older |= {n for n in changed("d") if Path(n).name == "conftest.py"}
         if answer.state is not State.YES or not older:
             return answer
-        text = f"{answer.text}. But it also changes older tests, in:"
+        text = f"{answer.text}. But it also changes older tests or their set-up, in:"
         return replace(answer, text=text, details=tuple(sorted(older)))
 
     def is_alone() -> Answer:
@@ -312,13 +455,13 @@ def check_repair(project: Project, commit: str, end: str) -> Mapping[str, Answer
         own = _passed(project.all_results(commit)) - _passed(
             project.all_results(parent)
         )
-        answer = hold(project.all_results(end), project.results(tree), own)
+        answer = hold(project.all_results(end), project.all_results(tree), own)
         return replace(answer, text=f"no conflict; {answer.text}")
 
     return {
-        "Is the fault shown?": _guarded(is_shown),
-        "Do the other tests hold?": _guarded(others_hold),
-        "Can it be refused alone?": _guarded(is_alone),
+        "Is the fault shown?": is_shown,
+        "Do the other tests hold?": others_hold,
+        "Can it be refused alone?": is_alone,
     }
 
 
@@ -350,27 +493,40 @@ def read_lines(file: Path, commits: Sequence[str]) -> dict[str, Mapping[str, str
     return found
 
 
+def _one_line(title: str) -> str:
+    # A carriage return in it could add a yes for another repair to the copied answer.
+    return "".join(c if c.isprintable() else " " for c in title).strip()
+
+
 def check_repairs(
     project: Project, commits: Sequence[str], lines: Mapping[str, Mapping[str, str]]
 ) -> list[Repair]:
     """Answer the three questions for each commit, the oldest first."""
 
+    asked = [_questions(project, commit, commits[-1]) for commit in commits]
+    answers: list[dict[str, Answer]] = [{} for _ in commits]
+    # One question for all commits, then the next: the last one runs the newest code.
+    for question in asked[0]:
+        for ask, found in zip(asked, answers, strict=True):
+            found[question] = _guarded(ask[question], project.settings)
     return [
         Repair(
             commit,
-            git(project.clone, "log", "-1", "--format=%s", commit).decode().strip(),
+            _one_line(git(project.clone, "log", "-1", "--format=%s", commit).decode()),
             lines.get(commit, {}),
-            check_repair(project, commit, commits[-1]),
+            found,
         )
-        for commit in commits
+        for commit, found in zip(commits, answers, strict=True)
     ]
 
 
-def page(repairs: Sequence[Repair], name: str, start: str) -> str:
+def page(
+    repairs: Sequence[Repair], name: str, start: str, settings: Sequence[str] = ()
+) -> str:
     # Everything from the project is text: rule 9.
     templates = Environment(
         loader=FileSystemLoader(Path(__file__).parent), autoescape=True
     )
     return templates.get_template("page.html").render(
-        repairs=repairs, name=name, start=start
+        repairs=repairs, name=name, start=start, settings=settings
     )

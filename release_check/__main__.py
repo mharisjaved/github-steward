@@ -23,6 +23,7 @@ from release_check.repairs import (
     commits_between,
     page,
     read_lines,
+    read_settings,
 )
 from release_check.score import BadAnswer, score
 
@@ -88,8 +89,11 @@ def _repairs(arguments: argparse.Namespace) -> int:
         raise ValueError("the page may not be written into the project")
     if not target.parent.is_dir():
         raise ValueError(f"no folder for the page: {target.parent}")
+    if target.is_dir():
+        raise ValueError(f"the page is a file, and this is a folder: {target}")
     if not arguments.tests or "" in arguments.tests:
         raise ValueError(f"--tests PATH is missing: {WHY_TESTS}")
+    settings = read_settings(arguments.setting)
     commits = commits_between(folder, arguments.start, arguments.branch)
     lines = read_lines(arguments.lines, commits) if arguments.lines else {}
     # Not in a folder of a project: pytest also looks for settings in the folders above.
@@ -97,14 +101,25 @@ def _repairs(arguments: argparse.Namespace) -> int:
         prefix="repairs-", ignore_cleanup_errors=True
     ) as work:
         project = Project(
-            folder, Path(work), arguments.tests, arguments.python, arguments.seconds
+            folder,
+            Path(work),
+            arguments.tests,
+            arguments.python,
+            arguments.seconds,
+            settings,
         )
         repairs = check_repairs(project, commits, lines)
-    target.write_text(page(repairs, folder.name, arguments.start), encoding="utf-8")
     for repair in repairs:
         print(f"{repair.commit[:7]} {ascii(repair.title)[1:-1]}")
         for question, answer in repair.answers.items():
             print(f"   {question:26}{answer.state}: {ascii(answer.text)[1:-1]}")
+            for fact in answer.facts:
+                print(f"{'':29}{ascii(fact)[1:-1]}")
+    if settings:
+        print(f"The tests were given: {', '.join(settings)}")
+    # After the answers: they took long, and the page can still fail.
+    text = page(repairs, folder.name, arguments.start, tuple(settings))
+    target.write_text(text, encoding="utf-8")
     print(f"The page: {target}")
     return 0
 
@@ -128,9 +143,20 @@ def main(command: Sequence[str] | None = None) -> int:
     repairs.add_argument("--page", type=Path, required=True, help="where it is written")
     repairs.add_argument("--python", type=Path, help="default: its .venv/bin/python")
     repairs.add_argument("--tests", action="append", help=f"required: {WHY_TESTS}")
+    repairs.add_argument(
+        "--setting",
+        action="append",
+        default=[],
+        metavar="NAME[=VALUE]",
+        help="for the tests, such as the address of a throwaway database",
+    )
     repairs.add_argument("--lines", type=Path, help="three plain sentences each, TOML")
     repairs.add_argument("--seconds", type=float, help="for one run, default 120")
-    arguments = parser.parse_args(command)
+    arguments, unknown = parser.parse_known_args(command)
+    if unknown:
+        # Not as they are: with a forgotten `=`, one of them is the value of a setting.
+        names = [text.partition("=")[0] for text in unknown if text.startswith("--")]
+        parser.error(f"{len(unknown)} arguments too many {' '.join(names)}".rstrip())
     try:
         if arguments.command == "repairs":
             return _repairs(arguments)
@@ -142,7 +168,7 @@ def main(command: Sequence[str] | None = None) -> int:
             print(f"{arguments.folder}: {len(files)} changed files")
             return 0
         return _score(version, arguments.folder, arguments.work)
-    except (BadAnswer, RunFailed, ValueError) as error:
+    except (BadAnswer, RunFailed, ValueError, OSError) as error:
         print(f"release_check: {error}", file=sys.stderr)
         return 1
 

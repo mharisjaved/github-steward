@@ -151,6 +151,7 @@ def run_tests(
         *("-q", "--tb=short", *options),
         *tests,
     ]
+    given = kept("PATH", DATABASE_SETTING) if settings is None else settings
     # The database tests refuse to start next to another run on the same server.
     needs_database = any("integration/postgres" in test for test in tests)
     with _one_at_a_time if needs_database else nullcontext():
@@ -158,7 +159,7 @@ def run_tests(
             command,
             copy,
             scratch,
-            kept("PATH", DATABASE_SETTING) if settings is None else settings,
+            {**given, "RELEASE_CHECK_TESTS": json.dumps(list(tests))},
             SECONDS_PER_RUN if seconds is None else seconds,
         )
     try:
