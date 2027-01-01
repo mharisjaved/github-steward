@@ -809,6 +809,33 @@ def test_a_named_status_with_a_similar_name_beside_it(
     assert ("STATUS_AMBIGUITY" in _codes(output)) == (answer == "cannot tell")
 
 
+@pytest.mark.parametrize("state", ["failure", "error", "pending"])
+def test_a_similar_name_can_have_another_length(
+    run: Run, github: FakeGitHub, state: str
+) -> None:
+    github.statuses = [
+        commit_status(2, "Maße", state),
+        commit_status(1, "Masse", "success"),
+    ]
+    for name in ("Masse", "Maße"):
+        _, output, _ = run("--require-status", name)
+        assert (output["answer"], _codes(output)) == (
+            "cannot tell",
+            ["STATUS_AMBIGUITY"],
+        )
+
+
+def test_only_the_last_state_of_a_similar_name_counts(
+    run: Run, github: FakeGitHub
+) -> None:
+    github.statuses = [
+        commit_status(3, "PRÜFUNG", "success"),
+        commit_status(2, "PRÜFUNG", "failure"),
+        commit_status(1, "prüfung", "success"),
+    ]
+    assert run("--require-status", "prüfung")[1]["answer"] == "ready"
+
+
 @pytest.mark.parametrize(
     ("states", "answer"),
     [
