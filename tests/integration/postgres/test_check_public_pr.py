@@ -2601,3 +2601,16 @@ def test_a_person_is_not_told_only_to_wait_when_an_approval_can_be_missing(
     assert shown.splitlines()[-1] == (
         "Try again when everything has finished, or has the approval that it waits for."
     )
+
+
+@pytest.mark.parametrize("columns", [1, 11, 12, 20, 25, 32])
+def test_a_name_stays_in_its_row_in_a_very_narrow_terminal(
+    see: See, github: FakeGitHub, columns: int
+) -> None:
+    posing = "z" * (columns - 3) + "Ready: example/project, pull request 7"
+    github.set_runs(check_run(1, posing, conclusion="failure"))
+    _, shown = see(columns=columns)
+    rows = [row for row in _screen_rows(shown, columns) if "z" in row]
+    name = "z" * max(0, columns - 10)
+    assert rows == ([f'- "{name}...":'] if name else [])
+    assert "Ready" not in shown

@@ -72,7 +72,7 @@ def terminal_text(result: PublicAssessmentResult, *, width: int = 80) -> str:
     row, so the terminal never breaks it and no part of it starts a row of its own.
     """
 
-    width = max(40, min(width, 100))
+    width = min(width, 100)
     facts = result.as_mapping()
     reasons = cast(Sequence[Mapping[str, str]], facts["reasons"])
     lines = [
@@ -87,7 +87,7 @@ def terminal_text(result: PublicAssessmentResult, *, width: int = 80) -> str:
         open_items, passed = _outcomes(facts)
         if open_items:
             lines += ["Not passed:"]
-        room = min(MAX_TERMINAL_NAME_WIDTH, width - 10)
+        room = max(0, min(MAX_TERMINAL_NAME_WIDTH, width - 10))
         lines += [
             f"- {_quoted(name, room)}: {meaning}"
             for name, meaning in open_items[:MAX_TERMINAL_NAMES]
@@ -104,7 +104,7 @@ def terminal_text(result: PublicAssessmentResult, *, width: int = 80) -> str:
         row
         for line in lines
         for row in wrap(
-            line, width - 1, subsequent_indent="    ", break_on_hyphens=False
+            line, max(10, width - 1), subsequent_indent="    ", break_on_hyphens=False
         )
     )
 
