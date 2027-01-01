@@ -252,7 +252,8 @@ def _main_check(arguments: argparse.Namespace, hold: Callable[[], None]) -> int:
     try:
         # Opened first and only once: a wrong path must not cost GitHub requests.
         path = os.devnull if arguments.report is None else arguments.report
-        report = open(path, "a", encoding="utf-8")  # noqa: SIM115
+        # Without a buffer, closing it after a stop cannot wait for a reader again.
+        report = open(path, "ab", buffering=0)  # noqa: SIM115
     except OSError:
         _say_no_answer("INVALID_REQUEST", person)
         print(_REPORT_FAILED, file=sys.stderr)
@@ -276,12 +277,16 @@ def _main_check(arguments: argparse.Namespace, hold: Callable[[], None]) -> int:
         hold()
         try:
             with report:
-                report.write(
+                text = (
                     f"## Pull request {target.pull_number}: no answer\n\n"
                     "- the check stopped before it could give one\n\n"
                     if result is None
                     else markdown_report(result)
                 )
+                rest = memoryview(text.encode("utf-8"))
+                while rest:
+                    # A pipe can take less than all of it.
+                    rest = rest[report.write(rest) :]
         except OSError:
             print(_REPORT_FAILED, file=sys.stderr)
             written = False
@@ -330,11 +335,11 @@ def _end_like_by_hand() -> Iterator[Callable[[], None]]:
     """Let SIGTERM stop the check as Ctrl+C does, so that the report is written.
 
     After the given function is called, the first stop waits until the end of the block.
-    A second one does not: whoever reads the report may never come.
+    A second one never does: whoever reads the report may never come.
     """
 
     held = False
-    waiting: list[int] = []
+    stops: list[int] = []
 
     def hold() -> None:
         nonlocal held
@@ -346,9 +351,9 @@ def _end_like_by_hand() -> Iterator[Callable[[], None]]:
         raise SystemExit(128 + number)
 
     def stop(number: int, _: object) -> None:
-        if not held or waiting:
+        stops.append(number)
+        if not held or len(stops) > 1:
             end(number)
-        waiting.append(number)
 
     # Python allows this only in the main thread. A caller's own choice stays.
     usual: dict[signal.Signals, Any] = {
@@ -367,8 +372,8 @@ def _end_like_by_hand() -> Iterator[Callable[[], None]]:
     finally:
         for number in replaced:
             signal.signal(number, usual[number])
-    if waiting:
-        end(waiting[0])
+    if stops:
+        end(stops[0])
 
 
 def main(argv: Sequence[str] | None = None) -> int:

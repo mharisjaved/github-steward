@@ -10,7 +10,7 @@ import signal
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
@@ -39,7 +39,10 @@ from github_steward.adapters.postgres.metadata import (
     preparedness_profile,
 )
 from github_steward.application import preparedness
-from github_steward.application.public_assessment import REASON_MEANINGS
+from github_steward.application.public_assessment import (
+    REASON_MEANINGS,
+    PublicAssessmentResult,
+)
 from github_steward.application.public_report import markdown_report
 from github_steward.domain.preparedness import PreparednessReasonCode
 
@@ -1901,6 +1904,80 @@ def test_a_second_stop_does_not_wait_for_the_report(
     monkeypatch.setattr(cli, "markdown_report", twice)
     with pytest.raises(KeyboardInterrupt):
         run("--report", str(tmp_path / "report.md"))
+
+
+@contextmanager
+def _full_pipe(path: Path) -> Iterator[int]:
+    """A pipe that is open for reading, but nobody reads."""
+
+    os.mkfifo(path)
+    reader = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    with suppress(BlockingIOError):
+        while True:
+            os.write(reader, b"x" * 65_536)
+    try:
+        yield reader
+    finally:
+        os.close(reader)
+
+
+@contextmanager
+def _stop_until_it_ends(reader: int, blocked: Event) -> Iterator[list[int]]:
+    """Once `blocked` is set, stop again and again. After five, empty the pipe."""
+
+    ended = Event()
+    sent: list[int] = []
+
+    def stops() -> None:
+        blocked.wait(20)
+        while not ended.wait(0.3):
+            if len(sent) < 5:
+                sent.append(signal.SIGINT)
+                os.kill(os.getpid(), signal.SIGINT)
+            else:
+                with suppress(BlockingIOError):
+                    os.read(reader, 1_000_000)
+
+    other = Thread(target=stops)
+    other.start()
+    try:
+        with pytest.raises((KeyboardInterrupt, SystemExit)):
+            yield sent
+        ended.set()
+    finally:
+        ended.set()
+        other.join()
+
+
+@pytest.mark.usefixtures("usual_signals")
+@pytest.mark.parametrize("first", ["before the answer", "after saving"])
+def test_a_second_stop_ends_a_report_that_nobody_reads(
+    run: Run,
+    github: FakeGitHub,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    first: str,
+) -> None:
+    blocked = Event()
+    if first == "before the answer":
+
+        def stop(_: httpx.Request) -> httpx.Response:
+            blocked.set()
+            signal.raise_signal(signal.SIGTERM)
+            raise AssertionError("the signal was not handled")
+
+        github._answer = stop  # type: ignore[method-assign, assignment]
+    else:
+
+        def writing(result: PublicAssessmentResult) -> str:
+            blocked.set()
+            return markdown_report(result)
+
+        monkeypatch.setattr(cli, "markdown_report", writing)
+    pipe = tmp_path / "pipe"
+    with _full_pipe(pipe) as reader, _stop_until_it_ends(reader, blocked) as sent:
+        run("--report", str(pipe))
+    assert len(sent) == (1 if first == "before the answer" else 2)
 
 
 def test_a_check_that_is_told_to_end_says_so_in_its_report(
