@@ -601,6 +601,19 @@ def test_6_7_no_key_and_no_ignored_file_gets_out(planted: Planted) -> None:
     assert answers[ALONE].state is State.YES
 
 
+@pytest.mark.parametrize("named", ["{}/tests", "{}/tests/a.py::test_a", "../project"])
+def test_6_tests_outside_the_copy_are_refused(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], named: str
+) -> None:
+    touch = "def test_a():\n    open(__file__ + '.touched', 'w').close()\n"
+    commit(project, "settings", {"pytest.ini": SETTINGS, "tests/a.py": touch})
+    repair(project)
+    before = _everything(project)
+    status = run(*on(project, tmp_path / "page", "--tests", named.format(project)))
+    assert (status, _everything(project) == before) == (1, True)
+    assert "a path inside the project" in capsys.readouterr().err
+
+
 def test_7_an_installed_package_finds_no_file_with_keys(planted: Planted) -> None:
     assert "passed before as well" in planted["finds keys from a package"][SHOWN].text
 

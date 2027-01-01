@@ -107,6 +107,13 @@ class Project:
         seconds: float | None = None,
         settings: Mapping[str, str] | None = None,
     ) -> None:
+        for name in tests:
+            path = Path(name.split("::")[0])
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError(
+                    f"--tests {name}: name it as a path inside the project, because "
+                    "only a copy of the project is tested"
+                )
         self.folder, self.work = folder.resolve(), work.resolve()
         self.tests, self.seconds = tests, seconds
         self.settings = settings or {}
