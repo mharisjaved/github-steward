@@ -31,7 +31,8 @@ One commit is one repair and brings its own test.
 1. **Shown** means: at least one test in the files that the commit changes fails on the code before and
    passes on the commit, twice, each time in a fresh copy. For the run before, only the test
    files of the commit are laid over the older code. All tests run each time, because one test can
-   depend on what another one loads. "All tests" always means those named with `--tests`.
+   depend on what another one loads. The same files are not tried a third time: without the last
+   repair, the code is the code before it. "All tests" always means those named with `--tests`.
 2. A commit that brings no test file gets `no test`. If its test passed before as well, fails after, was
    skipped, or could not start on the code before, the answer is never `yes`.
 3. A test that passed on the commit before and fails now is named beside the commit that broke it. So is one
@@ -63,7 +64,9 @@ Tests that need a database get a throwaway one on this computer, a new one for e
 --setting TEST_DATABASE_URL=postgresql://tester@127.0.0.1:5432/postgres
 ```
 
-All runs share it, one after the other. The older code of a repair runs before the newer, and the third
+All runs share it, one after the other and never at the same time. Two runs at once could take each
+other's port, file or database, and a test that fails because of that looks like a fault. So the time
+is that of the named tests, twice for each of three results of a repair: name only those that matter. The older code of a repair runs before the newer, and the third
 question comes last, so that what newer code leaves behind does not look like a fault of the older.
 
 `--lines FILE` adds three plain sentences for a repair:

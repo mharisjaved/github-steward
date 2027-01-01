@@ -215,14 +215,16 @@ class Project:
         return together
 
     def all_results(self, commit: str) -> Results:
-        """All tests on a commit. A run that failed is not tried again."""
+        """All tests on a commit or tree. A run that failed is not tried again."""
 
-        if commit not in self._known:
+        # Two commits with the same files are the same question.
+        tree = git(self.clone, "rev-parse", f"{commit}^{{tree}}").decode().strip()
+        if tree not in self._known:
             try:
-                self._known[commit] = self.results(commit)
+                self._known[tree] = self.results(tree)
             except Exception as error:
-                self._known[commit] = error
-        known = self._known[commit]
+                self._known[tree] = error
+        known = self._known[tree]
         if isinstance(known, Exception):
             raise known
         return known
@@ -374,7 +376,7 @@ def _questions(
         own = _passed(project.all_results(commit)) - _passed(
             project.all_results(parent)
         )
-        answer = hold(project.all_results(end), project.results(tree), own)
+        answer = hold(project.all_results(end), project.all_results(tree), own)
         return replace(answer, text=f"no conflict; {answer.text}")
 
     return {

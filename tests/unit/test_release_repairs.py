@@ -2,15 +2,17 @@
 
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.sample_project import git, make_project, project
 
 from release_check.__main__ import main
-from release_check.copies import RunFailed
+from release_check.copies import RunFailed, run_tests
 from release_check.copies import git as read_git
 from release_check.repairs import (
     UNSTEADY,
@@ -360,6 +362,34 @@ def test_3_a_lost_test_is_named_beside_its_commit(
     answer = planted[name][OTHERS]
     assert answer.state is State.NO
     assert answer.details == (f"tests/unit/test_old.py::test_two {end}",)
+
+
+def test_1_4_each_result_has_two_runs_and_no_third(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second commit has the files of the start again, and it brings the fault back."""
+
+    fault = (project / CODE).read_text()
+    old = {"tests/unit/test_old.py": OLD_TEST, "pytest.ini": SETTINGS}
+    commit(project, "a test", old)
+    first = repair(project)
+    git(project, "rm", "-q", NEW)
+    second = commit(project, "back", {CODE: fault})
+    runs: Counter[str] = Counter()
+
+    def run(copy: Path, *rest: Any, **more: Any) -> Mapping[str, str]:
+        files = sorted(path for path in copy.rglob("*") if path.is_file())
+        runs["".join(path.read_text() for path in files)] += 1
+        return run_tests(copy, *rest, **more)
+
+    monkeypatch.setattr("release_check.repairs.run_tests", run)
+    (tmp_path / "work").mkdir()
+    studied = Project(project, tmp_path / "work", TESTS, Path(sys.executable))
+    found = check_repairs(studied, [first, second], {})
+    # The start, the older code with the new test, and the repair.
+    assert sorted(runs.values()) == [2, 2, 2]
+    assert found[0].answers[SHOWN].state is State.YES
+    assert found[1].answers[OTHERS].details == (f"{NEW}::test_three does not run",)
 
 
 def test_3_an_older_test_that_changes_is_named(planted: Planted) -> None:
