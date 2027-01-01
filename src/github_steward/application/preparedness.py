@@ -459,8 +459,9 @@ def _normalize_facets(
         for item in _array(acquired[EvidenceFacet.COMMITS].value, "commits")
     )
     reviews = normalize_reviews(
-        _review(_object(item, "review"), target)
+        review
         for item in _array(acquired[EvidenceFacet.REVIEWS].value, "reviews")
+        if (review := _review(_object(item, "review"), target)) is not None
     )
     requested = _requested_reviewers(
         _object(
@@ -679,13 +680,18 @@ def _status(value: Mapping[str, object], head_sha: str) -> NormalizedCommitStatu
     )
 
 
-def _review(value: Mapping[str, object], target: RepositoryTarget) -> NormalizedReview:
-    user = _object(value.get("user"), "review user")
+def _review(
+    value: Mapping[str, object], target: RepositoryTarget
+) -> NormalizedReview | None:
     pull_request_url = _text(value.get("pull_request_url"), "review pull_request_url")
     if not _canonical_pull_request_url(pull_request_url, target):
         raise EvidenceNormalizationError(
             "review pull_request_url did not match requested pull request"
         )
+    if value.get("user") is None and value.get("state") == "COMMENTED":
+        # The account was deleted. A comment never counts, so nothing is missed.
+        return None
+    user = _object(value.get("user"), "review user")
     dismissed = value.get("dismisses_review_id")
     return NormalizedReview(
         review_id=_positive(value.get("id"), "review id"),

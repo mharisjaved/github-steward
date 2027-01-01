@@ -426,6 +426,43 @@ def test_any_other_review_without_a_commit_cannot_be_told(
     assert "REVIEW_AMBIGUITY" in _codes(run()[1])
 
 
+@pytest.mark.parametrize("seen_before", [False, True])
+@pytest.mark.parametrize("without", [(), TIME_AND_COMMIT])
+def test_a_comment_of_a_deleted_account_does_not_count(
+    run: Run, github: FakeGitHub, seen_before: bool, without: tuple[str, ...]
+) -> None:
+    comment, approval = review(5, 8, "COMMENTED"), review(6, 9, "APPROVED", minute=1)
+    github.reviews = [comment, approval]
+    if seen_before:
+        assert run()[1]["answer"] == "ready"
+    comment |= dict.fromkeys(("user", *without))
+    for _ in range(2):
+        assert run()[1]["answer"] == "ready"
+    github.reviews.append(review(7, 9, "CHANGES_REQUESTED", minute=2))
+    for _ in range(2):
+        assert run()[1]["answer"] == "not ready"
+
+
+@pytest.mark.parametrize(
+    "state", ["APPROVED", "CHANGES_REQUESTED", "DISMISSED", "PENDING"]
+)
+def test_any_other_review_of_a_deleted_account_cannot_be_told(
+    run: Run, github: FakeGitHub, state: str
+) -> None:
+    github.reviews = [review(5, 8, state) | {"user": None}, review(6, 9, "APPROVED")]
+    _, output, _ = run()
+    assert (output["answer"], output["saved"]) == ("cannot tell", False)
+    assert _codes(output) == ["EVIDENCE_MALFORMED_RESPONSE"]
+
+
+def test_a_comment_of_a_deleted_account_still_belongs_to_this_pull_request(
+    run: Run, github: FakeGitHub
+) -> None:
+    comment = review(5, 8, "COMMENTED") | {"user": None}
+    github.reviews = [comment | {"pull_request_url": "https://api.github.com/x"}]
+    assert run()[1]["answer"] == "cannot tell"
+
+
 @pytest.mark.parametrize("without", [("submitted_at",), ("commit_id", "submitted_at")])
 def test_a_comment_without_a_time_does_not_block_a_later_check(
     run: Run, github: FakeGitHub, without: tuple[str, ...]

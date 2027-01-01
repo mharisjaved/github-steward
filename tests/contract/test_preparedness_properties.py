@@ -1196,6 +1196,21 @@ def test_a_comment_without_commit_and_time_has_no_place_in_the_order() -> None:
     assert compare_source_order(before, both) is SourceOrderRelation.PROGRESSION
 
 
+def test_only_a_comment_can_get_another_writer() -> None:
+    for state, relation in (
+        ("COMMENTED", SourceOrderRelation.REPLAY),
+        ("APPROVED", SourceOrderRelation.INCOMPARABLE),
+        ("CHANGES_REQUESTED", SourceOrderRelation.INCOMPARABLE),
+        ("DISMISSED", SourceOrderRelation.INCOMPARABLE),
+    ):
+        one, other = (
+            _view(reviews=(_review(1, state, reviewer_id=reviewer),))
+            for reviewer in (10, 11)
+        )
+        assert compare_source_order(one, other) is relation
+        assert compare_source_order(other, one) is relation
+
+
 def test_review_facet_history_progression_regression_and_ambiguity() -> None:
     first = _review(1, "CHANGES_REQUESTED")
     current = _view(reviews=(first,))

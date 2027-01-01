@@ -1426,11 +1426,14 @@ def _has_a_place(review: NormalizedReview) -> bool:
 
 
 def _without_comment_commit(review: NormalizedReview) -> NormalizedReview:
-    """A comment never counts, and GitHub does not always name its commit or time."""
+    """A comment never counts, and GitHub does not always name its commit or time.
+
+    When its account is deleted, its writer can change.
+    """
 
     if review.state != "COMMENTED":
         return review
-    return replace(review, commit_id=None, submitted_at=None)
+    return replace(review, reviewer_id=1, commit_id=None, submitted_at=None)
 
 
 def _became_dismissed(before: NormalizedReview, after: NormalizedReview) -> bool:
