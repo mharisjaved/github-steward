@@ -5,7 +5,7 @@ the token holder of [decision 6](0006-read-only-separate-token-holder.md).
 
 ## Situation
 
-Of about 24,000 lines, a check and the proof program used about 9,000. The rest was a full service, written
+Of about 25,000 lines, a check and the proof program used about 10,000. The rest was a full service, written
 and tested in parts that nothing started. It held almost all known faults, and everybody who installed
 Steward also got its packages.
 
