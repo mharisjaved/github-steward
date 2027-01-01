@@ -18,6 +18,7 @@ ELSEWHERE = "code from elsewhere"
 _results: dict[str, str] = {}
 _compared: set[str] = set()
 _finished: set[str] = set()
+_ended_here: set[str] = set()
 _stopped: list[str] = []
 
 
@@ -57,13 +58,15 @@ def _failed_at_its_comparison(
 def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    _ended_here.add(item.nodeid)
     if call.excinfo and _failed_at_its_comparison(call.excinfo, item):
         _compared.add(item.nodeid)
     return (yield)
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
-    if report.when == "teardown":
+    # In another process, nobody sees which code was loaded and how a test failed.
+    if report.when == "teardown" and report.nodeid in _ended_here:
         _finished.add(report.nodeid)
     if report.skipped:
         outcome = "skipped"
@@ -95,7 +98,9 @@ def pytest_collection(session: pytest.Session) -> None:
     session.config.args = json.loads(os.environ["RELEASE_CHECK_TESTS"])
 
 
-def pytest_configure() -> None:
+def pytest_configure(config: pytest.Config) -> None:
+    # Without this, pytest-xdist gives the tests to other processes.
+    config.option.dist = "no"
     # Not SIGINT: a program started in the background ignores it.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
 
@@ -131,8 +136,7 @@ def _code_from(project: Path, copy: Path) -> str | None:
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    # Only a run that went through all its tests counts. In a run with several
-    # processes, the first one has all the reports.
+    # Only a run that went through all its tests in this process counts.
     stopped = exitstatus not in (0, 1, 5) or session.shouldstop or session.shouldfail
     unfinished = _stopped or {item.nodeid for item in session.items} - _finished
     if stopped or unfinished or hasattr(session.config, "workerinput"):

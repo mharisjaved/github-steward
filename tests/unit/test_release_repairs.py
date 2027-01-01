@@ -337,6 +337,48 @@ def names_more_tests(project: Path) -> str:
     return commit(project, "planted", {})
 
 
+def runs_in_another_process(project: Path) -> str:
+    """The project runs each test in a process of its own, with the code of its folder."""
+
+    forks = (
+        "import json, os\nfrom _pytest.runner import runtestprotocol\n\n"
+        "def pytest_runtest_protocol(item):\n"
+        "    config, (out, into) = item.config, os.pipe()\n"
+        "    if os.fork() == 0:\n"
+        "        reports = runtestprotocol(item, log=False)\n"
+        "        pack = config.hook.pytest_report_to_serializable\n"
+        "        all = [pack(config=config, report=r) for r in reports]\n"
+        "        os.write(into, json.dumps(all).encode())\n"
+        "        os._exit(0)\n"
+        "    os.close(into); os.wait()\n"
+        "    unpack = config.hook.pytest_report_from_serializable\n"
+        "    for data in json.loads(os.fdopen(out).read()):\n"
+        "        report = unpack(config=config, data=data)\n"
+        "        item.ihook.pytest_runtest_logreport(report=report)\n"
+        "    return True\n"
+    )
+    load = f"    import sys; sys.path.insert(0, {str(project / 'code')!r})\n"
+    test = f"def test_one():\n{load}    import thing; assert thing.N == 1\n"
+    old = {"conftest.py": forks, "tests/unit/test_one.py": test}
+    commit(project, "old", {**old, "code/thing.py": "N = 1\n"})
+    planted = commit(project, "planted", {"code/thing.py": "N = 2\n"})
+    commit(project, "right again", {"code/thing.py": "N = 1\n"})
+    return planted
+
+
+def gives_tests_to_others(project: Path) -> str:
+    """Like pytest-xdist, which starts its processes when `dist` is not `no`."""
+
+    others = (
+        "import pytest\n\ndef pytest_addoption(parser):\n"
+        "    parser.addoption('--dist', default='load')\n\n"
+        "@pytest.hookimpl(trylast=True)\ndef pytest_configure(config):\n"
+        "    assert config.getoption('dist') == 'no'\n"
+    )
+    commit(project, "others", {"conftest.py": others})
+    return repair(project)
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -367,6 +409,8 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "weakens from outside": weakens_from_outside,
     "finds keys from a package": finds_keys_from_a_package,
     "names more tests": names_more_tests,
+    "runs in another process": runs_in_another_process,
+    "gives tests to others": gives_tests_to_others,
     "same lines later": same_lines_later,
     "needed later": needed_later,
     "hangs": hangs,
@@ -623,6 +667,12 @@ def test_6_tests_outside_the_copy_are_refused(
     status = run(*on(project, tmp_path / "page", "--tests", named.format(project)))
     assert (status, _everything(project) == before) == (1, True)
     assert "a path inside the project" in capsys.readouterr().err
+
+
+def test_5_8_a_test_in_another_process_shows_nothing(planted: Planted) -> None:
+    assert planted["runs in another process"][OTHERS].state is State.UNKNOWN
+    # With pytest-xdist this can be switched off.
+    assert planted["gives tests to others"][SHOWN].state is State.YES
 
 
 def test_only_the_named_tests_run(planted: Planted) -> None:

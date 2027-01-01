@@ -59,7 +59,8 @@ One commit is one repair and brings its own test.
    refusal and not a warning, because a warning comes after the tests have the secret.
 8. The code that is tested is the copy. An installed link to the project's folder, as `uv sync` makes, is
    turned to the copy. If a test loads code from the folder all the same, or a module among the installed
-   packages that the copy has as well, the run does not count.
+   packages that the copy has as well, the run does not count. Only the process of pytest is watched, so
+   pytest-xdist is switched off, and a run that gives its tests to other processes does not count.
 9. Titles, test names and messages from the project are shown as text, never as HTML.
 
 `--tests PATH` is required, is a path inside the project, and can be repeated: name the tests that touch nothing real, because others could
