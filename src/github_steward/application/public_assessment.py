@@ -12,6 +12,7 @@ from github_steward.application.preparedness import DeterministicPreparednessPip
 from github_steward.domain.acquisition import (
     API_VERSION,
     CoherentAnalysisView,
+    PullRequestAnchor,
     RepositoryTarget,
 )
 from github_steward.domain.canonical import CanonicalEnvelope, Digest
@@ -93,11 +94,26 @@ REASON_MEANINGS: Final[Mapping[PreparednessReasonCode, str]] = {
     _R.REQUIRED_STATUS_ERROR: "a required commit status had an error",
     _R.CURRENT_HEAD_CHANGES_REQUESTED: "a reviewer asked for changes",
 }
+# These doubts concern one kind of fact. Any other doubt concerns the whole reading, and
+# then nothing that was read is certain.
+_DOUBTS_ABOUT_ONE_KIND: Final = frozenset(
+    {
+        _R.CHECK_AMBIGUITY,
+        _R.WORKFLOW_AMBIGUITY,
+        _R.STATUS_AMBIGUITY,
+        _R.REVIEW_AMBIGUITY,
+        _R.NO_CHECKS_REPORTED,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
 class PublicAssessmentResult:
-    """One answer, or the reason why the evidence could not be read."""
+    """One answer, or the reason why the evidence could not be read.
+
+    `certain` names blockers that are known although the answer is `cannot tell`. Only the
+    texts for people show it: it is no reason for the answer, so the JSON leaves it out.
+    """
 
     target: RepositoryTarget
     rules: str
@@ -106,6 +122,7 @@ class PublicAssessmentResult:
     failure: PreparednessReasonCode | None = None
     failure_detail: str | None = None
     retry_at: datetime | None = None
+    certain: tuple[PreparednessReasonCode, ...] = ()
 
     @property
     def answer(self) -> str:
@@ -237,6 +254,7 @@ class PublicPullRequestAssessmentService:
             rules,
             assessment=outcome.assessment,
             assessment_id=outcome.assessment_id,
+            certain=_certain_blockers(outcome.assessment, anchor),
         )
 
     def _save_rules(
@@ -302,6 +320,21 @@ def public_configuration_digest(
             "api_version": API_VERSION,
         }
     ).digest
+
+
+def _certain_blockers(
+    assessment: PreparednessAssessment | None, anchor: PullRequestAnchor
+) -> tuple[PreparednessReasonCode, ...]:
+    """Name a closed or draft pull request that a doubt keeps out of the reasons."""
+
+    if (
+        assessment is None
+        or assessment.verdict is not PreparednessVerdict.INDETERMINATE
+        or not _DOUBTS_ABOUT_ONE_KIND.issuperset(assessment.reason_codes)
+    ):
+        return ()
+    closed = (_R.PR_CLOSED,) if anchor.state == "closed" else ()
+    return (*closed, _R.PR_DRAFT) if anchor.draft else closed
 
 
 def _retry_at(exc: CoherentAcquisitionFailure, now: datetime) -> datetime | None:

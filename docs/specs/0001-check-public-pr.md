@@ -38,6 +38,9 @@ that counted, and whether the answer was saved.
    `cannot tell`. The same goes for a name with the character NUL, which cannot be saved.
 3. Doubt wins over a blocker: if any fact is doubtful, the answer is `cannot tell`, even
    when a check has failed. So a draft without any checks also gets `cannot tell`.
+   If the doubt is only about checks, workflows, statuses or reviews, it is still certain that the pull
+   request is closed or a draft. The text in a terminal and the report then say so beside the doubt. The
+   answer, its reasons and the JSON stay the same.
 4. Blockers are: closed, draft, changes requested on the current commit, or a check or
    status that is missing, running or failed.
 5. Without named requirements, everything that reported on the current commit must have

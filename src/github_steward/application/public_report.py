@@ -42,6 +42,8 @@ def markdown_report(result: PublicAssessmentResult) -> str:
     reasons = cast(Sequence[Mapping[str, str]], facts["reasons"])
     lines = [f"## Pull request {result.target.pull_number}: {result.answer}", ""]
     lines += [f"- {reason['meaning']}" for reason in reasons]
+    for known in _certain(result):
+        lines += ["", known]
     if result.retry_at is not None:
         lines += ["", f"Try again after {_minute(result.retry_at):%Y-%m-%d %H:%M} UTC."]
     if result.assessment is not None:
@@ -76,6 +78,7 @@ def terminal_text(result: PublicAssessmentResult, *, width: int = 80) -> str:
         f"pull request {result.target.pull_number}"
     ]
     lines += [f"- {reason['meaning']}" for reason in reasons]
+    lines += _certain(result)
     if result.failure_detail is not None:
         lines += [f"Detail: {_visible(result.failure_detail, MAX_DETAIL_WIDTH)}"]
     if result.assessment is not None:
@@ -102,6 +105,10 @@ def terminal_text(result: PublicAssessmentResult, *, width: int = 80) -> str:
             line, width - 1, subsequent_indent="    ", break_on_hyphens=False
         )
     )
+
+
+def _certain(result: PublicAssessmentResult) -> list[str]:
+    return [f"Known for certain: {REASON_MEANINGS[code]}." for code in result.certain]
 
 
 def _next_step(

@@ -2151,3 +2151,60 @@ def test_a_name_that_the_terminal_cannot_show_does_not_lose_the_answer(
     code, shown = see(encoding="ascii")
     assert code == 0
     assert '- "pr?fen ?": a required check did not pass\n' in shown
+
+
+@pytest.mark.parametrize(
+    ("facts", "known"),
+    [
+        ({"state": "closed"}, ["the pull request is closed"]),
+        ({"draft": True}, ["the pull request is a draft"]),
+        (
+            {"state": "closed", "draft": True},
+            ["the pull request is closed", "the pull request is a draft"],
+        ),
+        ({}, []),
+    ],
+)
+def test_a_person_is_told_a_certain_blocker_beside_a_doubt(
+    run: Run,
+    see: See,
+    github: FakeGitHub,
+    tmp_path: Path,
+    facts: dict[str, object],
+    known: list[str],
+) -> None:
+    github.set_runs()
+    github.statuses = []
+    github.pull |= facts
+    report = tmp_path / "report.md"
+    certain = [f"Known for certain: {fact}.\n" for fact in known]
+    assert see("--report", str(report)) == (
+        0,
+        "Cannot tell: example/project, pull request 7\n"
+        "- no check has reported, so nothing shows that it works\n"
+        f"{''.join(certain)}"
+        "Checks that passed: 0\n"
+        f"Judged commit: {HEAD}\n",
+    )
+    written = report.read_text("utf-8")
+    assert written.count("Known for certain") == len(known)
+    assert all(f"\n{line}\n" in written for line in certain)
+    # A program gets the same answer and fields as without the closed or draft state.
+    _, output, _ = run()
+    assert (output["answer"], _codes(output)) == ("cannot tell", ["NO_CHECKS_REPORTED"])
+    assert set(output) == {
+        *("answer", "assessment_id", "checks", "evidence_read_at", "head_sha"),
+        *("pull_request_number", "reasons", "repository", "rules", "saved", "statuses"),
+    }
+
+
+def test_nothing_is_called_certain_when_the_whole_reading_is_in_doubt(
+    see: See, github: FakeGitHub
+) -> None:
+    github.pull["updated_at"] = "2026-12-26T10:05:00Z"
+    assert see()[1].startswith("Ready: ")
+    # An older look: the pull request may have been opened again since.
+    github.pull |= {"state": "closed", "updated_at": "2026-12-26T10:00:00Z"}
+    _, shown = see()
+    assert "- the evidence could not be ordered safely\n" in shown
+    assert "closed" not in shown
