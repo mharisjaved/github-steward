@@ -47,7 +47,8 @@ the commit that was judged, and whether it was saved.
    GitHub ignores the case of a status name, but how it does so is only known for A to Z.
    So names that differ in anything else are different statuses, and none hides another.
    If a status similar to a named one (`PRÜFUNG` beside `prüfung`) has another state, or is
-   the only one of the two that reported, the answer is `cannot tell`.
+   the only one of the two that reported, the answer is `cannot tell`. If both are named,
+   each of them must have passed, as when nothing is named.
    A workflow on GitHub that never started a job shows no check, so the state of each
    workflow counts too. Not finished, waiting for approval, and failed before its first
    check are `not ready`. Cancelled or not passed, while no check shows it, is `cannot tell`,

@@ -809,6 +809,26 @@ def test_a_named_status_with_a_similar_name_beside_it(
     assert ("STATUS_AMBIGUITY" in _codes(output)) == (answer == "cannot tell")
 
 
+@pytest.mark.parametrize(
+    ("states", "answer"),
+    [
+        ({"prüfung": "success", "PRÜFUNG": "failure"}, "not ready"),
+        ({"prüfung": "failure", "PRÜFUNG": "success"}, "not ready"),
+        ({"PRÜFUNG": "success"}, "not ready"),
+        ({"prüfung": "success", "PRÜFUNG": "success"}, "ready"),
+    ],
+)
+def test_two_similar_names_that_are_both_named_must_both_have_passed(
+    run: Run, github: FakeGitHub, states: dict[str, str], answer: str
+) -> None:
+    github.statuses = [
+        commit_status(number, name, state)
+        for number, (name, state) in enumerate(states.items(), start=1)
+    ]
+    both = ("--require-status", "prüfung", "--require-status", "PRÜFUNG")
+    assert run(*both)[1]["answer"] == answer
+
+
 def test_a_shorter_status_name_that_an_older_version_saved_blocks_no_later_check(
     run: Run, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
