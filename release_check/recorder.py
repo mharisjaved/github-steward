@@ -36,10 +36,11 @@ def is_test_code(path: Path) -> bool:
 
 
 def _failed_at_its_comparison(
-    excinfo: pytest.ExceptionInfo[BaseException], root: Path
+    excinfo: pytest.ExceptionInfo[BaseException], item: pytest.Item
 ) -> bool:
     if not excinfo.errisinstance((AssertionError, pytest.fail.Exception)):
         return False
+    root = item.config.rootpath
     inside = [
         path
         for entry in excinfo.traceback
@@ -47,14 +48,16 @@ def _failed_at_its_comparison(
     ]
     # Once the program is involved, it is a crash: its own assertion, or a stand-in in the
     # test that got a call it does not know.
-    return bool(inside) and all(is_test_code(path.relative_to(root)) for path in inside)
+    return bool(inside) and all(
+        path == item.path or is_test_code(path.relative_to(root)) for path in inside
+    )
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
-    if call.excinfo and _failed_at_its_comparison(call.excinfo, item.config.rootpath):
+    if call.excinfo and _failed_at_its_comparison(call.excinfo, item):
         _compared.add(item.nodeid)
     return (yield)
 

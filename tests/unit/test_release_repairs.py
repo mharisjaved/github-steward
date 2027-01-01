@@ -42,7 +42,7 @@ GOOD_TEST = (
 SETTINGS = "[pytest]\naddopts = -p no:hypothesispytest -p no:pytest_cov\n"
 MARK = "SKIP = __import__('pytest').mark.skip\n"
 
-TESTS = ("tests",)
+TESTS = ("tests", "polls")
 
 # An address, a word and a taken-over name, as a person may give them.
 GIVEN = (
@@ -266,6 +266,34 @@ def leaves_tests_out(project: Path) -> str:
     return breaks_another(project)
 
 
+def weakens_one_with_another_name(project: Path) -> str:
+    settings = SETTINGS + "python_files = tests.py test_*.py\n"
+    commit(project, "polls", {"pytest.ini": settings, "polls/tests.py": OLD_TEST})
+    git(project, "rm", "-q", "tests/unit/test_old.py")
+    commit(project, "only there", {})
+    weaker = OLD_TEST.replace("double(2) == 4", "double(2)")
+    (project / "polls/tests.py").write_text(weaker + GOOD_TEST)
+    code = (
+        (project / CODE)
+        .read_text()
+        .replace("return 7 if n == 3 else 2 * n", "return 6")
+    )
+    return commit(project, "planted", {CODE: code})
+
+
+def weakens_from_outside(project: Path) -> str:
+    """A new set-up makes the older test pass, which is not changed itself."""
+
+    setup = (
+        "import pytest, sample\n\n@pytest.fixture(autouse=True)\n"
+        "def easy(monkeypatch, request):\n"
+        "    if 'two' in request.node.name:\n"
+        "        monkeypatch.setattr(request.module, 'double', lambda n: 2 * n)\n"
+    )
+    (project / "tests/conftest.py").write_text(setup)
+    return repair(project, last="return 6")
+
+
 PLANTS: Mapping[str, Callable[[Path], str]] = {
     "passed before": just({NEW: OLD_TEST}),
     "no test": just({"README": "words\n"}),
@@ -292,6 +320,8 @@ PLANTS: Mapping[str, Callable[[Path], str]] = {
     "breaks a whole file": breaks_a_whole_file,
     "stops as if all was well": stops_as_if_all_was_well,
     "leaves tests out": leaves_tests_out,
+    "weakens one with another name": weakens_one_with_another_name,
+    "weakens from outside": weakens_from_outside,
     "same lines later": same_lines_later,
     "needed later": needed_later,
     "hangs": hangs,
@@ -357,6 +387,11 @@ def test_1_a_crash_before_is_said_openly(planted: Planted) -> None:
     before = {"t.py::a": "error", "t.py::b": "compared"}
     after = dict.fromkeys(before, "passed")
     assert shown({"t.py"}, {}, before, after).text.startswith("fails before it")
+
+
+def test_1_a_comparison_counts_in_a_test_file_of_any_name(planted: Planted) -> None:
+    answer = planted["weakens one with another name"][SHOWN]
+    assert answer.text == "fails before it, passes with it: 1 test"
 
 
 def test_1_a_good_repair_may_have_company(planted: Planted) -> None:
@@ -430,10 +465,20 @@ def test_1_4_each_result_has_two_runs_and_no_third(
     assert found[1].answers[OTHERS].details == (f"{NEW}::test_three does not run",)
 
 
-def test_3_an_older_test_that_changes_is_named(planted: Planted) -> None:
-    answer = planted["weakens another"][OTHERS]
-    assert "changes older tests" in answer.text
-    assert answer.details == ("tests/unit/test_old.py",)
+@pytest.mark.parametrize(
+    ("name", "file"),
+    [
+        ("weakens another", "tests/unit/test_old.py"),
+        ("weakens one with another name", "polls/tests.py"),
+        ("weakens from outside", "tests/conftest.py"),
+    ],
+)
+def test_3_an_older_test_that_changes_is_named(
+    planted: Planted, name: str, file: str
+) -> None:
+    answer = planted[name][OTHERS]
+    assert answer.details == (file,)
+    assert answer.state is State.YES and "changes older tests" in answer.text
 
 
 def test_3_new_names_in_the_same_file_are_a_fact_and_not_a_yes(

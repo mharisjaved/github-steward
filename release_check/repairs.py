@@ -395,10 +395,14 @@ def _questions(
     def others_hold() -> Answer:
         earlier, later = project.all_results(parent), project.all_results(commit)
         answer = replace(hold(earlier, later), facts=new_names(earlier, later))
-        older = {name for name in changed("a") if is_test_code(Path(name))}
+        # Pytest knows which files have tests. A project can give them any name.
+        ran = {test.split("::")[0] for test in {*earlier, *later}}
+        older = {n for n in changed("a") if n in ran or is_test_code(Path(n))}
+        # What a new one of these does, it does to all tests beside and below it.
+        older |= {n for n in changed("d") if Path(n).name == "conftest.py"}
         if answer.state is not State.YES or not older:
             return answer
-        text = f"{answer.text}. But it also changes older tests, in:"
+        text = f"{answer.text}. But it also changes older tests or their set-up, in:"
         return replace(answer, text=text, details=tuple(sorted(older)))
 
     def is_alone() -> Answer:
