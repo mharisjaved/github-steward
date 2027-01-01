@@ -55,7 +55,8 @@ One commit is one repair and brings its own test.
    person names: `--setting NAME=VALUE`, or `--setting NAME` to take over the value of this name. They go to
    the tests only. The page and the output list the names, not the values, and a value of more than four characters
    is replaced by its name wherever a test shows it. Only what is plainly harmless is
-   passed on: an address on this computer without a password, or a word of at most 16 letters and digits. A
+   passed on: an address on this computer without a password, or a word of at most 16 letters and digits. No
+   message repeats what was typed, because a person can forget the name. A
    name that reads like a secret is refused, and one that could change what the runs show, such as
    `PYTEST_ADDOPTS`. It is a refusal and not a warning, because a warning comes after the tests have the
    secret.

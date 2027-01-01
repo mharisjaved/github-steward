@@ -70,25 +70,28 @@ class Repair:
 
 
 def read_settings(given: Sequence[str]) -> dict[str, str]:
-    """`NAME=VALUE`, or `NAME` to take over (rule 7). No message repeats a value."""
+    """`NAME=VALUE`, or `NAME` to take over (rule 7). No message repeats what was given:
+
+    a person can forget the name, and then the value stands in its place."""
 
     found = {}
     for number, text in enumerate(given, 1):
+        which = f"--setting number {number}"
         name, has_value, value = text.partition("=")
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name):
-            raise ValueError(f"--setting number {number} does not start with a name")
+            raise ValueError(f"{which} does not start with a name")
         if STEERING.match(name):
-            raise ValueError(f"--setting {name}: it could change what the runs show")
+            raise ValueError(f"{which}: it could change what the runs show")
         if SECRET.search(name):
-            raise ValueError(f"--setting {name}: the name reads like a secret")
+            raise ValueError(f"{which}: the name reads like a secret")
         if not has_value:
             if name not in os.environ:
-                raise ValueError(f"--setting {name}: it has no value here")
+                raise ValueError(f"{which}: it has no value here")
             value = os.environ[name]
         word = WORD.fullmatch(value) and not PLACE.search(name)
         if not word and not ADDRESS.fullmatch(value):
             raise ValueError(
-                f"--setting {name}: only an address on this computer without a "
+                f"{which}: only an address on this computer without a "
                 "password, or a word of at most 16 letters and digits, is passed on"
             )
         found[name] = value

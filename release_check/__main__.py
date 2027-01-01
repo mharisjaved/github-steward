@@ -152,7 +152,11 @@ def main(command: Sequence[str] | None = None) -> int:
     )
     repairs.add_argument("--lines", type=Path, help="three plain sentences each, TOML")
     repairs.add_argument("--seconds", type=float, help="for one run, default 120")
-    arguments = parser.parse_args(command)
+    arguments, unknown = parser.parse_known_args(command)
+    if unknown:
+        # Not as they are: with a forgotten `=`, one of them is the value of a setting.
+        names = [text.partition("=")[0] for text in unknown if text.startswith("--")]
+        parser.error(f"{len(unknown)} arguments too many {' '.join(names)}".rstrip())
     try:
         if arguments.command == "repairs":
             return _repairs(arguments)

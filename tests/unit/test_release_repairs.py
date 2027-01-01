@@ -777,6 +777,15 @@ def test_7_an_unsafe_setting_is_refused_without_its_value(
     assert "planted" not in message and not target.exists()
 
 
+@pytest.mark.parametrize("typed", [["planted"], ["SHOP", "planted"], ["planted="]])
+def test_7_a_value_without_its_name_is_not_repeated(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], typed: list[str]
+) -> None:
+    repair(project)
+    assert run(*on(project, tmp_path / "page.html", "--setting", *typed)) != 0
+    assert "planted" not in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "files", [(NEW, "tests/test_b.py"), ("polls/tests.py", "polls/tests.py")]
 )
