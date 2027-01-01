@@ -69,6 +69,32 @@ def fresh_copy(
     return destination
 
 
+def own_python(copy: Path, folder: Path) -> str:
+    """Make a Python in `folder` with the packages that this version names.
+
+    An old version can need packages that the newest one no longer has. A project
+    without a lock file gets the Python of this program.
+    """
+
+    if not (copy / "uv.lock").is_file():
+        return sys.executable
+    # Nothing in it leads back to this repository.
+    done = subprocess.run(
+        ["uv", "sync", "--frozen", "--no-install-project", "--quiet"],
+        cwd=copy,
+        env={
+            **{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
+            "UV_PROJECT_ENVIRONMENT": str(folder.resolve()),
+            "UV_PYTHON": f"{sys.version_info.major}.{sys.version_info.minor}",
+        },
+        capture_output=True,
+        check=False,
+    )
+    if done.returncode:
+        raise RunFailed(f"uv sync: {done.stderr.decode(errors='replace').strip()}")
+    return str(folder.resolve() / "bin" / "python")
+
+
 def kept(*names: str) -> dict[str, str]:
     return {name: os.environ[name] for name in names if name in os.environ}
 

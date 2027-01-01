@@ -1,5 +1,7 @@
 """Rules 5, 6 and 8 of docs/specs/0004-check-a-release.md, without any agent."""
 
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -7,7 +9,7 @@ from pathlib import Path
 import pytest
 from tests.sample_project import git, project
 
-from release_check.copies import RunFailed, fresh_copy, run_tests
+from release_check.copies import RunFailed, fresh_copy, own_python, run_tests
 from release_check.proof import Proof, TestPair, Verdict, judge, prove
 
 __all__ = ["project"]
@@ -182,3 +184,25 @@ def test_nothing_that_a_test_started_stays(project: Path, tmp_path: Path) -> Non
     proof = prove(project, "HEAD", pair, tmp_path / "work")
     time.sleep(6)
     assert proof.verdict is Verdict.PROVEN and not mark.exists()
+
+
+def test_a_version_runs_with_the_packages_it_names(tmp_path: Path) -> None:
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    assert own_python(copy, tmp_path / "python") == sys.executable
+
+    (copy / "pyproject.toml").write_text(
+        '[project]\nname = "old"\nversion = "1"\nrequires-python = ">=3.12"\n'
+    )
+    (copy / "uv.lock").write_text(
+        'version = 1\nrevision = 3\nrequires-python = ">=3.12"\n\n'
+        '[[package]]\nname = "old"\nversion = "1"\nsource = { virtual = "." }\n'
+    )
+    python = own_python(copy, tmp_path / "python")
+    show = "from importlib.util import find_spec; print(find_spec('pytest'))"
+    found = subprocess.run([python, "-c", show], capture_output=True, text=True)
+    assert found.stdout.strip() == "None", "the packages of this program are in it"
+
+    (copy / "uv.lock").write_text("broken")
+    with pytest.raises(RunFailed, match="uv sync"):
+        own_python(copy, tmp_path / "other")
