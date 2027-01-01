@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from enum import Enum
+from enum import Enum, IntEnum, StrEnum
 from fractions import Fraction
 from uuid import UUID
 
@@ -73,6 +74,40 @@ def test_safe_integer_boundaries_and_boolean_distinction(
 )
 def test_every_unsupported_category_fails(value: object) -> None:
     with pytest.raises(CanonicalizationError):
+        canonicalize(value)
+
+
+class ExampleTextEnum(StrEnum):
+    VALUE = "value"
+
+
+class ExampleNumberEnum(IntEnum):
+    VALUE = 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        ExampleTextEnum.VALUE,
+        ExampleNumberEnum.VALUE,
+        [ExampleTextEnum.VALUE],
+        {"key": ExampleNumberEnum.VALUE},
+        {ExampleTextEnum.VALUE: 1},
+    ],
+)
+def test_an_enum_that_is_also_text_or_a_number_is_refused(value: object) -> None:
+    with pytest.raises(CanonicalizationError):
+        canonicalize(value)
+
+
+@pytest.mark.parametrize("wrap", [lambda inner: [inner], lambda inner: {"a": inner}])
+def test_a_value_that_is_nested_too_deeply_is_refused(
+    wrap: Callable[[object], object],
+) -> None:
+    value: object = 1
+    for _ in range(100_000):
+        value = wrap(value)
+    with pytest.raises(CanonicalizationError, match="nested too deeply"):
         canonicalize(value)
 
 
